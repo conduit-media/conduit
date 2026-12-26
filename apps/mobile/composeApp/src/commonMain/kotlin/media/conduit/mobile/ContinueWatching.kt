@@ -59,7 +59,7 @@ internal fun continueWatchingPresentation(
     val result = coreValue(buildJsonObject {
         put("type", "continueWatching")
         put("progress", ProtocolJson.encodeToJsonElement(progress))
-        put("videos", ProtocolJson.encodeToJsonElement(videos))
+        put("videos", coreVideos(videos))
         put("today", today)
         put("nowMs", now.toEpochMilliseconds())
         put("watchedVideoIds", ProtocolJson.encodeToJsonElement(watchedVideoIds))
