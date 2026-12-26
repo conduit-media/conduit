@@ -101,6 +101,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import media.conduit.mobile.downloads.*
 import media.conduit.mobile.foundation.*
 import media.conduit.mobile.account.ConduitApi
@@ -2230,6 +2231,13 @@ private fun BoxScope.PlaybackSessionHost(
         eligible = skipPromptEligible,
     )
     val skipPromptVisible = skipPrompt.isVisible(controlsVisible, skipPromptEligible)
+    val deviceLevels = rememberDeviceLevels().takeIf { tv == null }
+    val playerLevels = remember(deviceLevels) { deviceLevels?.let(::PlayerLevels) }
+    val levelSwipesOn = playerLevels != null && preferences.touchGestures && preferences.brightnessVolumeSwipes
+    LifecycleResumeEffect(playerLevels, fullScreen && levelSwipesOn) {
+        if (fullScreen && levelSwipesOn) playerLevels.enter()
+        onPauseOrDispose { playerLevels?.leave() }
+    }
     // Read once per load so a pick during playback does not re-run automatic selection.
     val titleChoices = remember(session.sessionId, request.identity) { titlePlayback.load(request.identity) }
     val languages = preferences.languagesFor(titleChoices)
@@ -2278,6 +2286,8 @@ private fun BoxScope.PlaybackSessionHost(
             }
         }
         val swipesToMini = skipPromptEligible && miniplayerOnBack && preferences.touchGestures
+        val swipesLevels = skipPromptEligible && levelSwipesOn
+        val holdToSpeed = preferences.holdToSpeed && playbackTransition == null && !controller.partyGuest
         val playerBounds = if (tv == null && !systemPip) Modifier.miniPlayerBounds(miniMotion, miniSpace) else Modifier.fillMaxSize()
         val playerModifier = playerBounds
             .pointerInput(controller) {
@@ -2287,11 +2297,14 @@ private fun BoxScope.PlaybackSessionHost(
                     controller.noteViewerInput()
                 }
             }
-            .pointerInput(controller, swipesToMini) {
+            .pointerInput(controller, swipesToMini, levelSwipesOn) {
                 if (!swipesToMini) return@pointerInput
-                detectSwipeToMiniPlayer(miniMotion, { containerSize }, { currentReducedMotion }) {
+                detectSwipeToMiniPlayer(miniMotion, levelSwipesOn, { containerSize }, { currentReducedMotion }) {
                     controller.leaveFullScreen(miniplayerOnBack = true)
                 }
+            }
+            .pointerInput(playerLevels, swipesLevels, holdToSpeed) {
+                if (swipesLevels) detectLevelSwipes(playerLevels, holdToSpeed)
             }
         // Keep one native player mounted while a replacement stream resolves.
         // Nuvio follows this lifecycle: the existing surface stays attached and
@@ -2321,7 +2334,7 @@ private fun BoxScope.PlaybackSessionHost(
             hasSources = !request.isDownload,
             onSources = controller::openSources,
             touchGestures = preferences.touchGestures && playbackTransition == null && !controller.partyGuest,
-            holdToSpeed = preferences.holdToSpeed && playbackTransition == null && !controller.partyGuest,
+            holdToSpeed = holdToSpeed,
             preferredAudioLanguage = languages.audio,
             preferredSubtitleLanguage = languages.subtitle,
             secondarySubtitleLanguage = languages.secondarySubtitle,
@@ -2490,6 +2503,9 @@ private fun BoxScope.PlaybackSessionHost(
                         .background(Color.Black.copy(.72f), RoundedCornerShape(12.dp))
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                 )
+            }
+            playerLevels?.let {
+                PlayerLevelIndicator(it, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp))
             }
             session.notice?.let { notice ->
                 Surface(

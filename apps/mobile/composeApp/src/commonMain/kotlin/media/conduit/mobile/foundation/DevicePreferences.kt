@@ -63,6 +63,8 @@ data class DevicePreferences(
     val subtitleStyle: SubtitleStyle = SubtitleStyle(),
     val touchGestures: Boolean = true,
     val holdToSpeed: Boolean = true,
+    /** Swiping along the sides of the player. Needs [touchGestures]. */
+    val brightnessVolumeSwipes: Boolean = true,
     val autoSelectSavedStreams: Boolean = false,
     val autoSelectNextStreams: Boolean = true,
     val lastStreamAddonId: String? = null,
@@ -126,6 +128,7 @@ class DevicePreferencesRepository(private val store: SettingsStore, private val 
         ),
         touchGestures = bool("touch-gestures", true),
         holdToSpeed = bool("hold-to-speed", true),
+        brightnessVolumeSwipes = bool("brightness-volume-swipes", true),
         autoSelectSavedStreams = bool(savedStreamsKey, television),
         autoSelectNextStreams = bool("auto-select-next-streams", true),
         lastStreamAddonId = store.get(prefix + "last-stream-addon-id")?.takeIf(String::isNotBlank),
@@ -174,6 +177,7 @@ class DevicePreferencesRepository(private val store: SettingsStore, private val 
         store.put(prefix + "subtitle-outline", value.subtitleStyle.outline.toString())
         store.put(prefix + "touch-gestures", value.touchGestures.toString())
         store.put(prefix + "hold-to-speed", value.holdToSpeed.toString())
+        store.put(prefix + "brightness-volume-swipes", value.brightnessVolumeSwipes.toString())
         store.put(prefix + savedStreamsKey, value.autoSelectSavedStreams.toString())
         store.put(prefix + "auto-select-next-streams", value.autoSelectNextStreams.toString())
         store.put(prefix + "last-stream-addon-id", value.lastStreamAddonId.orEmpty())

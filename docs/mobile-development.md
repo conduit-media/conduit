@@ -28,8 +28,8 @@ The mobile client currently supports:
   subtitle discovery;
 - native playback with resume position, progress synchronization, seeking,
   playback speed, audio and subtitle selection, subtitle presentation options,
-  touch gestures, episode navigation, background audio, and lock-screen media
-  controls;
+  touch gestures (including swipes for brightness and volume), episode
+  navigation, background audio, and lock-screen media controls;
 - add-on installation, enable/disable, reorder, refresh, and removal;
 - profile JSON export and import with server preview, merge, and confirmed replacement;
 - device preferences for appearance, navigation, playback, subtitles, and
