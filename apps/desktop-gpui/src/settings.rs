@@ -380,7 +380,7 @@ impl SettingsPage {
     /// A row with a dropdown. `change` gets the place of the new choice.
     fn choice(
         &self,
-        (glyph, label, description): (&'static str, &'static str, &'static str),
+        (label, description): (&'static str, &'static str),
         options: Vec<SharedString>,
         chosen: usize,
         change: impl Fn(&mut Preferences, usize) + 'static,
@@ -392,12 +392,12 @@ impl SettingsPage {
             let change = change.clone();
             this.update(cx, |this, cx| this.change(|p| change(p, index), cx));
         });
-        info_row(glyph, label, description).child(field.flex_none())
+        row(label, description).child(field.flex_none())
     }
 
     fn language(
         &self,
-        row: (&'static str, &'static str, &'static str),
+        text: (&'static str, &'static str),
         chosen: Option<&str>,
         none: bool,
         change: fn(&mut Preferences, Option<String>),
@@ -417,7 +417,7 @@ impl SettingsPage {
         let change = move |preferences: &mut Preferences, index: usize| {
             change(preferences, options[index].0.map(str::to_owned));
         };
-        self.choice(row, labels, place.unwrap_or_default(), change, cx)
+        self.choice(text, labels, place.unwrap_or_default(), change, cx)
     }
 
     fn range(
@@ -485,12 +485,8 @@ impl SettingsPage {
             |preferences, on| preferences.amoled_black = on,
             cx,
         );
-        let accent = info_row(
-            "palette",
-            "Accent color",
-            "Buttons, progress, and highlights",
-        )
-        .child(self.accents(preferences.accent, cx));
+        let accent = row("Accent color", "Buttons, progress, and highlights")
+            .child(self.accents(preferences.accent, cx));
         let titles = self.toggle(
             "Poster titles",
             "Show titles under posters.",
@@ -574,7 +570,6 @@ impl SettingsPage {
             [
                 self.choice(
                     (
-                        "circle-play",
                         "Resume behavior",
                         "What to do when opening something partially watched",
                     ),
@@ -605,7 +600,6 @@ impl SettingsPage {
                 .into_any_element(),
                 self.choice(
                     (
-                        "circle-play",
                         "Skip button placement",
                         "Place skip controls at the bottom-left or bottom-right",
                     ),
@@ -651,7 +645,6 @@ impl SettingsPage {
             [
                 self.language(
                     (
-                        "film",
                         "Preferred audio language",
                         "Automatically select a matching audio track",
                     ),
@@ -663,7 +656,6 @@ impl SettingsPage {
                 .into_any_element(),
                 self.language(
                     (
-                        "film",
                         "Primary subtitle language",
                         "Automatically select this language first",
                     ),
@@ -675,7 +667,6 @@ impl SettingsPage {
                 .into_any_element(),
                 self.language(
                     (
-                        "film",
                         "Secondary subtitle language",
                         "Used when the primary language is unavailable",
                     ),
@@ -906,7 +897,17 @@ pub fn labeled(
         )
 }
 
-/// A row that starts with an icon.
+/// A row with a label and a description.
+fn row(label: &'static str, description: &'static str) -> Div {
+    div()
+        .p(px(20.))
+        .flex()
+        .items_center()
+        .gap(px(16.))
+        .child(labeled(label, description, 4.).flex_1())
+}
+
+/// The same with an icon in front.
 fn info_row(glyph: &'static str, label: &'static str, description: &'static str) -> Div {
     div()
         .p(px(20.))

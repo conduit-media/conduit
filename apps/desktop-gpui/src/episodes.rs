@@ -3,7 +3,7 @@
 use crate::{
     api::WatchProgress,
     focus::Press as _,
-    home::progress_line,
+    home::{progress_edge, progress_line},
     images::artwork,
     input::{Kind, TextField},
     library::{self, Library, released_videos},
@@ -236,13 +236,7 @@ impl EpisodeList {
                 )
             })
             .when(fraction > 0., |thumbnail| {
-                thumbnail.child(
-                    progress_line(fraction, 2.)
-                        .absolute()
-                        .bottom_0()
-                        .left_0()
-                        .right_0(),
-                )
+                thumbnail.child(progress_edge(fraction, 2., 8.))
             });
         let dots = div()
             .id(("episode-menu", index))

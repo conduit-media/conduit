@@ -1,24 +1,22 @@
-//! The scrollbar Electron shows on Windows in dark mode: a gutter with a thumb
-//! and two arrows. It takes up space only while there is something to scroll.
-//! macOS has no arrows, and by default a thumb that lies over the content and
-//! shows only while it scrolls.
+//! A slim scrollbar: a round thumb in an empty gutter. It takes up space only
+//! while there is something to scroll. On macOS it lies over the content by
+//! default, and shows only while it scrolls.
 
 use crate::{focus, theme};
 use gpui::{
     App, Bounds, Context, DispatchPhase, Div, ElementId, HitboxBehavior, IntoElement, ListState,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Rgba,
-    ScrollHandle, Task, Window, canvas, div, fill, point, prelude::*, px, size,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollHandle, Task, Window,
+    canvas, div, fill, point, prelude::*, px, size,
 };
 use std::time::Duration;
 
-pub const WIDTH: Pixels = px(15.);
+const WIDTH: Pixels = px(12.);
 const MAC: bool = cfg!(target_os = "macos");
-/// The space for an arrow at each end of the track.
-const ARROW: Pixels = if MAC { px(2.) } else { px(18.) };
-const THUMB: Pixels = if MAC { px(7.) } else { px(9.) };
-const MIN_THUMB: Pixels = px(17.);
-/// How far an arrow scrolls.
-const STEP: Pixels = px(40.);
+/// The space at each end of the track. It keeps the thumb out of the round
+/// corners of panels.
+const END: Pixels = px(8.);
+const THUMB: Pixels = px(6.);
+const MIN_THUMB: Pixels = px(24.);
 /// How long an overlaid thumb stays after the last scroll.
 const LINGER: Duration = Duration::from_millis(700);
 
@@ -157,18 +155,11 @@ pub fn scrollbar<S: Scroll>(
             let track = Track::new(bounds, handle.offset(), handle.max());
             let thumb = track.thumb;
             let color = if hovered || dragging.is_some() {
-                theme::scrollbar_active()
+                theme::zinc_400()
             } else {
-                theme::scrollbar()
+                theme::zinc_600()
             };
-            if !overlaid {
-                window.paint_quad(fill(bounds, theme::scrollbar_track()));
-            }
             window.paint_quad(fill(thumb, color).corner_radii(THUMB / 2.));
-            if !MAC {
-                paint_arrow(bounds, true, theme::scrollbar(), window);
-                paint_arrow(bounds, false, theme::scrollbar(), window);
-            }
 
             let view = window.current_view();
             window.on_mouse_event({
@@ -190,11 +181,7 @@ pub fn scrollbar<S: Scroll>(
                         });
                         return;
                     }
-                    let distance = if y < bounds.top() + ARROW || y >= bounds.bottom() - ARROW {
-                        STEP
-                    } else {
-                        bounds.size.height * 0.875
-                    };
+                    let distance = bounds.size.height * 0.875;
                     let up = y < thumb.top();
                     let target = handle.offset() + if up { -distance } else { distance };
                     handle.scroll_to(target.clamp(px(0.), handle.max()));
@@ -281,9 +268,9 @@ struct Track {
 impl Track {
     fn new(bounds: Bounds<Pixels>, offset: Pixels, max: Pixels) -> Self {
         let view = bounds.size.height;
-        let length = (view - ARROW * 2.).max(px(0.));
+        let length = (view - END * 2.).max(px(0.));
         let height = (length * (view / (view + max))).max(MIN_THUMB).min(length);
-        let (top, travel) = (bounds.top() + ARROW, length - height);
+        let (top, travel) = (bounds.top() + END, length - height);
         let y = top + travel * (offset / max).clamp(0., 1.);
         Self {
             thumb: Bounds::new(
@@ -304,24 +291,6 @@ impl Track {
     }
 }
 
-/// A 9 by 7 pixel triangle, 5 pixels from the end of the track.
-fn paint_arrow(bounds: Bounds<Pixels>, up: bool, color: Rgba, window: &mut Window) {
-    let middle = bounds.left() + WIDTH / 2.;
-    let (tip, base) = if up {
-        (bounds.top() + px(5.), bounds.top() + px(12.))
-    } else {
-        (bounds.bottom() - px(5.), bounds.bottom() - px(12.))
-    };
-    let mut path = PathBuilder::fill();
-    path.move_to(point(middle, tip));
-    path.line_to(point(middle + THUMB / 2., base));
-    path.line_to(point(middle - THUMB / 2., base));
-    path.close();
-    if let Ok(path) = path.build() {
-        window.paint_path(path, color);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -331,13 +300,13 @@ mod tests {
         Track::new(bounds, px(offset), px(1200.))
     }
 
-    #[cfg(not(target_os = "macos"))]
     #[test]
-    fn the_thumb_matches_electron() {
-        // 1500 px of content in 300 px: Electron draws 53 px from y = 18.
+    fn the_thumb_shows_how_much_is_in_view() {
+        // 1500 px of content in 300 px: a fifth of the 284 px track.
         let thumb = track(0.).thumb;
-        assert_eq!(thumb.origin, point(px(388.), px(18.)));
-        assert!((f32::from(thumb.size.height) - 52.8).abs() < 0.01);
+        assert_eq!(thumb.origin, point(px(388.), px(8.)));
+        assert!((f32::from(thumb.size.height) - 56.8).abs() < 0.01);
+        assert!((f32::from(track(1200.).thumb.bottom()) - 292.).abs() < 0.01);
     }
 
     #[test]

@@ -4,7 +4,7 @@ use crate::{
     details,
     focus::Press as _,
     hero,
-    home::progress_line,
+    home::progress_edge,
     images::artwork,
     library::{self, Key, Library},
     menu, preferences,
@@ -373,14 +373,7 @@ pub fn watching(
 fn with_progress(poster: Div, fraction: f32, resumable: bool) -> Div {
     poster
         .when(fraction > 0., |poster| {
-            poster.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded(px(12.))
-                    .overflow_hidden()
-                    .child(progress_line(fraction, 4.).absolute().bottom_0().w_full()),
-            )
+            poster.child(progress_edge(fraction, 4., 12.))
         })
         .when(resumable, |poster| poster.child(resume_mark()))
 }

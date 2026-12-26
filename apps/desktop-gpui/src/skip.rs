@@ -1,16 +1,21 @@
 //! Skips intros, recaps and outros, as `apps/web/src/lib/skip-segments.ts` and
-//! `components/player-skip-prompt.tsx` do.
+//! `components/player-skip-prompt.tsx` do. The button looks like the one in the
+//! mobile app.
 
 use crate::focus::Press as _;
-use crate::theme::{self, alpha};
+use crate::theme::{self, alpha, icon};
 use crate::zoom::px;
-use gpui::{Context, EventEmitter, IntoElement, Render, Task, Window, div, prelude::*};
+use gpui::{
+    Animation, AnimationExt as _, Context, EventEmitter, IntoElement, Render, Task, Window, div,
+    linear_color_stop, linear_gradient, prelude::*,
+};
 use serde_json::Value;
 use std::time::Duration;
 
 /// How long before the end the next video is offered.
 const UP_NEXT: f64 = 30.;
 const HIDE_AFTER: Duration = Duration::from_secs(10);
+const RADIUS: f32 = 16.;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Kind {
@@ -115,6 +120,27 @@ impl SkipButton {
     }
 }
 
+/// The part of the button that drains until it hides. A gradient with a hard
+/// edge, as GPUI does not clip children to rounded corners.
+fn time_left(segment: Segment) -> impl IntoElement {
+    let fill = |left: f32| {
+        linear_gradient(
+            90.,
+            linear_color_stop(alpha(theme::white(), 0.12), left),
+            linear_color_stop(alpha(theme::white(), 0.), left + 0.001),
+        )
+    };
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(px(RADIUS - 1.))
+        .with_animation(
+            ("time-left", segment.start.to_bits()),
+            Animation::new(HIDE_AFTER).with_max_fps(30.),
+            move |bar, elapsed| bar.bg(fill(1. - elapsed)),
+        )
+}
+
 impl Render for SkipButton {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(segment) = self.segment.filter(|_| self.visible) else {
@@ -128,14 +154,17 @@ impl Render for SkipButton {
         div()
             .id("skip")
             .occlude()
+            .relative()
             .h(px(44.))
-            .px(px(20.))
+            .px(px(16.))
             .flex()
             .items_center()
+            .gap(px(8.))
+            .rounded(px(RADIUS))
             .border_1()
-            .border_color(alpha(theme::white(), 0.25))
-            .bg(alpha(theme::black(), 0.9))
-            .hover(|button| button.bg(theme::zinc_900()))
+            .border_color(alpha(theme::white(), 0.16))
+            .bg(alpha(theme::zinc_900(), 0.9))
+            .hover(|button| button.bg(theme::zinc_800()))
             .shadow_xl()
             .cursor_pointer()
             .text_size(px(14.))
@@ -148,6 +177,8 @@ impl Render for SkipButton {
                 cx.notify();
                 cx.emit(Skip(segment.end));
             }))
+            .when(!self.controls, |button| button.child(time_left(segment)))
+            .child(icon("fast-forward", px(18.)).text_color(theme::white()))
             .child(label)
             .into_any_element()
     }

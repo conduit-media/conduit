@@ -5,7 +5,7 @@ use crate::{
     answers,
     api::WatchProgress,
     focus::Press as _,
-    home::progress_line,
+    home::progress_edge,
     images::{self, artwork},
     library::{self, Library},
     menu,
@@ -321,13 +321,7 @@ pub fn card_view(index: usize, card: &ContinueCard, cx: &App) -> Stateful<Div> {
         .child(caption)
         .when(!card.badge.is_empty(), |view| view.child(badge))
         .when(card.fraction > 0., |view| {
-            view.child(
-                progress_line(card.fraction, 4.)
-                    .absolute()
-                    .bottom_0()
-                    .left_0()
-                    .right_0(),
-            )
+            view.child(progress_edge(card.fraction, 4., 16.))
         })
         .child(
             div()

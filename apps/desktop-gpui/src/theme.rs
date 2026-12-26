@@ -49,10 +49,6 @@ colors! {
     red_500 = 0xfb2c36,
     red_900 = 0x82181a,
     red_950 = 0x460809,
-    // Chromium's dark scrollbar on Windows.
-    scrollbar = 0x9f9f9f,
-    scrollbar_active = 0xd1d1d1,
-    scrollbar_track = 0x2c2c2c,
 }
 
 pub fn alpha(color: Rgba, a: f32) -> Rgba {
@@ -323,6 +319,7 @@ icons![
     "external-link",
     "eye",
     "eye-off",
+    "fast-forward",
     "film",
     "gauge",
     "grip-vertical",

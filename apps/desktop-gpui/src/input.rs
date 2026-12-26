@@ -526,13 +526,14 @@ impl TextField {
             .px(px(match self.size {
                 Size::Inline => 5.,
                 Size::Bare => 7.,
+                _ if search => 16.,
                 _ => 12.,
             }))
             .flex()
             .items_center()
             .gap(px(10.))
             .rounded(px(match self.size {
-                _ if search && !compact => 12.,
+                _ if search => 20.,
                 Size::Inline => 6.,
                 _ => 8.,
             }))
@@ -704,7 +705,7 @@ impl Render for TextField {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(8.))
+                .rounded_full()
                 .cursor_pointer()
                 .hover(|button| button.bg(theme::zinc_800()))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
