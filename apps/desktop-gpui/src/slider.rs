@@ -80,32 +80,29 @@ pub fn slider(
                 move |bounds: Bounds<Pixels>, hitbox, window, _| {
                     let at =
                         move |x: Pixels| ((x - bounds.origin.x) / bounds.size.width).clamp(0., 1.);
-                    let press = drag.clone();
+                    // These listeners stay until the next frame, so they also keep what
+                    // changes before it: a click can start and end within one frame,
+                    // and a move after the mouse was let go is not a drag.
+                    let held = Rc::new(Cell::new(dragging));
+                    let (press, pressed) = (drag.clone(), held.clone());
                     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                         if phase.bubble()
                             && event.button == MouseButton::Left
                             && hitbox.is_hovered(window)
                         {
                             cx.stop_propagation();
+                            pressed.set(true);
                             press(at(event.position.x), false, cx);
                         }
                     });
-                    if !dragging {
-                        return;
-                    }
-                    let follow = drag.clone();
-                    // These listeners stay until the next frame. A move that comes
-                    // before it, but after the mouse was let go, is not a drag.
-                    let ended = Rc::new(Cell::new(false));
-                    let over = ended.clone();
+                    let (follow, following) = (drag.clone(), held.clone());
                     window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                        if phase.capture() && !over.get() {
+                        if phase.capture() && following.get() {
                             follow(at(event.position.x), false, cx);
                         }
                     });
                     window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-                        if phase.capture() {
-                            ended.set(true);
+                        if phase.capture() && held.replace(false) {
                             drag(at(event.position.x), true, cx);
                         }
                     });
@@ -114,4 +111,90 @@ pub fn slider(
             .absolute()
             .inset_0(),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Context, InputEvent, Modifiers, Render, TestAppContext, Window, point};
+
+    /// Owns a slider as wide as the window, and keeps what it was told.
+    #[derive(Default)]
+    struct Owner {
+        dragging: bool,
+        calls: Vec<bool>,
+    }
+
+    impl Render for Owner {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let this = cx.entity();
+            let look = Look {
+                track: 6.,
+                thumb: 16.,
+                color: theme::white(),
+                buffered: 0.,
+                ring: false,
+            };
+            slider(self.dragging, 0., look, move |_, done, cx| {
+                this.update(cx, |this, cx| {
+                    this.dragging = !done;
+                    this.calls.push(done);
+                    cx.notify();
+                });
+            })
+        }
+    }
+
+    fn press(x: f32) -> MouseDownEvent {
+        MouseDownEvent {
+            button: MouseButton::Left,
+            position: point(gpui::px(x), gpui::px(8.)),
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }
+    }
+
+    fn release(x: f32) -> MouseUpEvent {
+        MouseUpEvent {
+            button: MouseButton::Left,
+            position: point(gpui::px(x), gpui::px(8.)),
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        }
+    }
+
+    fn movement(x: f32, y: f32) -> MouseMoveEvent {
+        MouseMoveEvent {
+            position: point(gpui::px(x), gpui::px(y)),
+            pressed_button: None,
+            modifiers: Modifiers::default(),
+        }
+    }
+
+    #[gpui::test]
+    fn a_click_within_one_frame_ends_the_drag(cx: &mut TestAppContext) {
+        let (owner, cx) = cx.add_window_view(|_, _| Owner::default());
+        // Nothing is drawn until the end of an update.
+        cx.update(|window, cx| {
+            window.dispatch_event(press(20.).to_platform_input(), cx);
+            window.dispatch_event(release(20.).to_platform_input(), cx);
+            window.dispatch_event(movement(40., 8.).to_platform_input(), cx);
+        });
+        cx.simulate_event(movement(60., 8.));
+        owner.read_with(cx, |owner, _| {
+            assert!(!owner.dragging);
+            assert_eq!(owner.calls, [false, true]);
+        });
+    }
+
+    #[gpui::test]
+    fn a_drag_continues_outside_the_slider(cx: &mut TestAppContext) {
+        let (owner, cx) = cx.add_window_view(|_, _| Owner::default());
+        cx.simulate_event(press(20.));
+        cx.simulate_event(movement(40., 200.));
+        cx.simulate_event(release(40.));
+        cx.simulate_event(movement(60., 8.));
+        owner.read_with(cx, |owner, _| assert_eq!(owner.calls, [false, false, true]));
+    }
 }
