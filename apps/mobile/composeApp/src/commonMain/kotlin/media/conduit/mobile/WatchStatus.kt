@@ -184,7 +184,7 @@ private fun eligibleVideoIndices(videos: List<VideoItem>, season: Int?, today: S
         .getOrElse { Clock.System.now().toEpochMilliseconds() }
     return coreValue(buildJsonObject {
         put("type", "eligibleWatchVideos")
-        put("videos", ProtocolJson.encodeToJsonElement(videos))
+        put("videos", coreVideos(videos))
         put("season", ProtocolJson.encodeToJsonElement(season))
         put("nowMs", endOfDay)
     }).jsonArray.map { it.jsonPrimitive.content.toInt() }
@@ -415,12 +415,9 @@ internal fun detailsPlayTarget(
         if (completed != null) return DetailsPlayTarget(video = null, label = "Play")
     }
 
-    val availableVideos = videos
-        .filter { it.isReleasedOrAvailable(today) }
-        .sortedWith(compareBy<VideoItem> { it.season ?: 0 }.thenBy { it.episode ?: 0 })
-    val fallbackVideos = seriesWatchVideos(videos, today)
-    val fallback = defaultVideoId?.let { id -> availableVideos.firstOrNull { it.id == id } }
-        ?: fallbackVideos.firstOrNull()
+    // Asks Rust about the default episode alone. One call for each episode is slow with thousands of them.
+    val fallback = defaultVideoId?.let { id -> videos.firstOrNull { it.id == id && it.isReleasedOrAvailable(today) } }
+        ?: seriesWatchVideos(videos, today).firstOrNull()
     return DetailsPlayTarget(
         video = fallback,
         label = detailsPlayLabel(item, progress = null, resumeVideo = fallback),

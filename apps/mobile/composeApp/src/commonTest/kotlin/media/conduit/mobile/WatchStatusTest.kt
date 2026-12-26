@@ -451,6 +451,23 @@ class WatchStatusTest {
         assertEquals(null, watchedEpisode(progress("kitsu:9:3", episode = 3), videos))
     }
 
+    @Test
+    fun showsWithThousandsOfEpisodesStayBelowTheRustMessageLimit() {
+        val series = CatalogItem("show", "series", "Show")
+        val videos = List(5_000) { index ->
+            VideoItem(
+                "show:1:${index + 1}", season = 1, episode = index + 1, released = "2020-01-01T00:00:00.000Z",
+                thumbnail = "https://example.test/show/1/${index + 1}/w780.jpg", overview = "x".repeat(300),
+            )
+        }
+        val watched = progress("show:1:1", watched = true, episode = 1)
+
+        assertEquals("Play S1E1", detailsPlayTarget(series, emptyList(), videos).label)
+        assertEquals("Play S1E9", detailsPlayTarget(series, emptyList(), videos, defaultVideoId = "show:1:9").label)
+        assertEquals(videos.size, completionEpisodeIds(videos).size)
+        assertEquals(videos[1], continueWatchingPresentation(watched, videos).video)
+    }
+
     private fun progress(
         videoId: String,
         mediaId: String = "show",
