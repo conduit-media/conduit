@@ -57,7 +57,6 @@ import androidx.compose.animation.core.animateIntOffsetAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -1099,7 +1098,6 @@ private fun AppShell(
     var selectedMediaReturnsToOrigin by remember { mutableStateOf(false) }
     var selectedMediaOpenMode by remember { mutableStateOf(MediaOpenMode.Details) }
     var selectedMediaBackRestore by remember { mutableStateOf<(() -> Unit)?>(null) }
-    var profileFlowActive by remember { mutableStateOf(false) }
     var selectedVideoId by remember { mutableStateOf<String?>(null) }
     val homeListState = rememberLazyListState()
     val searchListState = rememberLazyListState()
@@ -1423,6 +1421,17 @@ private fun AppShell(
             AppDestination.ContinueWatching,
         )
         val glassBackdrop = rememberGlassBackdrop()
+        val screens = if (tv != null) null else rememberScreenTransition(
+            AppScreen(
+                page = state.destination,
+                title = selectedMedia?.let { MediaDetailsInstanceKey(it.type, it.id, selectedVideoId, selectedMediaOpenMode) },
+            ).let { screen ->
+                // Settings is a tab, but watch history opened from the library leads back there.
+                if (screen.page == AppDestination.Profile && profileLaunchRequest?.returnToLibrary == true) screen.copy(parent = AppDestination.Library)
+                else screen
+            },
+            ::appScreenMotion,
+        )
         if (tv != null) {
             tv.Shell(
                 TvShellModel(
@@ -1524,12 +1533,12 @@ private fun AppShell(
                             },
                         ) {
                             DestinationContent(
-                                state, platform, account, activeProfile, profileSync, api, selectedMedia,
+                                requireNotNull(screens), state, platform, account, activeProfile, profileSync, api, selectedMedia,
                                 selectedVideoId, selectedMediaReturnsToOrigin, selectedMediaOpenMode,
                                 openMedia, openLibraryEntry, openContinueWatching, openContinueWatchingDetails, openQueuedItem, restorePlayer,
                                 closeSelectedMedia, closeSelectedMediaInteractively, cancelSelectedMediaInteractiveClose, dispatch, onSignOut, onProfilesChanged,
                                 // Called for every settings page that opens, so each one starts with the bar showing.
-                                { profileFlowActive = it; adaptiveNavigation.reset() },
+                                { adaptiveNavigation.reset() },
                                 refreshProfileData,
                                 progressOutbox,
                                 onPlaybackProgressChanged,
@@ -1545,11 +1554,11 @@ private fun AppShell(
                             )
                         }
                     }
-                    FadingChrome(topChromeVisible, Modifier.align(Alignment.TopCenter)) { StatusBarDim() }
+                    FadingChrome(topChromeVisible, Modifier.align(Alignment.TopCenter), screens = screens) { StatusBarDim() }
                 }
             }
         }
-        FadingChrome(tv == null && topChromeVisible, Modifier.align(Alignment.TopCenter)) {
+        FadingChrome(tv == null && topChromeVisible, Modifier.align(Alignment.TopCenter), screens = screens) {
             MainTopBar(
                 profiles = profiles,
                 activeProfile = activeProfile,
@@ -1582,9 +1591,7 @@ private fun AppShell(
         val imeVisible by remember(imeInsets, imeDensity) { derivedStateOf { imeInsets.getBottom(imeDensity) > 0 } }
         // Compose's iOS inset can stay above zero after the keyboard closes on iPad, so iOS uses UIKit's own report.
         val keyboardVisible = if (platform.name.isIosPlatformName()) PlatformKeyboard.visible else imeVisible
-        val appBottomNavigationVisible = !initialLoading && !expanded && bottomChromeVisible &&
-            (!profileFlowActive || state.destination == AppDestination.Profile) &&
-            !keyboardVisible
+        val appBottomNavigationVisible = !initialLoading && !expanded && bottomChromeVisible && !keyboardVisible
         if (tv == null && !expanded) {
             // Adaptive remains the phone default. On iPad it resolves to the
             // full-width native tab bar unless the user explicitly chooses the
@@ -1594,26 +1601,16 @@ private fun AppShell(
             val compact = !isIpad && (preferences.navigationStyle == NavigationStyle.Compact ||
                 (preferences.navigationStyle == NavigationStyle.Adaptive && adaptiveNavigation.scrolledDown))
             val destinations = AppDestination.entries.filter(AppDestination::showInNavigation)
-            // Keep the originating tab highlighted on contextual screens such as
-            // watch history: Library when opened from the library header,
-            // otherwise the default Home fallback.
-            val fromLibraryHistory = state.destination == AppDestination.Profile &&
-                profileFlowActive &&
-                profileLaunchRequest?.let {
-                    it.target == ProfileLaunchTarget.History && it.returnToLibrary
-                } == true
             PlatformBottomNavigation(
                 destinations = destinations,
-                selected = if (fromLibraryHistory) {
-                    AppDestination.Library
-                } else {
-                    state.destination.takeIf { it.showInNavigation } ?: AppDestination.Home
-                },
+                // A page with Back, such as watch history, keeps the tab it was opened from highlighted.
+                selected = screens?.current?.let { it.parent ?: it.page } ?: state.destination,
                 compact = compact,
                 classic = classic,
                 adaptive = !isIpad && preferences.navigationStyle == NavigationStyle.Adaptive,
                 adaptiveHidden = !isIpad && preferences.navigationStyle == NavigationStyle.Adaptive && adaptiveNavigation.scrolledDown,
                 visible = appBottomNavigationVisible,
+                screens = screens,
                 onSelect = navigateMain,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
@@ -1649,7 +1646,7 @@ private fun AppShell(
         androidx.compose.animation.AnimatedVisibility(
             initialLoading,
             enter = androidx.compose.animation.EnterTransition.None,
-            exit = androidx.compose.animation.fadeOut(fadeSpec(ScreenFadeMillis)),
+            exit = androidx.compose.animation.fadeOut(fadeSpec(ScreenMillis)),
         ) {
             Surface(
                 onClick = {},
@@ -1769,8 +1766,16 @@ private fun ConduitSnackbar(data: SnackbarData) {
     }
 }
 
+/** For a page that is on its way out, whose posters and buttons must not open anything. */
+private fun Modifier.ignoringTouches(): Modifier = pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+    }
+}
+
 @Composable
 private fun DestinationContent(
+    screens: ScreenTransition<AppScreen>,
     state: AppState,
     platform: PlatformInfo,
     account: AccountStatus.SignedIn,
@@ -1825,17 +1830,19 @@ private fun DestinationContent(
             onProfileDataChanged()
         }
     }
-    val title = selectedMedia?.let { MediaDetailsInstanceKey(it.type, it.id, selectedVideoId, selectedMediaOpenMode) }
-    val fade = rememberScreenFade<Any>(title ?: state.destination)
+    val title = screens.current.title
+    // The page being left stays below the new screen until that covers it, or above while it slides away.
+    val lastPage = screens.last?.takeIf { it.title == null }?.page
     val background = MaterialTheme.colorScheme.background
-    Box(modifier.fillMaxSize().drawBehind { with(fade) { if (last is MediaDetailsInstanceKey) drawGone() } }) {
+    Box(with(screens) { modifier.fillMaxSize().withGone { it.title != null } }) {
         AppDestination.entries.forEach { destination ->
             val active = selectedMedia == null && state.destination == destination
             val tabModifier = when {
                 // Only the active page moves the bar, so a page left mid-fling cannot hide it again.
-                active -> with(fade) { Modifier.zIndex(1f).fillMaxSize().staying(destination, background) }.nestedScroll(adaptiveNavigation)
-                // The page being left stays below the new one until that has faded in.
-                destination == fade.last -> with(fade) { Modifier.fillMaxSize().clearAndSetSemantics {}.staying(destination, background) }
+                active -> with(screens) { Modifier.zIndex(1f).fillMaxSize().staying(entering = true, background) }.nestedScroll(adaptiveNavigation)
+                destination == lastPage -> with(screens) {
+                    Modifier.zIndex(if (lastOnTop) 2f else 0f).fillMaxSize().clearAndSetSemantics {}.staying(entering = false, background).ignoringTouches()
+                }
                 else -> Modifier.size(0.dp).clearAndSetSemantics {}
             }
             when (destination) {
@@ -1899,7 +1906,7 @@ private fun DestinationContent(
         if (selectedMedia != null) {
             key(title) {
                 // The empty pointer input keeps taps from reaching the page below while it is still there.
-                Box(with(fade) { Modifier.zIndex(1f).fillMaxSize().pointerInput(Unit) {}.leaving(background) }) {
+                Box(with(screens) { Modifier.zIndex(1f).fillMaxSize().pointerInput(Unit) {}.leaving(background) }) {
                     AgeGate(selectedMedia, playbackSession, onCloseMedia) { MediaDetailsScreen(
                         item = selectedMedia,
                         initialVideoId = selectedVideoId,

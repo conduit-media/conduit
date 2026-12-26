@@ -20,10 +20,11 @@ internal actual fun PlatformBottomNavigation(
     adaptive: Boolean,
     adaptiveHidden: Boolean,
     visible: Boolean,
+    screens: ScreenTransition<*>?,
     onSelect: (AppDestination) -> Unit,
     modifier: Modifier,
 ) {
-    FadingChrome(visible, modifier) {
+    FadingChrome(visible, modifier, screens = screens) {
         Surface(
             color = if (classic) MaterialTheme.colorScheme.surfaceContainer else Color(0xDD202023),
             shape = if (classic) RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp) else RoundedCornerShape(32.dp),

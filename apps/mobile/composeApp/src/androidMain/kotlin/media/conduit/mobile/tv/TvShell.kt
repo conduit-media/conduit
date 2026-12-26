@@ -39,7 +39,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -68,8 +67,8 @@ import media.conduit.mobile.foundation.AppAction
 import media.conduit.mobile.foundation.AppDestination
 import media.conduit.mobile.foundation.ConduitMark
 import media.conduit.mobile.profileColor
-import media.conduit.mobile.fadeBetween
-import media.conduit.mobile.rememberScreenFade
+import media.conduit.mobile.moveBetween
+import media.conduit.mobile.rememberScreenTransition
 
 private enum class TvRailEntry(val label: String, val icon: ImageVector) {
     Home("Home", Icons.Rounded.Home),
@@ -161,11 +160,11 @@ internal fun TvShell(model: TvShellModel) {
         LocalContentColor provides Color.White,
     ) {
         val background = MaterialTheme.colorScheme.background
-        val pages = rememberScreenFade(page)
-        val layers = rememberScreenFade(model.detailsOpen)
-        Box(Modifier.fillMaxSize().background(background).drawBehind { with(layers) { if (last == true) drawGone() } }) {
-            Box(with(layers) { Modifier.fillMaxSize().staying(false, background) }.tvFocusBlocked { covered || awaitingFocus }) {
-                Box(Modifier.fillMaxSize().fadeBetween(pages).focusRequester(contentFocus).focusGroup()) {
+        val pages = rememberScreenTransition(page)
+        val layers = rememberScreenTransition(model.detailsOpen)
+        Box(with(layers) { Modifier.fillMaxSize().background(background).withGone { open -> open } }) {
+            Box(with(layers) { Modifier.fillMaxSize().staying(entering = !model.detailsOpen, background) }.tvFocusBlocked { covered || awaitingFocus }) {
+                Box(Modifier.fillMaxSize().moveBetween(pages).focusRequester(contentFocus).focusGroup()) {
                     when (destination) {
                         AppDestination.Home, AppDestination.ContinueWatching -> TvHome(model, memory, active = !covered, focused = !covered && !railFocused)
                         AppDestination.Search -> if (searching) TvSearch(model, memory) else TvDiscover(model, memory)
