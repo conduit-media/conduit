@@ -1,6 +1,6 @@
-version: 0.1.8
+version: 0.1.9
 files:
-  - url: https://github.com/davidvanderklay/conduit/releases/download/desktop/v0.1.8/conduit-0.1.8-linux-x86_64.AppImage
-    sha512: ObdhqMvyuSR/Li1qN9RzLZ2UT1AYF60DaTyQ7WdoSGKVIIIoXrqrJpLvq2qaJWMr8cvdGfmc/V4BNRaAkoQ8jw==
-    size: 38578680
-releaseDate: 2026-12-23T18:17:51Z
+  - url: https://github.com/conduit-media/conduit/releases/download/desktop/v0.1.9/conduit-0.1.9-linux-x86_64.AppImage
+    sha512: oc60l2drEe/VQHSRaEnSkrqfliZtDUQ+LJCBwLUkFizzVqT3amQ/znwlab2kC5gQjatDpQeixr0Pv6Lc3V1JcQ==
+    size: 39188984
+releaseDate: 2026-12-26T18:31:24Z

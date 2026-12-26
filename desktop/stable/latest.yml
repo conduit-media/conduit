@@ -1,6 +1,6 @@
-version: 0.1.8
+version: 0.1.9
 files:
-  - url: https://github.com/davidvanderklay/conduit/releases/download/desktop/v0.1.8/conduit-0.1.8-windows-x64.exe
-    sha512: u9/Fhlx1e2ylDv65iYUA6v4rkEkR1HyK7+7rSTiG94VuJCH7jOhZYeyaala3oFgMtUIL9N2EtHugusZ+5lIx8Q==
-    size: 44836985
-releaseDate: 2026-12-23T18:17:51Z
+  - url: https://github.com/conduit-media/conduit/releases/download/desktop/v0.1.9/conduit-0.1.9-windows-x64.exe
+    sha512: kmYkaKQ7REqlsj/2QZlSV2U5xj4N8UTJ4hMtE0X3OLJ1/gV6Tfgjq6wqLk+8d9lbmwg1htGoB7KBhlqsC6gEmw==
+    size: 45118850
+releaseDate: 2026-12-26T18:31:24Z
