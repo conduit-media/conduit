@@ -4589,6 +4589,7 @@ internal fun PlaybackSettingsScreen(platform: PlatformInfo, preferences: DeviceP
             }
             SettingsToggle("Miniplayer on back", "Minimize instead of closing on Back", preferences.miniplayerOnBack) { update(preferences.copy(miniplayerOnBack = it)) }
             SettingsToggle("Touch gestures", "Double-tap seeking and player gestures", preferences.touchGestures) { update(preferences.copy(touchGestures = it)) }
+            SettingsToggle("Swipe for brightness and volume", "Left side for brightness, right side for volume", preferences.brightnessVolumeSwipes, enabled = preferences.touchGestures) { update(preferences.copy(brightnessVolumeSwipes = it)) }
             SettingsToggle("Hold to speed", "Hold the video to play faster", preferences.holdToSpeed) { update(preferences.copy(holdToSpeed = it)) }
         }
         SettingsGroup("Audio & subtitles") {

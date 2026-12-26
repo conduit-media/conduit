@@ -262,9 +262,11 @@ internal suspend fun PointerInputScope.detectMiniPlayerGestures(
 /**
  * Shrinks the full-screen player towards its corner under a finger that swipes down. It looks at touches before the
  * player does, and takes them over only once they are clearly a swipe, so taps, holds and seeking keep working.
+ * With [levelSwipes] the sides of the player change brightness and volume, which leaves the middle.
  */
 internal suspend fun PointerInputScope.detectSwipeToMiniPlayer(
     motion: MiniPlayerMotion,
+    levelSwipes: Boolean,
     container: () -> IntSize,
     reducedMotion: () -> Boolean,
     onMinimize: () -> Unit,
@@ -275,6 +277,7 @@ internal suspend fun PointerInputScope.detectSwipeToMiniPlayer(
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
         if (down.position.y < systemEdge) return@awaitEachGesture
+        if (levelSwipes && playerLevelAt(down.position.x, size.width) != null) return@awaitEachGesture
         val travel = container().toSize().height.coerceAtLeast(1f) * .8f
         val tracker = VelocityTracker()
         var moved = Offset.Zero

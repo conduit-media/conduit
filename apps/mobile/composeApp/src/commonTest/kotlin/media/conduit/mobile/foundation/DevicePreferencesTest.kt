@@ -40,6 +40,15 @@ class DevicePreferencesTest {
     }
 
     @Test
+    fun brightnessAndVolumeSwipesAreOnUntilTurnedOff() {
+        val store = MemorySettingsStore()
+        val repository = DevicePreferencesRepository(store)
+        assertTrue(repository.load().brightnessVolumeSwipes)
+        repository.save(repository.load().copy(brightnessVolumeSwipes = false))
+        assertFalse(DevicePreferencesRepository(store).load().brightnessVolumeSwipes)
+    }
+
+    @Test
     fun secondarySubtitlePreferencePreservesLegacyPrimaryAndRoundTripsNone() {
         val store = MemorySettingsStore()
         store.put("preferences.v1.subtitle-language", "Japanese")
