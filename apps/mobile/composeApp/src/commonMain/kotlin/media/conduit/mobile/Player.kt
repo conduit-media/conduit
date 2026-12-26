@@ -13,7 +13,7 @@ import kotlinx.coroutines.launch
 import media.conduit.mobile.account.SubtitleItem
 import media.conduit.mobile.foundation.SubtitleStyle
 
-private const val PlayerHoldToSpeedDelayMs = 450L
+internal const val PlayerHoldToSpeedDelayMs = 450L
 private const val PlayerDoubleTapTimeoutMs = 300L
 
 /** The app can expose PiP only after the native player has a usable video timeline. */

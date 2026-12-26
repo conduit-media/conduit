@@ -42,6 +42,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -117,6 +120,45 @@ private fun AndroidPlayerSystemChrome(presentation: PlaybackPresentation) {
         onDispose { activity?.setConduitImmersivePlayback(false) }
     }
 }
+
+/** How long mpv keeps its surface once the player fills the screen, which phones then turn to landscape. */
+private const val SurfaceSettleMillis = 600L
+
+private class SteadySurface {
+    var size = IntSize.Zero
+    var aspectRatio = 16f / 9f
+}
+
+/**
+ * mpv shows broken frames whenever its surface changes size. While it is [held], the surface keeps the size it had
+ * on the whole screen and is scaled instead, so that the picture fits the player. [filled] is for a picture that
+ * covers the surface without bars.
+ */
+private fun Modifier.steadySurface(
+    surface: SteadySurface,
+    held: Boolean,
+    filled: Boolean,
+): Modifier = layout { measurable, constraints ->
+    val player = IntSize(constraints.maxWidth, constraints.maxHeight)
+    if (!held || surface.size == IntSize.Zero) surface.size = player
+    val size = surface.size
+    val scale = if (filled) {
+        maxOf(player.width / size.width.coerceAtLeast(1).toFloat(), player.height / size.height.coerceAtLeast(1).toFloat())
+    } else {
+        pictureWidth(player, surface.aspectRatio) / pictureWidth(size, surface.aspectRatio)
+    }
+    val view = measurable.measure(Constraints.fixed(size.width, size.height))
+    layout(player.width, player.height) {
+        view.placeWithLayer((player.width - size.width) / 2, (player.height - size.height) / 2) {
+            scaleX = scale
+            scaleY = scale
+        }
+    }
+}
+
+/** How wide a picture is once it fits into [space]. */
+private fun pictureWidth(space: IntSize, aspectRatio: Float): Float =
+    minOf(space.width.toFloat(), space.height * aspectRatio).coerceAtLeast(1f)
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -238,6 +280,13 @@ actual fun NativePlayer(
     var draggedPosition by remember(player) { mutableFloatStateOf(0f) }
     var trackPanel by remember { mutableStateOf<Int?>(null) }
     var syncByEarOpen by remember { mutableStateOf(false) }
+    val steadySurface = remember { SteadySurface() }
+    val moving = interactiveResize || presentation == PlaybackPresentation.Mini
+    var surfaceHeld by remember { mutableStateOf(moving) }
+    LaunchedEffect(moving) {
+        if (!moving) delay(SurfaceSettleMillis)
+        surfaceHeld = moving
+    }
     LaunchedEffect(trackPanel) { onOverlayVisibilityChanged(trackPanel != null) }
     // Android TV draws its own control bar in the session host and calls back through this bridge.
     val engineBridge = LocalPlayerEngineBridge.current
@@ -716,6 +765,7 @@ actual fun NativePlayer(
             buffering = next.buffering
             playbackSpeed = mpvSnapshot?.playbackSpeed ?: player.playbackParameters.speed
             (activity as? MainActivity)?.updateConduitPipVideoSize(next.videoWidth, next.videoHeight)
+            steadySurface.aspectRatio = playbackAspectRatio(next.videoWidth, next.videoHeight)
             (activity as? MainActivity)?.updateConduitPipReadiness(next.pipReady)
             (activity as? MainActivity)?.updateConduitPictureInPictureParams()
             delay(500)
@@ -894,7 +944,11 @@ actual fun NativePlayer(
                     if (mpvView === it) mpvView = null
                     runCatching { it.destroySafely() }
                 },
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.steadySurface(
+                    steadySurface,
+                    held = moving || surfaceHeld,
+                    filled = resizeMode != AspectRatioFrameLayout.RESIZE_MODE_FIT,
+                ),
             )
         } else {
             AndroidView(

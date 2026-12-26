@@ -15,8 +15,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.calculatePan
-import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -53,7 +51,8 @@ import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.runtime.*
-import androidx.compose.animation.core.animateIntOffsetAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
@@ -95,13 +94,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.pointer.positionChanged
-import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -123,8 +119,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.math.abs
-import kotlin.math.roundToInt
-import kotlin.math.sqrt
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
 import coil3.compose.AsyncImage
@@ -1987,30 +1981,28 @@ private fun BoxScope.PlaybackSessionHost(
     }
     var playerOverlayVisible by remember(request.identity, request.url) { mutableStateOf(false) }
     var temporarySpeedActive by remember(request.identity, request.url) { mutableStateOf(false) }
-    var miniOffset by remember(request.identity, request.url) { mutableStateOf(IntOffset.Zero) }
-    var miniWidthDp by remember(request.identity, request.url, expanded, isTablet) {
-        mutableFloatStateOf(if (expanded || isTablet) 320f else 220f)
-    }
-    var miniDockedLeft by remember(request.identity, request.url) { mutableStateOf(false) }
-    var miniDockedTop by remember(request.identity, request.url) { mutableStateOf(false) }
-    var miniGestureActive by remember(request.identity, request.url) { mutableStateOf(false) }
     var playbackHasStarted by remember(session.sessionId, request.identity, request.url) { mutableStateOf(false) }
     var consumedQueueItemKey by remember(session.sessionId) { mutableStateOf<String?>(null) }
     var startupRecoveryRequested by remember(session.sessionId) { mutableStateOf(false) }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
-    var miniSize by remember { mutableStateOf(IntSize.Zero) }
     val playbackSurfaceReady = session.playback.videoWidth > 0 && session.playback.videoHeight > 0
     val density = LocalDensity.current
     val reducedMotion = LocalReducedMotion.current
-    val animatedMiniOffset by animateIntOffsetAsState(
-        targetValue = miniOffset,
-        animationSpec = if (reducedMotion) androidx.compose.animation.core.snap() else spring(dampingRatio = .78f, stiffness = 520f),
-        label = "mini-player-corner",
-    )
+    val mini = session.presentation == PlaybackPresentation.Mini && tv == null
+    val miniMotion = remember { MiniPlayerMotion(scope, mini) }
+    val currentReducedMotion by rememberUpdatedState(reducedMotion)
+    LaunchedEffect(mini, systemPip, session.transition != null) {
+        // The opening cover hides the player, and Picture in Picture shows it on its own.
+        miniMotion.settle(mini, instantly = reducedMotion || systemPip || session.transition != null)
+    }
 
-    PlayerOrientationLock(
-        active = session.presentation == PlaybackPresentation.FullScreen,
-    )
+    // Turning the screen freezes the app for a moment, so it waits until the player has stopped moving.
+    var landscape by remember { mutableStateOf(fullScreen) }
+    LaunchedEffect(fullScreen, mini, miniMotion.fillsScreen, miniMotion.inCorner) {
+        if (fullScreen && miniMotion.fillsScreen) landscape = true
+        else if (!fullScreen && (!mini || miniMotion.inCorner)) landscape = false
+    }
+    PlayerOrientationLock(active = landscape)
     LaunchedEffect(request.identity, request.url) {
         var lastCheckpoint: Triple<Long, Long, Boolean>? = null
         while (true) {
@@ -2244,29 +2236,56 @@ private fun BoxScope.PlaybackSessionHost(
     ) {
         // Adaptive iOS hides the native bar, but the mini-player keeps its
         // corner position so scrolling does not make it jump vertically.
-        val miniBottomPadding = if (bottomNavigationVisible) 116.dp else 12.dp
-        val renderedMiniOffset = if (miniGestureActive) miniOffset else animatedMiniOffset
+        val systemBarHeight = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
+        val miniBottomPadding = animateDpAsState(
+            if (bottomNavigationVisible) 116.dp else 12.dp + systemBarHeight,
+            if (reducedMotion) snap() else spring(stiffness = 380f),
+            label = "mini-player-bottom",
+        )
         val miniAspectRatio = playbackAspectRatio(
             session.playback.videoWidth,
             session.playback.videoHeight,
         )
-        val miniLayout = Modifier
-            .align(Alignment.BottomEnd)
-            .padding(end = 12.dp, bottom = miniBottomPadding)
-            .offset { renderedMiniOffset }
-            .width(miniWidthDp.dp)
-            .aspectRatio(miniAspectRatio)
-        val playerModifier = if (fullScreen || systemPip || tv != null) {
-            Modifier.fillMaxSize()
-        } else {
-            miniLayout.clip(RoundedCornerShape(12.dp))
-        }.pointerInput(controller) {
-            // Observes touches before the player's own gestures, without consuming them.
-            awaitEachGesture {
-                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                controller.noteViewerInput()
+        val miniTopPadding = WindowInsets.statusBars.getTop(density)
+        val minimumMiniWidthDp = if (expanded || isTablet) 240f else 180f
+        fun miniWidthDp(containerWidthPx: Int, wantedDp: Float?): Float {
+            val available = with(density) { containerWidthPx.toDp().value } - 24f
+            val maximum = when {
+                isTablet -> (available * .60f).coerceAtMost(720f)
+                expanded -> 480f
+                else -> 340f
+            }.coerceAtMost(available).coerceAtLeast(minimumMiniWidthDp)
+            return (wantedDp ?: if (expanded || isTablet) 320f else 220f).coerceIn(minimumMiniWidthDp, maximum)
+        }
+        val miniSpace: (IntSize) -> MiniPlayerSpace = { container ->
+            with(density) {
+                val width = miniWidthDp(container.width, miniMotion.widthDp).dp.toPx()
+                val side = 12.dp.toPx()
+                MiniPlayerSpace(
+                    container = Size(container.width.toFloat(), container.height.toFloat()),
+                    mini = Size(width, width / miniAspectRatio),
+                    side = side,
+                    top = miniTopPadding + side,
+                    bottom = miniBottomPadding.value.toPx(),
+                )
             }
         }
+        val swipesToMini = skipPromptEligible && miniplayerOnBack && preferences.touchGestures
+        val playerBounds = if (tv == null && !systemPip) Modifier.miniPlayerBounds(miniMotion, miniSpace) else Modifier.fillMaxSize()
+        val playerModifier = playerBounds
+            .pointerInput(controller) {
+                // Observes touches before the player's own gestures, without consuming them.
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    controller.noteViewerInput()
+                }
+            }
+            .pointerInput(controller, swipesToMini) {
+                if (!swipesToMini) return@pointerInput
+                detectSwipeToMiniPlayer(miniMotion, { containerSize }, { currentReducedMotion }) {
+                    controller.leaveFullScreen(miniplayerOnBack = true)
+                }
+            }
         // Keep one native player mounted while a replacement stream resolves.
         // Nuvio follows this lifecycle: the existing surface stays attached and
         // the bridge receives a new URL, avoiding a second UIKit/Metal startup
@@ -2275,7 +2294,7 @@ private fun BoxScope.PlaybackSessionHost(
         NativePlayer(
             url = request.url,
             loadId = session.sessionId,
-            controlsEnabled = playbackTransition == null,
+            controlsEnabled = playbackTransition == null && miniMotion.fillsScreen,
             transportEnabled = !controller.partyGuest,
             active = playbackTransition == null || playbackTransition.loadingSessionId == session.sessionId,
             presentation = session.presentation,
@@ -2317,7 +2336,7 @@ private fun BoxScope.PlaybackSessionHost(
             onTemporarySpeedChanged = { temporarySpeedActive = it },
             onSystemPipChanged = controller::systemPipChanged,
             onSystemPipAvailabilityChanged = controller::systemPipAvailabilityChanged,
-            interactiveResize = miniGestureActive,
+            interactiveResize = miniMotion.resizing,
             modifier = playerModifier,
             onState = { playback ->
                 controller.updatePlayback(
@@ -2368,7 +2387,7 @@ private fun BoxScope.PlaybackSessionHost(
                     },
                 ),
             )
-        } else if (fullScreen || pipHandoffVisible) {
+        } else if ((fullScreen && miniMotion.fillsScreen) || pipHandoffVisible) {
             if (playbackTransition != null || (initialPlaybackLoad && !presentPlaybackError)) {
                 PlayerOpeningOverlay(
                     artwork = playbackTransition?.artwork ?: coverRequest?.artwork,
@@ -2706,101 +2725,24 @@ private fun BoxScope.PlaybackSessionHost(
             if (fullScreen) {
                 PlayerQueueToast(modifier = Modifier.align(Alignment.TopCenter))
             }
-        } else if (!systemPip) {
-            val edgePaddingPx = with(density) { 12.dp.roundToPx() }
-            val bottomPaddingPx = with(density) { miniBottomPadding.roundToPx() }
-            val topPaddingPx = WindowInsets.statusBars.getTop(density) + edgePaddingPx
-            val horizontalLimit = (containerSize.width - miniSize.width - edgePaddingPx * 2).coerceAtLeast(0)
-            val verticalLimit = (
-                containerSize.height - miniSize.height - bottomPaddingPx - topPaddingPx
-            ).coerceAtLeast(0)
-            val minimumWidthDp = if (expanded || isTablet) 240f else 180f
-            val availableWidthDp = with(density) {
-                (containerSize.width - 24.dp.roundToPx()).coerceAtLeast(1).toDp().value
-            }
-            val maximumWidthDp = (if (isTablet) {
-                (availableWidthDp * .60f).coerceAtMost(720f)
-            } else if (expanded) {
-                480f
-            } else {
-                340f
-            }).coerceAtMost(availableWidthDp).coerceAtLeast(minimumWidthDp)
-            val currentHorizontalLimit by rememberUpdatedState(horizontalLimit)
-            val currentVerticalLimit by rememberUpdatedState(verticalLimit)
-            val currentMinimumWidthDp by rememberUpdatedState(minimumWidthDp)
-            val currentMaximumWidthDp by rememberUpdatedState(maximumWidthDp)
-            val minimumFlingSpeedPx = with(density) { 50.dp.toPx() }
-            val currentMinimumFlingSpeedPx by rememberUpdatedState(minimumFlingSpeedPx)
-            LaunchedEffect(horizontalLimit, verticalLimit, miniGestureActive) {
-                miniOffset = if (miniGestureActive) {
-                    IntOffset(
-                        miniOffset.x.coerceIn(-horizontalLimit, 0),
-                        miniOffset.y.coerceIn(-verticalLimit, 0),
-                    )
-                } else {
-                    IntOffset(
-                        x = if (miniDockedLeft) -horizontalLimit else 0,
-                        y = if (miniDockedTop) -verticalLimit else 0,
-                    )
-                }
-            }
+        } else if (mini) {
+            val currentMiniSpace by rememberUpdatedState({ miniSpace(containerSize) })
+            val zoomedMiniWidthDp by rememberUpdatedState({ zoom: Float ->
+                miniWidthDp(containerSize.width, miniWidthDp(containerSize.width, miniMotion.widthDp) * zoom)
+            })
             Box(
-                miniLayout
-                    .clip(RoundedCornerShape(12.dp))
-                    .onSizeChanged { miniSize = it }
-                    .pointerInput(request.identity, containerSize) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            val velocityTracker = VelocityTracker()
-                            var trackedDrag = Offset.Zero
-                            var resizedDuringGesture = false
-                            velocityTracker.addPosition(down.uptimeMillis, trackedDrag)
-                            miniGestureActive = true
-                            do {
-                                val event = awaitPointerEvent()
-                                val pan = event.calculatePan()
-                                val zoom = event.calculateZoom()
-                                if (event.changes.count { it.pressed } > 1) {
-                                    resizedDuringGesture = true
-                                }
-                                miniWidthDp = (miniWidthDp * zoom).coerceIn(
-                                    currentMinimumWidthDp,
-                                    currentMaximumWidthDp,
-                                )
-                                miniOffset = IntOffset(
-                                    x = (miniOffset.x + pan.x.roundToInt())
-                                        .coerceIn(-currentHorizontalLimit, 0),
-                                    y = (miniOffset.y + pan.y.roundToInt())
-                                        .coerceIn(-currentVerticalLimit, 0),
-                                )
-                                trackedDrag += pan
-                                val eventTime = event.changes.maxOfOrNull { it.uptimeMillis }
-                                    ?: down.uptimeMillis
-                                velocityTracker.addPosition(eventTime, trackedDrag)
-                                event.changes.forEach { change ->
-                                    if (change.positionChanged()) change.consume()
-                                }
-                            } while (event.changes.any { it.pressed })
-                            val velocity = velocityTracker.calculateVelocity()
-                            val speed = sqrt(velocity.x * velocity.x + velocity.y * velocity.y)
-                            if (!resizedDuringGesture && speed >= currentMinimumFlingSpeedPx) {
-                                val projectedX = miniOffset.x + velocity.x * .25f
-                                val projectedY = miniOffset.y + velocity.y * .25f
-                                val horizontalDominant = abs(velocity.x) > abs(velocity.y) * 1.35f
-                                val verticalDominant = abs(velocity.y) > abs(velocity.x) * 1.35f
-                                if (!verticalDominant) {
-                                    miniDockedLeft = projectedX < -currentHorizontalLimit / 2f
-                                }
-                                if (!horizontalDominant) {
-                                    miniDockedTop = projectedY < -currentVerticalLimit / 2f
-                                }
-                            }
-                            miniGestureActive = false
-                            miniOffset = IntOffset(
-                                x = if (miniDockedLeft) -currentHorizontalLimit else 0,
-                                y = if (miniDockedTop) -currentVerticalLimit else 0,
-                            )
-                        }
+                Modifier
+                    .miniPlayerBounds(miniMotion, miniSpace)
+                    // The controls come in as the player nears its corner.
+                    .graphicsLayer { alpha = ((miniMotion.progress - .6f) / .4f).coerceIn(0f, 1f) }
+                    .pointerInput(controller) {
+                        detectMiniPlayerGestures(
+                            motion = miniMotion,
+                            space = { currentMiniSpace() },
+                            zoomedWidthDp = { zoomedMiniWidthDp(it) },
+                            reducedMotion = { currentReducedMotion },
+                            onDismissed = controller::close,
+                        )
                     }
                     .clickable(onClick = onRestore),
             ) {
