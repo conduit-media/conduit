@@ -1341,8 +1341,9 @@ impl PlayerView {
     fn drawer_view(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let drawer = self.drawer.as_ref()?;
         let open = drawer.open != DrawerOpen::Closed;
-        // The handle would cover an open menu.
-        let handle_shown = self.controls_opacity > 0. && self.menus.open.is_none();
+        // The handle would cover an open menu, or what is up next.
+        let covers = self.menus.open.is_some() || self.prompt.read(cx).visible();
+        let handle_shown = self.controls_opacity > 0. && !covers;
         if !open && !handle_shown {
             return None;
         }

@@ -96,7 +96,7 @@ impl Prompt {
         cx.notify();
     }
 
-    fn visible(&self) -> bool {
+    pub fn visible(&self) -> bool {
         self.due && !self.dismissed && self.up_next.is_some()
     }
 

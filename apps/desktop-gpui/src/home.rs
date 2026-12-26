@@ -23,9 +23,9 @@ use conduit_core::{
     home::{HomeCatalog, HomeRow, HomeRowSetting, arrange_home_rows},
 };
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, ElementId, Entity, EventEmitter, IntoElement,
-    ListAlignment, ListState, Render, ScrollHandle, SharedString, Stateful, Task, Window, div,
-    list, prelude::*, relative,
+    AnyElement, Bounds, ClickEvent, ContentMask, Context, Div, ElementId, Entity, EventEmitter,
+    IntoElement, ListAlignment, ListState, PathBuilder, Pixels, Render, ScrollHandle, SharedString,
+    Stateful, Task, Window, canvas, div, list, point, prelude::*, relative, size,
 };
 use std::{collections::HashMap, ops::Range, rc::Rc, time::Duration};
 
@@ -518,6 +518,46 @@ fn home_rows(profile: &Profile, addons: &[Addon]) -> Vec<Row> {
             scroll: ScrollHandle::new(),
         })
         .collect()
+}
+
+/// A progress line along the bottom of a picture, inside its round corners. GPUI
+/// clips children to a rectangle only, so the line is drawn in that shape.
+pub fn progress_edge(fraction: f32, height: f32, radius: f32) -> impl IntoElement {
+    let (height, radius) = (px(height), px(radius));
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let rise = f32::from(radius - height);
+            let inset = radius - gpui::px((f32::from(radius).powi(2) - rise.powi(2)).sqrt());
+            let (left, right) = (bounds.left(), bounds.right());
+            let (top, bottom) = (bounds.top(), bounds.bottom());
+            let mut edge = PathBuilder::fill();
+            let arc = |edge: &mut PathBuilder, to| {
+                edge.arc_to(point(radius, radius), Pixels::ZERO, false, false, to);
+            };
+            edge.move_to(point(left + inset, top));
+            arc(&mut edge, point(left + radius, bottom));
+            edge.line_to(point(right - radius, bottom));
+            arc(&mut edge, point(right - inset, top));
+            edge.close();
+            let Ok(edge) = edge.build() else {
+                return;
+            };
+            window.paint_path(edge.clone(), alpha(theme::white(), 0.2));
+            let filled = size(bounds.size.width * fraction, bounds.size.height);
+            let filled = ContentMask {
+                bounds: Bounds::new(bounds.origin, filled),
+            };
+            window.with_content_mask(Some(filled), |window| {
+                window.paint_path(edge, theme::amber_400());
+            });
+        },
+    )
+    .absolute()
+    .bottom_0()
+    .left_0()
+    .right_0()
+    .h(height)
 }
 
 /// An amber line filled to `fraction`.
