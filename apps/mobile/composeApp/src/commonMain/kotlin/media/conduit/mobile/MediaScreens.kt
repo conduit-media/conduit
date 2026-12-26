@@ -113,6 +113,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sign
 
 internal val VideoItem.displayTitle: String
     get() = title?.takeIf(String::isNotBlank)
@@ -2315,15 +2316,21 @@ internal fun MediaDetailsScreen(
         )
         return
     }
-    val stepFade = rememberScreenFade(
+    val steps = rememberScreenTransition(
         when {
             waitingForSavedPlayback || openingPlayback -> "opening"
             streamPageOpen -> "streams"
             else -> "details"
         },
-    )
+    ) { from, to ->
+        when {
+            from == "details" && to == "streams" -> ScreenMotion.Push
+            from == "streams" && to == "details" -> ScreenMotion.Pop
+            else -> ScreenMotion.Fade
+        }
+    }
     if (waitingForSavedPlayback || openingPlayback) {
-        Box(Modifier.fillMaxSize().fadeBetween(stepFade)) {
+        Box(Modifier.fillMaxSize().moveBetween(steps)) {
             PlayerOpeningOverlay(
                 artwork = pageArtwork,
                 logo = meta?.logo,
@@ -2351,7 +2358,7 @@ internal fun MediaDetailsScreen(
     }
     if (streamPageOpen) {
         val closeStreamPage = { closeStreamSelection() }
-        Box(Modifier.fillMaxSize().fadeBetween(stepFade)) {
+        Box(Modifier.fillMaxSize().moveBetween(steps)) {
             StreamSelectionScreen(
                 videoId = selectedVideo?.id ?: streamVideoId ?: item.id,
                 mediaId = item.id,
@@ -2455,9 +2462,15 @@ internal fun MediaDetailsScreen(
             seasonRoom = visible.coerceIn(0, seasonRoom)
         }
     }
+    // How far the episodes still have to slide: 1 from the right for a later season, -1 from the left for an earlier one.
+    var seasonShift by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(selectedSeason) {
+        if (seasonShift != 0f) animate(seasonShift, 0f, animationSpec = tween(FadeMillis)) { value, _ -> seasonShift = value }
+    }
     val selectSeason: (Int) -> Unit = { season ->
         detailsSeasonManuallySelected = true
         if (season != selectedSeason) {
+            if (!reducedMotion) seasonShift = if (detailSeasons.indexOf(season) > detailSeasons.indexOf(selectedSeason)) 1f else -1f
             selectedSeason = season
             seasonRoom = detailsListState.layoutInfo.viewportSize.height
             // Below pinned tabs a season starts at its first episode.
@@ -2472,7 +2485,7 @@ internal fun MediaDetailsScreen(
         details?.runtime?.let(::compactRuntime),
         details?.contentRating,
     ).map(String::trim).filter(String::isNotBlank)
-    Box(Modifier.fillMaxSize().fadeBetween(stepFade)) {
+    Box(Modifier.fillMaxSize().moveBetween(steps)) {
         LazyColumn(
             state = detailsListState,
             modifier = Modifier.fillMaxSize().nestedScroll(heroPullConnection),
@@ -2701,7 +2714,16 @@ internal fun MediaDetailsScreen(
                 val episodeTitle =
                     if (namedTitle != null && video.episode != null) "${video.episode}. $namedTitle"
                     else video.displayTitle
-                Column(Modifier.graphicsLayer { alpha = detailsAlpha }.fillMaxWidth().padding(start = PageGutter, end = PageGutter, top = 6.dp, bottom = 4.dp)) {
+                Column(
+                    // The last season's episodes stay a moment longer, to fade and slide out ahead of the new ones.
+                    Modifier.animateItem(fadeInSpec = null, placementSpec = null, fadeOutSpec = fadeSpec(150))
+                        .graphicsLayer {
+                            val leaving = video.season != selectedSeason
+                            translationX = (if (leaving) seasonShift - sign(seasonShift) else seasonShift) * size.width / 5
+                            alpha = if (leaving) detailsAlpha else detailsAlpha * (1f - abs(seasonShift))
+                        }
+                        .fillMaxWidth().padding(start = PageGutter, end = PageGutter, top = 6.dp, bottom = 4.dp),
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().combinedClickable(
                             onClickLabel = "Play ${video.displayTitle}",
@@ -3993,7 +4015,11 @@ internal fun ProfileSettingsScreen(
         historyFromLibrary = false
         if (wasFromLibrary) dispatch(AppAction.Navigate(AppDestination.Library)) else route = ProfileRoute.Settings
     }
-    LaunchedEffect(launchRequest) {
+    // Done while composing, so that the page before does not show for a frame.
+    var handledRequest by remember { mutableStateOf<ProfileLaunchRequest?>(null) }
+    val launched = launchRequest != handledRequest
+    if (launched) {
+        handledRequest = launchRequest
         when (launchRequest?.target) {
             ProfileLaunchTarget.Addons -> route = ProfileRoute.Addons
             ProfileLaunchTarget.Manage -> route = ProfileRoute.Switcher
@@ -4014,30 +4040,7 @@ internal fun ProfileSettingsScreen(
         interactiveBackRoute = route
         interactiveBackHistoryFromLibrary = historyFromLibrary
         interactiveBackDestination = state.destination
-        when (route) {
-            ProfileRoute.Settings -> Unit
-            ProfileRoute.History -> closeHistory()
-            ProfileRoute.Overview -> route = ProfileRoute.Settings
-            ProfileRoute.Calendar,
-            ProfileRoute.Switcher -> route = ProfileRoute.Overview
-            ProfileRoute.Create -> route = ProfileRoute.Switcher
-            is ProfileRoute.Edit -> route = ProfileRoute.Overview
-            ProfileRoute.Diagnostics -> route = ProfileRoute.Advanced
-            ProfileRoute.HomeRows,
-            ProfileRoute.Collections -> route = ProfileRoute.Content
-            is ProfileRoute.EditCollection -> route = ProfileRoute.Collections
-            ProfileRoute.Data,
-            ProfileRoute.Addons,
-            ProfileRoute.Account,
-            ProfileRoute.Appearance,
-            ProfileRoute.Content,
-            ProfileRoute.Playback,
-            ProfileRoute.Advanced,
-            ProfileRoute.Integrations,
-            ProfileRoute.Supporters,
-            ProfileRoute.Privacy,
-            ProfileRoute.Licenses -> route = ProfileRoute.Settings
-        }
+        if (route == ProfileRoute.History) closeHistory() else route.parent()?.let { route = it }
     }
     fun cancelInteractiveBack() {
         interactiveBackDestination?.let { destination ->
@@ -4054,9 +4057,15 @@ internal fun ProfileSettingsScreen(
         onBackCancelled = ::cancelInteractiveBack,
         interactiveBack = true,
     )
-    val pageFade = rememberScreenFade(route)
+    val pages = rememberScreenTransition(route) { from, to ->
+        when {
+            launched -> ScreenMotion.None
+            to in generateSequence(from.parent()) { it.parent() } -> ScreenMotion.Pop
+            else -> ScreenMotion.Push
+        }
+    }
     @Suppress("NAME_SHADOWING")
-    val modifier = modifier.fadeBetween(pageFade)
+    val modifier = modifier.moveBetween(pages)
     // Shared, so that the calendar shows at once what the profile page has loaded.
     val calendarMetadata = rememberWatchMetadataCache(api, profileSync.snapshot?.addons.orEmpty())
     // Kept while the calendar is open, so that the number is still there on the way back.
@@ -4863,6 +4872,32 @@ private sealed interface ProfileRoute {
     data object Collections : ProfileRoute
     data class EditCollection(val collection: MediaCollection) : ProfileRoute
     data class Edit(val profile: ProfileSummary) : ProfileRoute
+}
+
+/** Where Back leads, or null from the settings page itself. */
+private fun ProfileRoute.parent(): ProfileRoute? = when (this) {
+    ProfileRoute.Settings -> null
+    ProfileRoute.Calendar,
+    ProfileRoute.Switcher,
+    is ProfileRoute.Edit -> ProfileRoute.Overview
+    ProfileRoute.Create -> ProfileRoute.Switcher
+    ProfileRoute.Diagnostics -> ProfileRoute.Advanced
+    ProfileRoute.HomeRows,
+    ProfileRoute.Collections -> ProfileRoute.Content
+    is ProfileRoute.EditCollection -> ProfileRoute.Collections
+    ProfileRoute.Overview,
+    ProfileRoute.History,
+    ProfileRoute.Data,
+    ProfileRoute.Addons,
+    ProfileRoute.Account,
+    ProfileRoute.Appearance,
+    ProfileRoute.Content,
+    ProfileRoute.Playback,
+    ProfileRoute.Advanced,
+    ProfileRoute.Integrations,
+    ProfileRoute.Supporters,
+    ProfileRoute.Privacy,
+    ProfileRoute.Licenses -> ProfileRoute.Settings
 }
 
 @Composable

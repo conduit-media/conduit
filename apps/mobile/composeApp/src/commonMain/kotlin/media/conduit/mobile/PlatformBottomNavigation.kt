@@ -14,6 +14,7 @@ internal expect fun PlatformBottomNavigation(
     adaptive: Boolean,
     adaptiveHidden: Boolean,
     visible: Boolean,
+    screens: ScreenTransition<*>?,
     onSelect: (AppDestination) -> Unit,
     modifier: Modifier = Modifier,
 )
