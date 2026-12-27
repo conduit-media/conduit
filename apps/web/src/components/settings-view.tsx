@@ -69,7 +69,6 @@ import { AddonSourceRow } from "./addon-source"
 import { CollectionsSettings } from "./collections-settings"
 import { addonSource, newProfileAddonFields, type AddonChoice } from "../lib/addon-sharing"
 import { PROFILE_COLORS, ProfileAvatar, ProfileColorPicker, avatarGradient } from "./profile-switcher"
-import { PageHeader, pageClassName } from "./ui/page"
 import { SwitchIndicator } from "./ui/switch"
 import { Section } from "./ui/section"
 import { TmdbCredit } from "./tmdb-credit"
@@ -90,7 +89,7 @@ interface SettingsEntry {
   id: SettingsPage
   group: "Account" | "General" | "About" | "Advanced"
   title: string
-  description: string
+  /** More words to find it by. */
   keywords: string
   icon: LucideIcon
 }
@@ -100,81 +99,71 @@ const settingsEntries: SettingsEntry[] = [
     id: "updates",
     group: "About",
     title: "Updates",
-    description: "Client and server versions",
-    keywords: "stable nightly release version update",
+    keywords: "client and server versions stable nightly release version update",
     icon: Download,
   },
   {
     id: "profile",
     group: "Account",
     title: "Profile",
-    description: "Identity and viewing profile",
-    keywords: "name kids household",
+    keywords: "identity and viewing profile name kids household",
     icon: UserRound,
   },
   {
     id: "account",
     group: "Account",
     title: "Account & security",
-    description: "Password and recovery",
-    keywords: "login oauth codes sign out",
+    keywords: "password and recovery login oauth codes sign out",
     icon: ShieldCheck,
   },
   {
     id: "appearance",
     group: "General",
     title: "Appearance & layout",
-    description: "Theme, motion, and display",
-    keywords: "amoled black accent color poster titles labels animation language",
+    keywords: "theme motion and display amoled black accent color poster titles labels animation language",
     icon: Palette,
   },
   {
     id: "content",
     group: "General",
     title: "Content & discovery",
-    description: "Add-ons, catalogs, and search",
-    keywords: "sources stremio home rows catalogs order rename hide",
+    keywords: "add-ons catalogs and search sources stremio home rows catalogs order rename hide",
     icon: Puzzle,
   },
   {
     id: "playback",
     group: "General",
     title: "Playback",
-    description: "Player, subtitles, and behavior",
     keywords:
-      "audio language autoplay volume resume stream source auto select forced still watching",
+      "player subtitles and behavior audio language autoplay volume resume stream source auto select forced still watching",
     icon: PlayCircle,
   },
   {
     id: "integrations",
     group: "General",
     title: "Integrations",
-    description: "Connected media services",
-    keywords: "trakt simkl mdblist scrobble sync watchlist history",
+    keywords: "connected media services trakt simkl mdblist scrobble sync watchlist history",
     icon: Link2,
   },
   {
     id: "data",
     group: "General",
     title: "Your data",
-    description: "Import, export, and portability",
-    keywords: "backup transfer json library history migrate stremio nuvio",
+    keywords: "import export and portability backup transfer json library history migrate stremio nuvio",
     icon: Database,
   },
   {
     id: "about",
     group: "About",
     title: "About conduit",
-    description: "Project, privacy, and licenses",
-    keywords: "contributors supporters attribution version",
+    keywords: "project privacy and licenses contributors supporters attribution version",
     icon: BadgeInfo,
   },
   {
     id: "advanced",
     group: "Advanced",
     title: "Advanced settings",
-    description: "Performance and diagnostics",
-    keywords: "cache hardware read ahead debug server experimental webgpu hdr dolby vision",
+    keywords: "performance and diagnostics cache hardware read ahead debug server experimental webgpu hdr dolby vision",
     icon: SlidersHorizontal,
   },
 ]
@@ -236,128 +225,121 @@ export function SettingsView({
     const needle = query.trim().toLowerCase()
     return needle
       ? settingsEntries.filter((entry) =>
-          `${entry.group} ${entry.title} ${entry.description} ${entry.keywords}`
-            .toLowerCase()
-            .includes(needle),
+          `${entry.group} ${entry.title} ${entry.keywords}`.toLowerCase().includes(needle),
         )
       : settingsEntries
   }, [query])
 
   return (
-    <main className={pageClassName}>
-      <PageHeader
-        title="Settings"
-        description="Profiles, playback, and this device."
-        actions={
-          saved && (
-            <span className="hidden items-center gap-2 text-xs text-emerald-300 sm:flex">
-              <Check size={13} /> Saved on this device
-            </span>
-          )
-        }
-      />
+    // Beside each other from `sm`, where the sidebar and the page scroll on their own.
+    <main className="px-4 py-8 sm:flex sm:h-full sm:p-0">
+      <aside className="mb-7 border-b border-zinc-800 pb-5 sm:mb-0 sm:flex sm:w-60 sm:shrink-0 sm:flex-col sm:border-b-0 sm:border-r sm:pb-0">
+        <h1 className="px-3 font-display text-lg font-semibold text-white sm:px-6 sm:pt-5">
+          Settings
+        </h1>
+        <div className="relative mb-3.5 mt-2.5 sm:mx-3">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" size={16} />
+          <input
+            className="h-10 w-full rounded-lg border border-zinc-800 bg-zinc-950 pl-10 pr-9 text-sm outline-none transition focus:border-amber-400/70 focus:ring-2 focus:ring-amber-400/15"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search settings"
+            aria-label="Search settings"
+          />
+          {query && (
+            <button
+              className="absolute right-2 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-white"
+              onClick={() => setQuery("")}
+              aria-label="Clear settings search"
+            >
+              <X size={14} />
+            </button>
+          )}
+        </div>
 
-      <div className="grid min-h-[calc(100vh-11rem)] gap-7 sm:grid-cols-[16rem_minmax(0,1fr)] lg:grid-cols-[18rem_minmax(0,1fr)] 2xl:grid-cols-[20rem_minmax(0,1fr)]">
-        <aside className="border-b border-zinc-800 pb-5 sm:border-b-0 sm:border-r sm:pb-0 sm:pr-5 lg:pr-7">
-          <div className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" size={16} />
-            <input
-              className="h-10 w-full rounded-lg border border-zinc-800 bg-zinc-950 pl-10 pr-9 text-sm outline-none transition focus:border-amber-400/70 focus:ring-2 focus:ring-amber-400/15"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search settings"
-              aria-label="Search settings"
-            />
-            {query && (
-              <button
-                className="absolute right-2 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-white"
-                onClick={() => setQuery("")}
-                aria-label="Clear settings search"
-              >
-                <X size={14} />
-              </button>
-            )}
-          </div>
+        <nav
+          className="space-y-3.5 sm:min-h-0 sm:flex-1 sm:overflow-y-auto sm:px-3 sm:pb-3"
+          aria-label="Settings categories"
+        >
+          {groups.map((group) => {
+            const entries = filtered.filter((entry) => entry.group === group)
+            if (!entries.length) return null
+            return (
+              <div key={group}>
+                <p className="mb-1 px-3 text-xs font-medium text-zinc-500">{group}</p>
+                {entries.map((entry) => (
+                  <SettingsNavItem
+                    key={entry.id}
+                    entry={entry}
+                    active={page === entry.id}
+                    onClick={() => setPage(entry.id)}
+                  />
+                ))}
+              </div>
+            )
+          })}
+          {!filtered.length && (
+            <p className="px-3 py-8 text-center text-sm text-zinc-500">
+              No settings match “{query}”.
+            </p>
+          )}
+        </nav>
+        {saved && (
+          <p className="hidden items-center gap-2 px-6 py-3 text-xs text-emerald-300 sm:flex">
+            <Check size={13} /> Saved on this device
+          </p>
+        )}
+      </aside>
 
-          <nav className="mt-4 pr-1" aria-label="Settings categories">
-            {groups.map((group) => {
-              const entries = filtered.filter((entry) => entry.group === group)
-              if (!entries.length) return null
-              return (
-                <div className="mb-5" key={group}>
-                  <p className="mb-1.5 px-3 text-xs font-medium text-zinc-500">
-                    {group}
-                  </p>
-                  <div className="space-y-1">
-                    {entries.map((entry) => (
-                      <SettingsNavItem
-                        key={entry.id}
-                        entry={entry}
-                        active={page === entry.id}
-                        onClick={() => setPage(entry.id)}
-                      />
-                    ))}
-                  </div>
-                </div>
-              )
-            })}
-            {!filtered.length && (
-              <p className="px-3 py-8 text-center text-sm text-zinc-500">
-                No settings match “{query}”.
-              </p>
-            )}
-          </nav>
-        </aside>
-
-        <section className="min-w-0">
-
-          <div className="w-full">
-            {page === "profile" && (
-              <ProfileSettings
-                profile={profile}
-                profiles={profiles}
-                householdId={householdId}
-                hasParentalPin={hasParentalPin}
-                tmdbEnabled={tmdbEnabled}
-                onSelectProfile={onSelectProfile}
-              />
-            )}
-            {page === "account" && <AccountSettings onSignedOut={onSignedOut} />}
-            {page === "appearance" && (
-              <AppearanceSettings preferences={preferences} update={update} />
-            )}
-            {page === "content" && (
-              <ContentSettings
-                profile={profile}
-                addons={addons}
-                tmdbListsEnabled={tmdbListsEnabled}
-                onAddons={() => onNavigate("addons")}
-              />
-            )}
-            {page === "playback" && <PlaybackSettings preferences={preferences} update={update} />}
-            {page === "integrations" && <IntegrationsSettings profile={profile} />}
-            {page === "data" && (
-              <DataSettings
-                profile={profile}
-                preferences={preferences}
-                onPreferences={setPreferences}
-              />
-            )}
-            {page === "updates" && (
-              <button
-                className="border border-white px-3 py-2 text-white"
-                onClick={() => onNavigate("updates")}
-              >
-                Open updates
-              </button>
-            )}
-            {page === "about" && <AboutSettings tmdbEnabled={tmdbEnabled} />}
-            {page === "advanced" && (
-              <AdvancedSettings preferences={preferences} update={update} profile={profile} />
-            )}
-          </div>
-        </section>
-      </div>
+      {/* The key starts every page at its top. */}
+      <section
+        key={page}
+        className="min-w-0 sm:flex-1 sm:overflow-y-auto sm:px-7 sm:pb-8 sm:pt-6"
+      >
+        {page === "profile" && (
+          <ProfileSettings
+            profile={profile}
+            profiles={profiles}
+            householdId={householdId}
+            hasParentalPin={hasParentalPin}
+            tmdbEnabled={tmdbEnabled}
+            onSelectProfile={onSelectProfile}
+          />
+        )}
+        {page === "account" && <AccountSettings onSignedOut={onSignedOut} />}
+        {page === "appearance" && (
+          <AppearanceSettings preferences={preferences} update={update} />
+        )}
+        {page === "content" && (
+          <ContentSettings
+            profile={profile}
+            addons={addons}
+            tmdbListsEnabled={tmdbListsEnabled}
+            onAddons={() => onNavigate("addons")}
+          />
+        )}
+        {page === "playback" && <PlaybackSettings preferences={preferences} update={update} />}
+        {page === "integrations" && <IntegrationsSettings profile={profile} />}
+        {page === "data" && (
+          <DataSettings
+            profile={profile}
+            preferences={preferences}
+            onPreferences={setPreferences}
+          />
+        )}
+        {page === "updates" && (
+          <button
+            className="border border-white px-3 py-2 text-white"
+            onClick={() => onNavigate("updates")}
+          >
+            Open updates
+          </button>
+        )}
+        {page === "about" && <AboutSettings tmdbEnabled={tmdbEnabled} />}
+        {page === "advanced" && (
+          <AdvancedSettings preferences={preferences} update={update} profile={profile} />
+        )}
+      </section>
     </main>
   )
 }
@@ -374,19 +356,15 @@ function SettingsNavItem({
   const Icon = entry.icon
   return (
     <button
-      className={`group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition ${active ? "bg-amber-400/12 text-zinc-100 ring-1 ring-inset ring-amber-400/10" : "text-zinc-400 hover:bg-white/[.045] hover:text-zinc-100"}`}
+      className={`group flex h-11 w-full items-center gap-2.5 rounded-[10px] px-3 text-left transition sm:h-[34px] ${active ? "bg-amber-400/12 text-zinc-100 ring-1 ring-inset ring-amber-400/10" : "text-zinc-400 hover:bg-white/[.045] hover:text-zinc-100"}`}
       onClick={onClick}
       aria-current={active ? "page" : undefined}
     >
       <Icon
         className={active ? "text-amber-300" : "text-zinc-500 group-hover:text-zinc-400"}
-        size={17}
+        size={16}
       />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-medium">{entry.title}</span>
-        <span className="mt-0.5 block truncate text-xs text-zinc-400">{entry.description}</span>
-      </span>
-      <ChevronRight className={active ? "text-amber-400/70" : "text-zinc-600"} size={15} />
+      <span className="min-w-0 flex-1 truncate text-sm font-medium">{entry.title}</span>
     </button>
   )
 }

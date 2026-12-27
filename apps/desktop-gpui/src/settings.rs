@@ -15,7 +15,7 @@ use crate::{
     collections::Collection,
     focus::Press as _,
     input::{Kind, TextField},
-    page::{self, PADDING, card, section},
+    page::{PADDING, card, section},
     preferences::{
         self, Accent, Preferences, READ_AHEAD, ResumeBehavior, SUBTITLE_POSITION, SUBTITLE_SIZE,
         Side, VOLUME,
@@ -24,7 +24,7 @@ use crate::{
     select::select,
     slider::{Look, slider},
     theme::{self, alpha, icon},
-    zoom::{px, units},
+    zoom::px,
 };
 use account::AccountSettings;
 use collections::Collections;
@@ -40,8 +40,10 @@ use profile::ProfileSettings;
 use std::{ops::RangeInclusive, sync::Arc, time::Duration};
 
 const REPOSITORY: &str = "https://github.com/conduit-media/conduit";
-/// The space between columns and between sections.
+/// The space between columns, between sections and beside the content.
 const GAP: f32 = 28.;
+/// The width of the sidebar.
+const SIDEBAR: f32 = 240.;
 
 const ACCENTS: [(Accent, &str); 5] = [
     (Accent::Amber, "Amber"),
@@ -96,7 +98,6 @@ struct Entry {
     page: Page,
     group: &'static str,
     title: &'static str,
-    description: &'static str,
     /// More words to find it by.
     keywords: &'static str,
     icon: &'static str,
@@ -108,81 +109,73 @@ const ENTRIES: [Entry; 10] = [
         page: Page::Profile,
         group: "Account",
         title: "Profile",
-        description: "Identity and viewing profile",
-        keywords: "name kids household",
+        keywords: "identity and viewing profile name kids household",
         icon: "user-round",
     },
     Entry {
         page: Page::Account,
         group: "Account",
         title: "Account & security",
-        description: "Password and recovery",
-        keywords: "login oauth codes sign out",
+        keywords: "password and recovery login oauth codes sign out",
         icon: "shield-check",
     },
     Entry {
         page: Page::Appearance,
         group: "General",
         title: "Appearance & layout",
-        description: "Theme and display",
-        keywords: "amoled black accent color poster titles labels",
+        keywords: "theme and display amoled black accent color poster titles labels",
         icon: "palette",
     },
     Entry {
         page: Page::Content,
         group: "General",
         title: "Content & discovery",
-        description: "Add-ons, catalogs, and search",
-        keywords: "sources stremio home rows catalogs collections order rename hide",
+        keywords: "add-ons catalogs and search sources stremio home rows \
+                   catalogs collections order rename hide",
         icon: "puzzle",
     },
     Entry {
         page: Page::Playback,
         group: "General",
         title: "Playback",
-        description: "Player, subtitles, and behavior",
-        keywords: "audio language autoplay volume resume stream source auto select forced \
-                   still watching skip intro outro",
+        keywords: "player subtitles and behavior audio language autoplay volume \
+                   resume stream source auto select forced still watching skip intro outro",
         icon: "circle-play",
     },
     Entry {
         page: Page::Integrations,
         group: "General",
         title: "Integrations",
-        description: "Connected media services",
-        keywords: "trakt simkl mdblist scrobble sync watchlist history",
+        keywords: "connected media services trakt simkl mdblist scrobble sync watchlist history",
         icon: "link-horizontal",
     },
     Entry {
         page: Page::Data,
         group: "General",
         title: "Your data",
-        description: "Import, export, and portability",
-        keywords: "backup transfer json library history migrate stremio nuvio",
+        keywords: "import export and portability backup transfer json \
+                   library history migrate stremio nuvio",
         icon: "database",
     },
     Entry {
         page: Page::Updates,
         group: "About",
         title: "Updates",
-        description: "Client and server versions",
-        keywords: "stable nightly release version update",
+        keywords: "client and server versions stable nightly release version update",
         icon: "download",
     },
     Entry {
         page: Page::About,
         group: "About",
         title: "About conduit",
-        description: "Project, privacy, and licenses",
-        keywords: "contributors supporters attribution version",
+        keywords: "project privacy and licenses contributors supporters attribution version",
         icon: "badge-info",
     },
     Entry {
         page: Page::Advanced,
         group: "Advanced",
         title: "Advanced settings",
-        description: "Performance and diagnostics",
-        keywords: "cache hardware read ahead server remember profile",
+        keywords: "performance and diagnostics cache hardware read ahead server remember profile",
         icon: "sliders-horizontal",
     },
 ];
@@ -192,11 +185,10 @@ impl Entry {
         let Self {
             group,
             title,
-            description,
             keywords,
             ..
         } = self;
-        let text = format!("{group} {title} {description} {keywords}").to_lowercase();
+        let text = format!("{group} {title} {keywords}").to_lowercase();
         text.contains(&search.trim().to_lowercase())
     }
 }
@@ -225,6 +217,8 @@ pub struct SettingsPage {
     /// Hides the note that a change was saved.
     saved: Option<Task<()>>,
     scroll: ScrollHandle,
+    /// That of the sidebar.
+    entries: ScrollHandle,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsPage {}
@@ -252,6 +246,7 @@ impl SettingsPage {
             dragging: None,
             saved: None,
             scroll: ScrollHandle::new(),
+            entries: ScrollHandle::new(),
         };
         page.open(first, window, cx);
         page
@@ -763,16 +758,22 @@ impl SettingsPage {
         ])
     }
 
-    fn navigation(&self, width: f32, cx: &mut Context<Self>) -> Div {
+    fn sidebar(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let search = self.search.read(cx).text().to_owned();
-        let mut list = div().mt(px(16.)).pr(px(4.));
+        let mut list = div()
+            .id("settings-entries")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.entries)
+            .px(px(12.))
+            .pb(px(12.));
         let mut group = "";
         for entry in ENTRIES.iter().filter(|entry| entry.matches(&search)) {
             if entry.group != group {
                 list = list.child(
                     div()
-                        .when(!group.is_empty(), |title| title.mt(px(20.)))
-                        .mb(px(6.))
+                        .when(!group.is_empty(), |title| title.mt(px(14.)))
+                        .mb(px(4.))
                         .px(px(12.))
                         .text_size(px(12.))
                         .line_height(px(16.))
@@ -784,38 +785,77 @@ impl SettingsPage {
             }
             let page = entry.page;
             list = list.child(
-                navigation_entry(entry, self.page == page)
+                sidebar_entry(entry, self.page == page)
                     .on_press(cx.listener(move |this, _, window, cx| this.open(page, window, cx))),
             );
         }
+        if group.is_empty() {
+            list = list.child(
+                div()
+                    .px(px(12.))
+                    .py(px(32.))
+                    .text_center()
+                    .text_size(px(14.))
+                    .text_color(theme::zinc_500())
+                    .child(format!("No settings match “{search}”.")),
+            );
+        }
+        let saved = self.saved.as_ref().map(|_| {
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(PADDING))
+                .py(px(12.))
+                .text_size(px(12.))
+                .line_height(px(16.))
+                .text_color(theme::emerald_300())
+                .child(icon("check", px(13.)).text_color(theme::emerald_300()))
+                .child("Saved on this device")
+        });
+        let list = scrollbar(
+            "settings-entries-scrollbar",
+            &self.entries,
+            list,
+            window,
+            cx,
+        );
         div()
-            .w(px(width))
+            .w(px(SIDEBAR))
             .flex_none()
-            .pr(px(GAP))
+            .flex()
+            .flex_col()
             .border_r_1()
             .border_color(theme::zinc_800())
-            .child(self.search.clone())
-            .child(list)
-            .when(group.is_empty(), |navigation| {
-                navigation.child(
-                    div()
-                        .px(px(12.))
-                        .py(px(32.))
-                        .text_center()
-                        .text_size(px(14.))
-                        .text_color(theme::zinc_500())
-                        .child(format!("No settings match “{search}”.")),
-                )
-            })
+            .child(
+                div()
+                    .flex_none()
+                    .pt(px(20.))
+                    .px(px(PADDING))
+                    .text_size(px(18.))
+                    .line_height(px(28.))
+                    .font_weight(theme::SEMIBOLD)
+                    .child("Settings"),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .px(px(12.))
+                    .pt(px(10.))
+                    .pb(px(14.))
+                    .child(self.search.clone()),
+            )
+            .child(list.flex_1().min_h_0())
+            .children(saved)
     }
 }
 
-fn navigation_entry(entry: &Entry, active: bool) -> Stateful<Div> {
-    let (glyph, chevron, text) = if active {
-        let chevron = alpha(theme::amber_400(), 0.7);
-        (theme::amber_300(), chevron, theme::zinc_100())
+fn sidebar_entry(entry: &Entry, active: bool) -> Stateful<Div> {
+    let (glyph, text) = if active {
+        (theme::amber_300(), theme::zinc_100())
     } else {
-        (theme::zinc_500(), theme::zinc_600(), theme::zinc_400())
+        (theme::zinc_500(), theme::zinc_400())
     };
     let (fill, hovered) = if active {
         let fill = alpha(theme::amber_400(), 0.12);
@@ -826,13 +866,12 @@ fn navigation_entry(entry: &Entry, active: bool) -> Stateful<Div> {
     div()
         .id(entry.title)
         .group(entry.title)
-        .mt(px(4.))
+        .h(px(34.))
         .flex()
         .items_center()
-        .gap(px(12.))
+        .gap(px(10.))
         .px(px(12.))
-        .py(px(10.))
-        .rounded(px(12.))
+        .rounded(px(10.))
         .cursor_pointer()
         .bg(fill)
         .text_color(text)
@@ -840,7 +879,7 @@ fn navigation_entry(entry: &Entry, active: bool) -> Stateful<Div> {
         // mouse leaving, and the row stays lit once it is not active anymore.
         .hover(move |row| row.bg(hovered).text_color(theme::zinc_100()))
         .child(
-            icon(entry.icon, px(17.))
+            icon(entry.icon, px(16.))
                 .text_color(glyph)
                 .when(!active, |icon| {
                     icon.group_hover(entry.title, |icon| icon.text_color(theme::zinc_400()))
@@ -850,25 +889,12 @@ fn navigation_entry(entry: &Entry, active: bool) -> Stateful<Div> {
             div()
                 .flex_1()
                 .min_w_0()
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(14.))
-                        .line_height(px(20.))
-                        .font_weight(theme::MEDIUM)
-                        .child(entry.title),
-                )
-                .child(
-                    div()
-                        .mt(px(2.))
-                        .truncate()
-                        .text_size(px(12.))
-                        .line_height(px(16.))
-                        .text_color(theme::zinc_400())
-                        .child(entry.description),
-                ),
+                .truncate()
+                .text_size(px(14.))
+                .line_height(px(20.))
+                .font_weight(theme::MEDIUM)
+                .child(entry.title),
         )
-        .child(icon("chevron-right", px(15.)).text_color(chevron))
 }
 
 /// A setting's name with a line about it.
@@ -1077,14 +1103,8 @@ fn problem(error: &SharedString) -> Div {
 
 impl Render for SettingsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The web app's `2xl` and `lg`.
-        let viewport = window.viewport_size();
-        let wide = viewport.width >= px(1536.);
-        let navigation = match units(viewport.width) {
-            1536.0.. => 320.,
-            1024.0.. => 288.,
-            _ => 256.,
-        };
+        // The web app's `2xl`.
+        let wide = window.viewport_size().width >= px(1536.);
         let preferences = preferences::get();
         let content = match (&self.content, self.page) {
             (Content::Profile(profile), _) => div().child(profile.clone()),
@@ -1099,39 +1119,21 @@ impl Render for SettingsPage {
             (_, Page::About) => about(self.accounts.tmdb),
             _ => self.appearance(&preferences, cx),
         };
-        let saved = self.saved.as_ref().map(|_| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .text_size(px(12.))
-                .text_color(theme::emerald_300())
-                .child(icon("check", px(13.)).text_color(theme::emerald_300()))
-                .child("Saved on this device")
-        });
         let page = div()
             .id("settings-page")
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .px(px(PADDING))
-            .py(px(page::TOP))
-            .child(page::header(
-                "Settings",
-                "Profiles, playback, and this device.",
-                div().children(saved),
-            ))
-            .child(
-                div()
-                    // Down to the end of the window: the title bar, the header
-                    // and the page's own title and paddings are above and below.
-                    .min_h(viewport.height - px(100. + page::HEADER + page::TOP * 2.))
-                    .flex()
-                    .gap(px(GAP))
-                    .child(self.navigation(navigation, cx))
-                    .child(div().flex_1().min_w_0().child(content)),
-            );
-        scrollbar("settings-scrollbar", &self.scroll, page, window, cx).size_full()
+            .px(px(GAP))
+            .pt(px(24.))
+            .pb(px(32.))
+            .child(content);
+        let page = scrollbar("settings-scrollbar", &self.scroll, page, window, cx);
+        div()
+            .size_full()
+            .flex()
+            .child(self.sidebar(window, cx))
+            .child(page.flex_1().min_w_0().h_full())
     }
 }
 
@@ -1147,6 +1149,7 @@ mod tests {
         };
         assert_eq!(found(" AMOLED "), ["Appearance & layout"]);
         assert_eq!(found("home rows"), ["Content & discovery"]);
+        assert_eq!(found("recovery"), ["Account & security"]);
         assert_eq!(found("").len(), ENTRIES.len());
         assert!(found("nonsense").is_empty());
     }
