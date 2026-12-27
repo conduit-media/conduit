@@ -29,8 +29,8 @@ use objc2::{
     runtime::{NSObjectProtocol, ProtocolObject},
 };
 use objc2_app_kit::{NSView, NSWindow, NSWindowOrderingMode};
-use objc2_core_foundation::CFTimeInterval;
-use objc2_core_graphics::{CGColorSpace, kCGColorSpaceExtendedLinearDisplayP3};
+use objc2_core_foundation::{CFRetained, CFTimeInterval};
+use objc2_core_graphics::{CGColorSpace, kCGColorSpaceExtendedLinearDisplayP3, kCGColorSpaceSRGB};
 use objc2_core_video::CVTimeStamp;
 use objc2_foundation::{NSActivityOptions, NSPoint, NSProcessInfo, NSRect, NSSize, ns_string};
 use objc2_open_gl::{
@@ -108,6 +108,7 @@ impl Surface {
         let layer = VideoLayer::new(gl);
         layer.setOpaque(true);
         layer.setNeedsDisplayOnBoundsChange(true);
+        layer.setColorspace(sdr_color_space().as_deref());
         if float {
             layer.setContentsFormat(unsafe { kCAContentsFormatRGBA16Float });
         }
@@ -408,7 +409,7 @@ impl Renderer {
                 peak_nits.to_string(),
                 self.nan_to_black.as_str(),
             ),
-            Output::Sdr => (None, "auto", "auto", "auto".to_owned(), ""),
+            Output::Sdr => (sdr_color_space(), "auto", "auto", "auto".to_owned(), ""),
         };
         layer.setWantsExtendedDynamicRangeContent(output != Output::Sdr);
         layer.setColorspace(space.as_deref());
@@ -443,6 +444,12 @@ impl Renderer {
             }
         }
     }
+}
+
+/// mpv's SDR output is gamma-encoded. Without a color space macOS takes the
+/// values of a float layer as linear light, which washes the video out.
+fn sdr_color_space() -> Option<CFRetained<CGColorSpace>> {
+    CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))
 }
 
 /// mpv only reads shaders from files.
