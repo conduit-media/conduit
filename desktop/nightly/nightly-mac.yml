@@ -1,9 +1,9 @@
-version: 0.1.10-nightly.20261227.107
+version: 0.1.10-nightly.20261227.108
 files:
-  - url: https://github.com/conduit-media/conduit/releases/download/desktop/v0.1.10-nightly.20261227.107/conduit-0.1.10-nightly.20261227.107-macos-arm64.zip
-    sha512: 3lky4TqYMNwQrbHtaG4n4cSvZPXdtQZQXdV2hjX+oV0XvEqV8/ZLCx4WWjSICl5x+Q2msIe/gkzeghPxp4ZR/A==
-    size: 41803749
-  - url: https://github.com/conduit-media/conduit/releases/download/desktop/v0.1.10-nightly.20261227.107/conduit-0.1.10-nightly.20261227.107-macos-x64.zip
-    sha512: KZ1/74fheqn0Sjt5f5xCp3w/NAD5jFc5m5BUxMN5xZwrL1FKNd+AitIS9s2l9Zc6XWtaOzbXYRppeE7IGu/ecw==
-    size: 45970675
-releaseDate: 2026-12-27T00:21:32Z
+  - url: https://github.com/conduit-media/conduit/releases/download/desktop/v0.1.10-nightly.20261227.108/conduit-0.1.10-nightly.20261227.108-macos-arm64.zip
+    sha512: YzdjVmnJGiGnziTlPufD/4L8h6w6/shBI+a/f7kVEEFb6Z4uX+rjifx6GeD0jwuiBAvPYmOopxmSsekCiFN/Bw==
+    size: 41801534
+  - url: https://github.com/conduit-media/conduit/releases/download/desktop/v0.1.10-nightly.20261227.108/conduit-0.1.10-nightly.20261227.108-macos-x64.zip
+    sha512: QbCg1gWegc/syfdalf/0MpoYanewcYlmETgG9auteWne0rt9Vjcy8w6ICIU3FriiViAYVCj+ydiRT3IrClJvWA==
+    size: 45970720
+releaseDate: 2026-12-27T02:49:51Z

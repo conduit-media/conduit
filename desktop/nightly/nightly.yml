@@ -1,6 +1,6 @@
-version: 0.1.10-nightly.20261227.107
+version: 0.1.10-nightly.20261227.108
 files:
-  - url: https://github.com/conduit-media/conduit/releases/download/desktop/v0.1.10-nightly.20261227.107/conduit-0.1.10-nightly.20261227.107-windows-x64.exe
-    sha512: M9v8AP2bi81NQwyUbipN9/SOlWWaVZfVOHjPRlDZKOwkj5hGoB+sIZXOn1fskvPN1bKdgHE9qqxW9O54Ng5l9w==
-    size: 45124660
-releaseDate: 2026-12-27T00:21:32Z
+  - url: https://github.com/conduit-media/conduit/releases/download/desktop/v0.1.10-nightly.20261227.108/conduit-0.1.10-nightly.20261227.108-windows-x64.exe
+    sha512: PRsBq/agVyQbgLyOUjhUE5lqs++iNS9H8uQwzWxkF+QS6UrW3LlK70fLPU2htNxSsdzWdh0z4WbmEBXaFeJ/rQ==
+    size: 45132872
+releaseDate: 2026-12-27T02:49:51Z
