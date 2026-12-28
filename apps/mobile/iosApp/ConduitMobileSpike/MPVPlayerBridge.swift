@@ -605,14 +605,21 @@ final class ConduitMPVPlayerViewController: UIViewController {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            self?.pictureInPicture?.prewarmForAutomaticEntry()
+            guard let self else { return }
+            // System overlays can interrupt drawable acquisition while audio keeps playing.
+            self.cancelVideoOutputWatchdog()
+            self.cancelVideoOutputRecovery(resetAttempts: true)
+            self.pictureInPicture?.prewarmForAutomaticEntry()
         })
         lifecycleObservers.append(NotificationCenter.default.addObserver(
             forName: UIApplication.didBecomeActiveNotification,
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            self?.pictureInPicture?.cancelAutomaticEntryIfForegrounded()
+            guard let self else { return }
+            self.pictureInPicture?.cancelAutomaticEntryIfForegrounded()
+            self.resetVideoOutputObservations()
+            self.scheduleVideoOutputWatchdog()
         })
         lifecycleObservers.append(NotificationCenter.default.addObserver(
             forName: UIApplication.didEnterBackgroundNotification,
@@ -1590,6 +1597,7 @@ final class ConduitMPVPlayerViewController: UIViewController {
 
     private var shouldWatchVideoOutput: Bool {
         !videoTrackSuspendedForBackground && ConduitVideoOutputWatchdogPolicy.shouldWatch(
+            applicationIsActive: UIApplication.shared.applicationState == .active,
             hasLoadedFile: hasLoadedFile,
             hasVideoStream: hasVideoStream,
             shouldPlay: shouldPlay,
@@ -1701,13 +1709,10 @@ final class ConduitMPVPlayerViewController: UIViewController {
         )
         let work = DispatchWorkItem { [weak self] in
             guard let self,
-                  self.videoOutputRecoveryState.isCurrent(recoveryGeneration),
-                  !self.destroyStarted,
-                  self.hasLoadedFile,
-                  self.shouldPlay,
-                  self.pictureInPicture?.isStartingOrActive != true
+                  self.videoOutputRecoveryState.isCurrent(recoveryGeneration)
             else { return }
             self.pendingVideoOutputRecovery = nil
+            guard self.shouldWatchVideoOutput else { return }
             guard !self.isSurfaceTransitionInProgress else {
                 self.videoOutputRecoveryState.deferAfterTransition()
                 self.scheduleVideoOutputWatchdog()
@@ -3032,7 +3037,6 @@ final class ConduitPictureInPictureCoordinator: NSObject,
 
         owner?.restoreVideoTrackAfterBackgroundIfNeeded()
         if isActive || starting { return }
-        owner?.resumeVideoOutputWatchdogAfterPictureInPicture()
         if resumePlaybackAfterBackground {
             resumePlaybackAfterBackground = false
             if owner?.isPlayerPlaying != true { owner?.playPlayback() }
@@ -3569,6 +3573,7 @@ enum ConduitVideoOutputWatchdogDecision: Equatable {
 
 enum ConduitVideoOutputWatchdogPolicy {
     static func shouldWatch(
+        applicationIsActive: Bool,
         hasLoadedFile: Bool,
         hasVideoStream: Bool,
         shouldPlay: Bool,
@@ -3577,7 +3582,8 @@ enum ConduitVideoOutputWatchdogPolicy {
         pictureInPictureActive: Bool,
         destroyStarted: Bool
     ) -> Bool {
-        hasLoadedFile &&
+        applicationIsActive &&
+            hasLoadedFile &&
             hasVideoStream &&
             shouldPlay &&
             !waitingForInitialVideoFrame &&

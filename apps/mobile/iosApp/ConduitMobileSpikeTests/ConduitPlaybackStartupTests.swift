@@ -132,6 +132,22 @@ final class ConduitPlaybackStartupTests: XCTestCase {
         )
     }
 
+    func testInlineVideoWatchdogOnlyRunsWhileTheAppIsActive() {
+        for applicationIsActive in [false, true] {
+            let shouldWatch = ConduitVideoOutputWatchdogPolicy.shouldWatch(
+                applicationIsActive: applicationIsActive,
+                hasLoadedFile: true,
+                hasVideoStream: true,
+                shouldPlay: true,
+                waitingForInitialVideoFrame: false,
+                recoveryFailed: false,
+                pictureInPictureActive: false,
+                destroyStarted: false
+            )
+            XCTAssertEqual(shouldWatch, applicationIsActive)
+        }
+    }
+
     func testRendererPresentationUpdatesDoNotBlockOnMain() {
         let applied = expectation(description: "Presentation updates applied on main")
         DispatchQueue.main.async {
