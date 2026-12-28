@@ -89,6 +89,9 @@ interface IosPlayerBridge {
     fun getCurrentPositionMs(): Long
     fun getVideoWidth(): Int
     fun getVideoHeight(): Int
+    fun getVideoCodec(): String
+    fun getVideoFrameRate(): Double
+    fun getVideoBitrate(): Long
     fun getPlaybackSpeed(): Float
     fun getErrorMessage(): String
     /** Returns and clears native events encoded as level<TAB>category<TAB>message lines. */

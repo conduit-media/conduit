@@ -13,6 +13,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.widget.Toast
 import androidx.annotation.OptIn
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
@@ -203,6 +204,7 @@ actual fun NativePlayer(
     onEpisodes: () -> Unit,
     onSources: () -> Unit,
     onStreamInfo: () -> Unit,
+    streamInfoOpen: Boolean,
     onOpenExternally: (() -> Unit)?,
     onControlsVisibilityChanged: (Boolean) -> Unit,
     onOverlayVisibilityChanged: (Boolean) -> Unit,
@@ -222,6 +224,7 @@ actual fun NativePlayer(
     val isTablet = with(LocalDensity.current) {
         windowSize.width.toDp() >= 600.dp || windowSize.height.toDp() >= 600.dp
     }
+    val readStreamDetails by rememberUpdatedState(streamInfoOpen)
     val latestTemporarySpeedCallback by rememberUpdatedState(onTemporarySpeedChanged)
     val latestPipCallback by rememberUpdatedState(onSystemPipChanged)
     val latestPipAvailabilityCallback by rememberUpdatedState(onSystemPipAvailabilityChanged)
@@ -693,7 +696,7 @@ actual fun NativePlayer(
                 continue
             }
             val mpvSnapshot = if (activeEngine == NativePlaybackEngine.Libmpv) {
-                mpvView?.let { view -> withContext(Dispatchers.IO) { view.refreshSnapshot() } }
+                mpvView?.let { view -> withContext(Dispatchers.IO) { view.refreshSnapshot(readStreamDetails) } }
             } else {
                 null
             }
@@ -714,6 +717,7 @@ actual fun NativePlayer(
                     bufferedPositionMs = mpvSnapshot.bufferedPositionMs,
                     videoWidth = mpvSnapshot.videoWidth,
                     videoHeight = mpvSnapshot.videoHeight,
+                    streamDetails = mpvSnapshot.streamDetails.takeIf { readStreamDetails },
                     ended = mpvSnapshot.ended,
                     error = playbackError,
                     pipReady = landscape &&
@@ -746,6 +750,7 @@ actual fun NativePlayer(
                     bufferedPositionMs = player.bufferedPosition.coerceAtLeast(0),
                     videoWidth = player.videoSize.width,
                     videoHeight = player.videoSize.height,
+                    streamDetails = if (readStreamDetails && initialLoadComplete) player.streamDetails() else null,
                     ended = player.playbackState == Player.STATE_ENDED,
                     error = playbackError,
                     pipReady = playerPipReady,
@@ -876,6 +881,7 @@ actual fun NativePlayer(
             mpvView?.let { view -> withContext(Dispatchers.IO) { view.applyResizeMode(resizeMode) } }
         }
     }
+    val playerPanelOpen = LocalAppPlayerPanelOpen.current || trackPanel != null
     val showMobileChrome = engineBridge == null && controlsEnabled && presentation == PlaybackPresentation.FullScreen
     var playerHeight by remember { mutableIntStateOf(0) }
     var bottomControlsHeight by remember { mutableIntStateOf(0) }
@@ -883,11 +889,14 @@ actual fun NativePlayer(
     val subtitleGap = with(LocalDensity.current) {
         (if (compactControls) CompactSubtitleClearanceAdjustment - controlsTopPadding else 8.dp).roundToPx()
     }
-    val subtitleClearance = if (showMobileChrome && playerHeight > 0 && bottomControlsHeight > 0) {
+    val targetSubtitleClearance = if (showMobileChrome && playerHeight > 0 && bottomControlsHeight > 0) {
         (bottomControlsHeight + subtitleGap).toFloat() / playerHeight
     } else {
         0f
     }
+    val subtitleClearance by animateFloatAsState(
+        targetSubtitleClearance, animationSpec = fadeSpec(), label = "Subtitle clearance",
+    )
     val shownSubtitleStyle = if (engineBridge?.controlsShown == true) {
         subtitleStyle.copy(offsetPercent = maxOf(subtitleStyle.offsetPercent, TvControlsSubtitleOffset))
     } else {
@@ -898,8 +907,8 @@ actual fun NativePlayer(
             mpvView?.applySubtitleStyle(shownSubtitleStyle, subtitleClearance)
         }
     }
-    LaunchedEffect(controlsVisible, playing, speedMenuOpen, optionsExpanded, compactControls && dragging, screenReader) {
-        if (!screenReader && controlsVisible && playing && !speedMenuOpen && !optionsExpanded && (!compactControls || !dragging)) {
+    LaunchedEffect(controlsVisible, playing, playerPanelOpen, speedMenuOpen, optionsExpanded, compactControls && dragging, screenReader) {
+        if (!playerPanelOpen && !screenReader && controlsVisible && playing && !speedMenuOpen && !optionsExpanded && (!compactControls || !dragging)) {
             delay(4_000)
             controlsVisible = false
         }
@@ -1020,7 +1029,7 @@ actual fun NativePlayer(
                     )
                 },
         )
-        if (showMobileChrome) FadingChrome(controlsVisible, Modifier.fillMaxSize(), FadeMillis) {
+        if (showMobileChrome) FadingChrome(controlsVisible || playerPanelOpen, Modifier.fillMaxSize(), FadeMillis) {
             // Keep clearance until the bottom controls finish fading out.
             DisposableEffect(Unit) {
                 onDispose { bottomControlsHeight = 0 }
@@ -1148,7 +1157,7 @@ actual fun NativePlayer(
                         val audio: PlayerOption = {
                             PlayerBottomAction(Icons.Rounded.Headphones, "Audio", showLabel) {
                                 trackPanel = C.TRACK_TYPE_AUDIO
-                                controlsVisible = false
+                                controlsVisible = true
                             }
                         }
                         val subtitlesOption: PlayerOption = {
@@ -1158,7 +1167,7 @@ actual fun NativePlayer(
                                 showLabel,
                             ) {
                                 trackPanel = C.TRACK_TYPE_TEXT
-                                controlsVisible = false
+                                controlsVisible = true
                             }
                         }
                         val sources: PlayerOption = {
@@ -1220,61 +1229,74 @@ actual fun NativePlayer(
                 // Start on the selected track; fall back to the panel's first control.
                 LaunchedEffect(type) { if (!panelFocus.requestFocusWhenReady()) panelGroup.requestFocus() }
             }
-            CompositionLocalProvider(LocalInitialFocus provides panelFocus.takeIf { engineBridge != null }) {
-            Box(if (engineBridge != null) Modifier.fillMaxSize().focusRequester(panelGroup).tvFocusTrap() else Modifier.fillMaxSize()) {
-            if (activeEngine == NativePlaybackEngine.Libmpv) {
-                mpvView?.let {
-                    MpvTrackPanel(
-                        view = it,
-                        type = type,
-                        revision = mpvTrackRevision,
-                        preferredSubtitleLanguage = preferredSubtitleLanguage,
-                        subtitleStyle = subtitleStyle,
-                        onSubtitleStyleChanged = onSubtitleStyleChanged,
-                        subtitleDelayMs = subtitleDelayMs,
-                        onSubtitleDelayChanged = onSubtitleDelayChanged,
-                        onSyncByEar = { trackPanel = null; syncByEarOpen = true },
-                        onAutoSync = autoSync,
-                        onSubtitleSelectionChanged = { id, language, label, enabled ->
-                            manualSubtitleSelection = true
-                            selectedSubtitleId = id
-                            selectedSubtitleLanguage = language
-                            selectedSubtitleLabel = label
-                            subtitlesEnabled = enabled
-                            onTrackChoice(subtitleChoice(enabled, language, label))
-                        },
-                        onAudioSelected = { track -> onTrackChoice(audioChoice(track.language, track.label)) },
-                        onDismiss = { trackPanel = null },
-                    )
+            val trackPicker: @Composable () -> Unit = {
+                CompositionLocalProvider(LocalInitialFocus provides panelFocus.takeIf { engineBridge != null }) {
+                    Box(if (engineBridge != null) Modifier.fillMaxSize().focusRequester(panelGroup).tvFocusTrap() else Modifier.fillMaxSize()) {
+                        if (activeEngine == NativePlaybackEngine.Libmpv) {
+                            mpvView?.let {
+                                MpvTrackPanel(
+                                    view = it,
+                                    type = type,
+                                    revision = mpvTrackRevision,
+                                    preferredSubtitleLanguage = preferredSubtitleLanguage,
+                                    subtitleStyle = subtitleStyle,
+                                    onSubtitleStyleChanged = onSubtitleStyleChanged,
+                                    subtitleDelayMs = subtitleDelayMs,
+                                    onSubtitleDelayChanged = onSubtitleDelayChanged,
+                                    onSyncByEar = { trackPanel = null; syncByEarOpen = true },
+                                    onAutoSync = autoSync,
+                                    onSubtitleSelectionChanged = { id, language, label, enabled ->
+                                        manualSubtitleSelection = true
+                                        selectedSubtitleId = id
+                                        selectedSubtitleLanguage = language
+                                        selectedSubtitleLabel = label
+                                        subtitlesEnabled = enabled
+                                        onTrackChoice(subtitleChoice(enabled, language, label))
+                                    },
+                                    onAudioSelected = { track -> onTrackChoice(audioChoice(track.language, track.label)) },
+                                    onDismiss = { trackPanel = null },
+                                )
+                            }
+                        } else {
+                            @Suppress("UNUSED_EXPRESSION") tracksRevision
+                            PlayerTrackPanel(
+                                player = player,
+                                // The player is one object throughout, so only this tells the panel that a choice took effect.
+                                tracks = player.currentTracks,
+                                type = type,
+                                preferredSubtitleLanguage = devicePreferredLanguageCode(preferredSubtitleLanguage),
+                                subtitleStyle = subtitleStyle,
+                                onSubtitleStyleChanged = onSubtitleStyleChanged,
+                                subtitleDelayMs = subtitleDelayMs,
+                                onSubtitleDelayChanged = onSubtitleDelayChanged,
+                                onSyncByEar = { trackPanel = null; syncByEarOpen = true },
+                                onAutoSync = autoSync,
+                                onBeforeSelection = { trackFallback = player.trackSelectionParameters; lastTrackChangeAt = SystemClock.elapsedRealtime() },
+                                onSubtitleSelectionChanged = { id, language, enabled ->
+                                    manualSubtitleSelection = true
+                                    selectedSubtitleId = id
+                                    selectedSubtitleLanguage = language
+                                    selectedSubtitleLabel = null
+                                    subtitlesEnabled = enabled
+                                    onTrackChoice(subtitleChoice(enabled, language, null))
+                                },
+                                onAudioSelected = { format -> onTrackChoice(audioChoice(format.language, format.label)) },
+                                onDismiss = { trackPanel = null },
+                            )
+                        }
+                    }
                 }
-            } else {
-                @Suppress("UNUSED_EXPRESSION") tracksRevision
-                PlayerTrackPanel(
-                    player = player,
-                    // The player is one object throughout, so only this tells the panel that a choice took effect.
-                    tracks = player.currentTracks,
-                    type = type,
-                    preferredSubtitleLanguage = devicePreferredLanguageCode(preferredSubtitleLanguage),
-                    subtitleStyle = subtitleStyle,
-                    onSubtitleStyleChanged = onSubtitleStyleChanged,
-                    subtitleDelayMs = subtitleDelayMs,
-                    onSubtitleDelayChanged = onSubtitleDelayChanged,
-                    onSyncByEar = { trackPanel = null; syncByEarOpen = true },
-                    onAutoSync = autoSync,
-                    onBeforeSelection = { trackFallback = player.trackSelectionParameters; lastTrackChangeAt = SystemClock.elapsedRealtime() },
-                    onSubtitleSelectionChanged = { id, language, enabled ->
-                        manualSubtitleSelection = true
-                        selectedSubtitleId = id
-                        selectedSubtitleLanguage = language
-                        selectedSubtitleLabel = null
-                        subtitlesEnabled = enabled
-                        onTrackChoice(subtitleChoice(enabled, language, null))
-                    },
-                    onAudioSelected = { format -> onTrackChoice(audioChoice(format.language, format.label)) },
+            }
+            if (engineBridge == null) {
+                DialogFrame(
+                    label = if (type == C.TRACK_TYPE_AUDIO) "Audio tracks" else "Subtitles",
                     onDismiss = { trackPanel = null },
+                    fullscreen = true,
+                    containerColor = Color.Transparent,
+                    content = trackPicker,
                 )
-            }
-            }
+            } else {
+                trackPicker()
             }
         }
         if (syncByEarOpen) {
@@ -1384,6 +1406,7 @@ private const val TvControlsSubtitleOffset = 26
 private class SubtitleAwarePlayerView(context: Context) : PlayerView(context) {
     private var subtitlePadding = .09f
     private var controlsClearance = 0f
+    private var appliedStyle: Pair<SubtitleStyle, Boolean>? = null
     private var subtitleSize = .06f
     private val cueListener = object : Player.Listener {
         override fun onCues(cueGroup: CueGroup) {
@@ -1400,21 +1423,25 @@ private class SubtitleAwarePlayerView(context: Context) : PlayerView(context) {
     }
 
     fun applySubtitleStyle(style: SubtitleStyle, fullScreen: Boolean, clearance: Float) {
-        subtitlePadding = .09f + style.offsetPercent / 100f
         controlsClearance = clearance
-        subtitleSize = (if (fullScreen) .06f else .039f) * style.scale
-        subtitleView?.apply {
-            setFractionalTextSize(subtitleSize)
-            setStyle(
-                CaptionStyleCompat(
-                    android.graphics.Color.WHITE,
-                    android.graphics.Color.TRANSPARENT,
-                    android.graphics.Color.TRANSPARENT,
-                    if (style.outline) CaptionStyleCompat.EDGE_TYPE_OUTLINE else CaptionStyleCompat.EDGE_TYPE_NONE,
-                    android.graphics.Color.BLACK,
-                    null,
-                ),
-            )
+        val visualStyle = style to fullScreen
+        if (appliedStyle != visualStyle) {
+            appliedStyle = visualStyle
+            subtitlePadding = .09f + style.offsetPercent / 100f
+            subtitleSize = (if (fullScreen) .06f else .039f) * style.scale
+            subtitleView?.apply {
+                setFractionalTextSize(subtitleSize)
+                setStyle(
+                    CaptionStyleCompat(
+                        android.graphics.Color.WHITE,
+                        android.graphics.Color.TRANSPARENT,
+                        android.graphics.Color.TRANSPARENT,
+                        if (style.outline) CaptionStyleCompat.EDGE_TYPE_OUTLINE else CaptionStyleCompat.EDGE_TYPE_NONE,
+                        android.graphics.Color.BLACK,
+                        null,
+                    ),
+                )
+            }
         }
         updateSubtitlePadding()
     }
@@ -1540,6 +1567,20 @@ private fun BoxScope.PlayerTrackPanel(
         FullscreenSubtitlePanel(player, options, selectedOption, subtitleStyle, onSubtitleStyleChanged, subtitleDelayMs, onSubtitleDelayChanged, onSyncByEar, onAutoSync, onBeforeSelection, onSubtitleSelectionChanged, onDismiss)
         return
     }
+    if (LocalTranslucentTrackPanels.current) {
+        TranslucentAudioSheet(
+            tracks = options.mapIndexed { index, option ->
+                AudioSheetTrack(
+                    display = androidAudioTrackDisplay(option.group.getTrackFormat(option.index), index),
+                    selected = option.selected,
+                    enabled = option.supported,
+                    onSelect = { select(option, true) },
+                )
+            },
+            onDismiss = onDismiss,
+        )
+        return
+    }
     Surface(modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(.48f), color = Color(0xF21A1A1D), shape = RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp), shadowElevation = 18.dp) {
         Column(Modifier.padding(20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1605,7 +1646,11 @@ private fun BoxScope.FullscreenSubtitlePanel(
                 Modifier.align(Alignment.Center).fillMaxWidth(.9f).fillMaxHeight(.8f)
                     .widthIn(max = 1_100.dp).heightIn(max = 760.dp).onTap {}
             } else Modifier.fillMaxSize(),
-            color = Color(0xFA0D0C22),
+            color = if (LocalTranslucentTrackPanels.current) {
+                Color(0xFF0D0C22).copy(alpha = .45f)
+            } else {
+                Color(0xFA0D0C22)
+            },
             shape = if (expanded) RoundedCornerShape(24.dp) else RoundedCornerShape(0.dp),
             shadowElevation = if (expanded) 24.dp else 0.dp,
         ) {
@@ -1696,4 +1741,20 @@ private fun formatPlayerTime(milliseconds: Long): String {
     val minutes = seconds % 3_600 / 60
     val remainder = seconds % 60
     return if (hours > 0) "$hours:${minutes.toString().padStart(2, '0')}:${remainder.toString().padStart(2, '0')}" else "$minutes:${remainder.toString().padStart(2, '0')}"
+}
+
+private fun ExoPlayer.streamDetails(): PlaybackStreamDetails {
+    val video = videoFormat
+    val audio = audioFormat
+    val subtitle = currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
+        ?.let { group -> (0 until group.length).firstOrNull(group::isTrackSelected)?.let(group::getTrackFormat) }
+    return PlaybackStreamDetails(
+        videoCodec = video?.sampleMimeType?.substringAfter('/'),
+        frameRate = video?.frameRate?.toDouble(),
+        videoBitrate = video?.averageBitrate?.toLong(),
+        audio = audio?.let { playbackTrackName(it.label, it.language) ?: "Selected track" },
+        audioCodec = audio?.sampleMimeType?.substringAfter('/'),
+        audioChannels = audio?.channelCount,
+        subtitle = subtitle?.let { playbackTrackName(it.label, it.language) ?: "Selected track" },
+    )
 }

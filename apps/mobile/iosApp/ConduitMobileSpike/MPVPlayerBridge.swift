@@ -386,6 +386,9 @@ final class ConduitMPVPlayerBridge: NSObject, IosPlayerBridge {
     func getCurrentPositionMs() -> Int64 { playerViewController?.currentPositionMs() ?? 0 }
     func getVideoWidth() -> Int32 { Int32(playerViewController?.videoWidth ?? 0) }
     func getVideoHeight() -> Int32 { Int32(playerViewController?.videoHeight ?? 0) }
+    func getVideoCodec() -> String { playerViewController?.getString("video-codec") ?? "" }
+    func getVideoFrameRate() -> Double { playerViewController?.getDouble("container-fps") ?? 0 }
+    func getVideoBitrate() -> Int64 { Int64(playerViewController?.getInt("video-bitrate") ?? 0) }
     func getPlaybackSpeed() -> Float { playerViewController?.currentSpeed ?? 1.0 }
     func getErrorMessage() -> String { playerViewController?.currentErrorMessage ?? "" }
 
@@ -1015,11 +1018,17 @@ final class ConduitMPVPlayerViewController: UIViewController {
     func setSubtitleStyle(sizePercent: Int, offsetPercent: Int, outline: Bool, controlsClearance: CGFloat) {
         runOnMain { [weak self] in
             guard let self else { return }
+            let styleChanged = self.subtitleSizePercent != sizePercent
+                || self.subtitleOffsetPercent != offsetPercent || self.subtitleOutline != outline
             self.subtitleSizePercent = sizePercent
             self.subtitleOffsetPercent = offsetPercent
             self.subtitleOutline = outline
             self.subtitleControlsClearance = controlsClearance
-            self.applySubtitleStyle()
+            if styleChanged {
+                self.applySubtitleStyle()
+            } else {
+                self.updateSubtitlePosition()
+            }
         }
     }
 
@@ -2415,14 +2424,14 @@ final class ConduitMPVPlayerViewController: UIViewController {
         return Int64(max(getDouble("time-pos"), 0) * 1000)
     }
 
-    private func getDouble(_ name: String) -> Double {
+    fileprivate func getDouble(_ name: String) -> Double {
         guard let mpv else { return 0 }
         var value = Double()
         _ = mpv_get_property(mpv, name, MPV_FORMAT_DOUBLE, &value)
         return value
     }
 
-    private func getInt(_ name: String) -> Int {
+    fileprivate func getInt(_ name: String) -> Int {
         guard let mpv else { return 0 }
         var value = Int64()
         _ = mpv_get_property(mpv, name, MPV_FORMAT_INT64, &value)
@@ -2436,7 +2445,7 @@ final class ConduitMPVPlayerViewController: UIViewController {
         return value != 0
     }
 
-    private func getString(_ name: String) -> String? {
+    fileprivate func getString(_ name: String) -> String? {
         guard let mpv, let pointer = mpv_get_property_string(mpv, name) else { return nil }
         defer { mpv_free(pointer) }
         return String(cString: pointer)

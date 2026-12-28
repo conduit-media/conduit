@@ -1952,6 +1952,9 @@ private fun DestinationContent(
     }
 }
 
+internal val LocalTranslucentTrackPanels = staticCompositionLocalOf { false }
+internal val LocalAppPlayerPanelOpen = staticCompositionLocalOf { false }
+
 @Composable
 private fun BoxScope.PlaybackSessionHost(
     controller: PlaybackSessionController,
@@ -2009,6 +2012,9 @@ private fun BoxScope.PlaybackSessionHost(
         )
     }
     val fullScreen = session.presentation == PlaybackPresentation.FullScreen
+    val streamInfoOpen = streamInfoVisible && compactControls && fullScreen
+    val appPlayerPanelOpen = streamInfoOpen || session.episodePickerOpen ||
+        session.streamPicker != null || session.queueOpen
     val systemPip = session.presentation == PlaybackPresentation.SystemPip
     val pipHandoffVisible = systemPip && systemPipKeepsAppVisible
     val pipActionReady = isSystemPipActionReady(session.systemPipAvailable, session.playback)
@@ -2345,7 +2351,11 @@ private fun BoxScope.PlaybackSessionHost(
         // Nuvio follows this lifecycle: the existing surface stays attached and
         // the bridge receives a new URL, avoiding a second UIKit/Metal startup
         // race on the Next path.
-        CompositionLocalProvider(LocalPlayerEngineBridge provides engineBridge.takeIf { tv != null }) {
+        CompositionLocalProvider(
+            LocalPlayerEngineBridge provides engineBridge.takeIf { tv != null },
+            LocalTranslucentTrackPanels provides preferences.translucentTrackPanels,
+            LocalAppPlayerPanelOpen provides appPlayerPanelOpen,
+        ) {
         NativePlayer(
             url = request.url,
             loadId = session.sessionId,
@@ -2370,6 +2380,7 @@ private fun BoxScope.PlaybackSessionHost(
             hasSources = !request.isDownload,
             onSources = controller::openSources,
             onStreamInfo = { streamInfoVisible = true },
+            streamInfoOpen = streamInfoOpen,
             onOpenExternally = openExternally,
             touchGestures = preferences.touchGestures && playbackTransition == null && !controller.partyGuest,
             holdToSpeed = holdToSpeed,
@@ -2447,8 +2458,18 @@ private fun BoxScope.PlaybackSessionHost(
             )
         } else if ((fullScreen && miniMotion.fillsScreen) || pipHandoffVisible) {
             val compactInsets = compactPlayerLandscapeInsets(preferences.compactPlayerControls && !pipHandoffVisible)
-            if (streamInfoVisible && compactControls && fullScreen) {
-                PlayerStreamInfoDialog(request, session.playback, snapshot) { streamInfoVisible = false }
+            if (streamInfoOpen) {
+                PlayerStreamInfoDialog(
+                    request, session.playback, snapshot,
+                    transparency = preferences.playbackInfoTransparency,
+                    onShowDetails = onShowDetails.takeIf { request.mediaItem != null }?.let { showDetails ->
+                        {
+                            streamInfoVisible = false
+                            showDetails()
+                        }
+                    },
+                    onDismiss = { streamInfoVisible = false },
+                )
             }
             if (playbackTransition != null || (initialPlaybackLoad && !presentPlaybackError)) {
                 PlayerOpeningOverlay(
@@ -2459,11 +2480,11 @@ private fun BoxScope.PlaybackSessionHost(
                     modifier = Modifier.matchParentSize(),
                 )
             }
-            if (fullScreen && playbackTransition == null && session.playback.buffering && !initialPlaybackLoad && !presentPlaybackError) {
+            if (!streamInfoOpen && fullScreen && playbackTransition == null && session.playback.buffering && !initialPlaybackLoad && !presentPlaybackError) {
                 PlayerBufferingOverlay(Modifier.matchParentSize())
             }
             FadingChrome(
-                playbackTransition != null || (controlsVisible && !playerOverlayVisible) || pipHandoffVisible,
+                playbackTransition != null || controlsVisible || appPlayerPanelOpen || playerOverlayVisible || pipHandoffVisible,
                 Modifier.align(Alignment.TopStart),
                 FadeMillis,
             ) {
@@ -2497,7 +2518,7 @@ private fun BoxScope.PlaybackSessionHost(
                                 title = media.name,
                                 episode = playerEpisodeLabel(request),
                                 wide = compactInsets != null,
-                                onClick = onShowDetails,
+                                onClick = if (compactControls) ({ streamInfoVisible = true }) else onShowDetails,
                             )
                         } else {
                             Text(
@@ -2536,7 +2557,7 @@ private fun BoxScope.PlaybackSessionHost(
             if (pipHandoffVisible) {
                 PipHandoffIndicator(Modifier.matchParentSize())
             }
-            if (temporarySpeedActive) {
+            if (!streamInfoOpen && temporarySpeedActive) {
                 Text(
                     "» 2×",
                     color = Color.White,
@@ -2547,8 +2568,8 @@ private fun BoxScope.PlaybackSessionHost(
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                 )
             }
-            if (playerLevels != null) PlayerLevelIndicator(playerLevels)
-            session.notice?.let { notice ->
+            if (!streamInfoOpen && playerLevels != null) PlayerLevelIndicator(playerLevels)
+            session.notice?.takeUnless { streamInfoOpen }?.let { notice ->
                 Surface(
                     modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 24.dp),
                     color = Color(0xF0202022),
@@ -2556,7 +2577,7 @@ private fun BoxScope.PlaybackSessionHost(
                     border = BorderStroke(1.dp, Color.White.copy(.14f)),
                 ) { Text(notice, color = Color.White, modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp)) }
             }
-            if (fullScreen) session.presentedError?.let { message ->
+            if (!streamInfoOpen && fullScreen) session.presentedError?.let { message ->
                 Box(Modifier.matchParentSize().background(Color.Black.copy(.58f))) {
                     Surface(
                         modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
@@ -2605,7 +2626,7 @@ private fun BoxScope.PlaybackSessionHost(
             } else {
                 0.dp
             }
-            if (upNextVisible) {
+            if (!streamInfoOpen && upNextVisible) {
                 Surface(
                     Modifier
                         .align(Alignment.BottomEnd)
@@ -2692,7 +2713,7 @@ private fun BoxScope.PlaybackSessionHost(
                     }
                 }
             }
-            if (activeSkip != null && skipPromptVisible) {
+            if (!streamInfoOpen && activeSkip != null && skipPromptVisible) {
                 Surface(
                     onClick = { controller.send(PlaybackCommand.SeekTo(activeSkip.endMs)) },
                     modifier = Modifier
@@ -2965,7 +2986,7 @@ private fun BoxScope.PlayerQueueToast(modifier: Modifier = Modifier) {
 private fun PlayerDetailsButton(title: String, episode: String?, wide: Boolean, onClick: () -> Unit) {
     Row(
         modifier = Modifier
-            .widthIn(max = if (wide) 460.dp else 248.dp)
+            .then(if (wide) Modifier else Modifier.widthIn(max = 248.dp))
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(8.dp))
             .clickable(role = Role.Button, onClickLabel = "Show details", onClick = onClick)
@@ -2977,7 +2998,7 @@ private fun PlayerDetailsButton(title: String, episode: String?, wide: Boolean, 
             Text(
                 title,
                 color = Color.White,
-                style = if (wide) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = if (wide) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
