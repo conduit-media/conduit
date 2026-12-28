@@ -2516,9 +2516,7 @@ private fun BoxScope.PlaybackSessionHost(
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                 )
             }
-            playerLevels?.let {
-                PlayerLevelIndicator(it, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp))
-            }
+            if (playerLevels != null) PlayerLevelIndicator(playerLevels)
             session.notice?.let { notice ->
                 Surface(
                     modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 24.dp),

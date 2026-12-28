@@ -5,25 +5,28 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.VolumeOff
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.BrightnessMedium
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,9 +35,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -141,32 +148,49 @@ internal suspend fun PointerInputScope.detectLevelSwipes(levels: PlayerLevels, h
 }
 
 @Composable
-internal fun PlayerLevelIndicator(levels: PlayerLevels, modifier: Modifier = Modifier) {
+internal fun BoxScope.PlayerLevelIndicator(levels: PlayerLevels) {
     val shown = levels.shown ?: return
     LaunchedEffect(shown) {
         delay(900)
         levels.hide()
     }
-    Row(
-        modifier
-            .background(Color.Black.copy(.72f), RoundedCornerShape(12.dp))
-            .padding(horizontal = 14.dp, vertical = 10.dp)
-            .clearAndSetSemantics { contentDescription = "${shown.kind.name} ${(shown.level * 100).roundToInt()}%" },
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    // Match the physical sides used by playerLevelAt, including in RTL layouts.
+    val side = when (shown.kind) {
+        PlayerLevel.Brightness -> AbsoluteAlignment.CenterLeft
+        PlayerLevel.Volume -> AbsoluteAlignment.CenterRight
+    }
+    val percentage = (shown.level * 100).roundToInt()
+    val labelSize = 12.sp
+    // Give every value room so the track stays put when the number of digits changes.
+    val labelWidth = with(LocalDensity.current) { labelSize.toDp() * 2.5f }
+    Column(
+        Modifier
+            .align(side)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+            .padding(horizontal = 12.dp)
+            .clearAndSetSemantics { contentDescription = "${shown.kind.name} $percentage%" },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Icon(
-            when {
-                shown.kind == PlayerLevel.Brightness -> Icons.Rounded.BrightnessMedium
-                shown.level == 0f -> Icons.AutoMirrored.Rounded.VolumeOff
-                else -> Icons.AutoMirrored.Rounded.VolumeUp
-            },
-            null,
-            tint = Color.White,
-            modifier = Modifier.size(20.dp),
+        Text(
+            text = percentage.toString(),
+            modifier = Modifier.widthIn(min = labelWidth)
+                .background(Color.Black.copy(.72f), RoundedCornerShape(6.dp))
+                .padding(horizontal = 2.dp, vertical = 1.dp),
+            color = Color.White,
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = labelSize,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
         )
-        Box(Modifier.width(120.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(.35f))) {
-            Box(Modifier.fillMaxHeight().fillMaxWidth(shown.level).background(MaterialTheme.colorScheme.primary))
+        Box(
+            Modifier.width(6.dp).height(96.dp).clip(RoundedCornerShape(3.dp))
+                .background(Color.Black.copy(.72f))
+                .background(Color.White.copy(.35f)),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            Box(Modifier.fillMaxWidth().fillMaxHeight(shown.level).background(MaterialTheme.colorScheme.primary))
         }
     }
 }
