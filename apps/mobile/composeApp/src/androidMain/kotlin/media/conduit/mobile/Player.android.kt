@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.ui.Alignment
@@ -1031,10 +1032,16 @@ actual fun NativePlayer(
                         }
                     }
                 }
+                val compactInsets = compactPlayerLandscapeInsets(compactControls)
                 Column(
                     Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                         .onSizeChanged { bottomControlsHeight = it.height }
-                        .padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = if (portraitLayout && !compactControls) 66.dp else 14.dp),
+                        .padding(horizontal = compactInsets?.horizontal ?: 18.dp)
+                        .padding(
+                            top = 6.dp,
+                            bottom = compactInsets?.bottom
+                                ?: if (portraitLayout && !compactControls) 66.dp else PLAYER_CONTROLS_BOTTOM_PADDING_DP.dp,
+                        ),
                     verticalArrangement = Arrangement.spacedBy(0.dp),
                 ) {
                     PlayerTimeline(
@@ -1132,7 +1139,11 @@ actual fun NativePlayer(
                             }
                         }
                         val subtitlesOption: PlayerOption = {
-                            PlayerBottomAction(Icons.Rounded.Subtitles, "Subtitles", showLabel) {
+                            PlayerBottomAction(
+                                if (compactControls) Icons.Outlined.ClosedCaption else Icons.Rounded.Subtitles,
+                                "Subtitles",
+                                showLabel,
+                            ) {
                                 trackPanel = C.TRACK_TYPE_TEXT
                                 controlsVisible = false
                             }

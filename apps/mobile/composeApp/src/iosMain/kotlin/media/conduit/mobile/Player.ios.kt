@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.Close
@@ -525,12 +526,14 @@ actual fun NativePlayer(
                     }
                 }
 
+                val compactInsets = compactPlayerLandscapeInsets(compactControls)
                 Column(
                     Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .onSizeChanged { bottomControlsHeight = it.height }
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                        .padding(horizontal = compactInsets?.horizontal ?: 18.dp)
+                        .padding(top = 14.dp, bottom = compactInsets?.bottom ?: PLAYER_CONTROLS_BOTTOM_PADDING_DP.dp),
                 ) {
                     PlayerTimeline(
                         compact = compactControls,
@@ -644,7 +647,11 @@ actual fun NativePlayer(
                             }
                         }
                         val subtitlesOption: PlayerOption = {
-                            IosPlayerBottomAction(Icons.Rounded.Subtitles, "Subtitles", showLabel) {
+                            IosPlayerBottomAction(
+                                if (compactControls) Icons.Outlined.ClosedCaption else Icons.Rounded.Subtitles,
+                                "Subtitles",
+                                showLabel,
+                            ) {
                                 audioTracks = bridge.readAudioTracks()
                                 subtitleTracks = bridge.readSubtitleTracks()
                                 trackPanel = 1

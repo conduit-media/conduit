@@ -2421,6 +2421,7 @@ private fun BoxScope.PlaybackSessionHost(
                 ),
             )
         } else if ((fullScreen && miniMotion.fillsScreen) || pipHandoffVisible) {
+            val compactInsets = compactPlayerLandscapeInsets(preferences.compactPlayerControls && !pipHandoffVisible)
             if (playbackTransition != null || (initialPlaybackLoad && !presentPlaybackError)) {
                 PlayerOpeningOverlay(
                     artwork = playbackTransition?.artwork ?: coverRequest?.artwork,
@@ -2440,10 +2441,16 @@ private fun BoxScope.PlaybackSessionHost(
             ) {
                 Row(
                     modifier = Modifier
-                        .statusBarsPadding()
                         .padding(top = windowedIpadTopInset())
                         .fillMaxWidth()
-                        .padding(12.dp),
+                        .then(
+                            if (compactInsets == null) Modifier.statusBarsPadding().padding(12.dp)
+                            else Modifier.padding(
+                                start = compactInsets.horizontal,
+                                end = compactInsets.horizontal,
+                                top = compactInsets.top,
+                            ),
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (pipHandoffVisible) {
@@ -2452,7 +2459,7 @@ private fun BoxScope.PlaybackSessionHost(
                             modifier = Modifier.background(Color.Black.copy(.55f), androidx.compose.foundation.shape.CircleShape),
                         ) { Icon(Icons.Rounded.Close, "Close player", tint = Color.White) }
                     } else {
-                        PlayerBackButton {
+                        PlayerBackButton(showBackground = !preferences.compactPlayerControls) {
                             if (playbackTransition != null) controller.close()
                             else controller.leaveFullScreen(preferences.miniplayerOnBack)
                         }
@@ -2568,7 +2575,7 @@ private fun BoxScope.PlaybackSessionHost(
                 isTablet = isTablet,
             ).let { padding ->
                 if (preferences.compactPlayerControls) maxOf(padding, COMPACT_PLAYER_ACTION_BOTTOM_PADDING_DP) else padding
-            }.dp
+            }.dp + (compactInsets?.let { it.bottom - PLAYER_CONTROLS_BOTTOM_PADDING_DP.dp } ?: 0.dp)
             val skipOnRight = isIpad && preferences.skipButtonPosition == SkipButtonPosition.Right
             val skipBottomPadding = overlayBottomPadding + if (skipOnRight && upNextVisible) {
                 if (compactUpNext) 84.dp else 96.dp
@@ -2969,12 +2976,13 @@ private fun PlayerDetailsButton(title: String, episode: String?, onClick: () -> 
 }
 
 @Composable
-private fun PlayerBackButton(onClick: () -> Unit) {
+private fun PlayerBackButton(showBackground: Boolean, onClick: () -> Unit) {
     IconButton(
         onClick = onClick,
-        modifier = Modifier
-            .size(48.dp)
-            .background(Color.Black.copy(.55f), androidx.compose.foundation.shape.CircleShape),
+        modifier = Modifier.size(48.dp).then(
+            if (showBackground) Modifier.background(Color.Black.copy(.55f), CircleShape)
+            else Modifier,
+        ),
     ) {
         Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White)
     }
