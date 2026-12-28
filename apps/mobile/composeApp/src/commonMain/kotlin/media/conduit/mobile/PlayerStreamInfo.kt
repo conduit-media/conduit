@@ -3,12 +3,10 @@ package media.conduit.mobile
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -44,7 +42,6 @@ internal fun PlayerStreamInfoDialog(
     val source = request.source
     val addon = snapshot?.addons?.firstOrNull { it.id == source?.addonId }
     val provider = (addon?.manifest?.get("name") as? JsonPrimitive)?.contentOrNull ?: addon?.manifestId
-    val media = request.metadata
     val tech = playback.streamDetails
     val resolution = if (playback.videoWidth > 0 && playback.videoHeight > 0) {
         "${playback.videoWidth} × ${playback.videoHeight}"
@@ -60,66 +57,27 @@ internal fun PlayerStreamInfoDialog(
         source?.kind == "url" -> "Direct stream"
         else -> null
     }
-    val title = media?.name ?: request.mediaItem?.name ?: request.title
-    val showSection = if (request.identity.mediaType == "series") "Show" else "Title"
-    val overview = media?.description ?: request.mediaItem?.description
-    val episodeOverview = request.episodes.firstOrNull { it.id == request.identity.videoId }
-        ?.let { it.overview ?: it.description }
-    val streamDescription = request.streamDescription?.takeUnless { it == source?.title || it == source?.name }
-    val runtime = media?.runtime?.takeIf(String::isNotBlank) ?: playback.durationMs.takeIf { it >= 60_000 }?.let {
-        val minutes = it / 60_000
-        if (minutes >= 60) "${minutes / 60} h ${minutes % 60} min" else "$minutes min"
-    }
-
-    val sourceInfo: @Composable () -> Unit = {
-        PlaybackInfoSection(
-            title = "Source",
-            "Delivery" to connection,
-            "Player" to engine,
-            heading = provider ?: source?.name,
-            description = listOfNotNull(
-                source?.name?.takeUnless { it == provider },
-                source?.title?.takeUnless { it == source.name },
-                streamDescription,
-                source?.filename?.takeUnless { it == source.title || it == source.name || it == streamDescription },
-            ).filter(String::isNotBlank).joinToString("\n"),
-        )
-    }
-    val showInfo: @Composable () -> Unit = {
-        PlaybackInfoSection(
-            title = showSection,
-            "Released" to (media?.releaseInfo ?: request.mediaItem?.releaseInfo),
-            "Runtime" to runtime,
-            "Genres" to media?.genres?.joinToString(", "),
-            "Rating" to media?.contentRating,
-            "IMDb" to (media?.imdbRating ?: request.mediaItem?.imdbRating),
-            "Cast" to media?.cast?.take(5)?.joinToString(", "),
-            description = episodeOverview ?: overview,
-        )
-    }
-    val playbackInfo: @Composable () -> Unit = {
-        PlaybackInfoSection(
-            title = "Video",
-            "Codec" to tech?.videoCodec,
-            "Resolution" to resolution,
-            "Frame rate" to tech?.frameRate?.takeIf { it.isFinite() && it > 0 }
-                ?.let { "${(it * 1000).roundToInt() / 1000.0} fps" },
-            "Bitrate" to tech?.videoBitrate?.takeIf { it >= 1000 }?.let { "${it / 1000} kb/s" },
-        )
-        PlaybackInfoSection(
-            title = "Audio",
-            "Codec" to tech?.audioCodec,
-            "Track" to tech?.audio,
-            "Channels" to tech?.audioChannels?.takeIf { it > 0 }?.let {
-                when (it) {
-                    1 -> "Mono"
-                    2 -> "Stereo"
-                    else -> "$it channels"
-                }
-            },
-        )
-        PlaybackInfoSection(title = "Subtitles", heading = tech?.let { it.subtitle ?: "Off" })
-    }
+    val fields = listOf(
+        "Source" to (provider ?: source?.name),
+        "Delivery" to connection,
+        "Player" to engine,
+        "Video" to tech?.videoCodec,
+        "Resolution" to resolution,
+        "Frame rate" to tech?.frameRate?.takeIf { it.isFinite() && it > 0 }
+            ?.let { "${(it * 1000).roundToInt() / 1000.0} fps" },
+        "Audio" to tech?.audio,
+        "Audio codec" to tech?.audioCodec,
+        "Channels" to tech?.audioChannels?.takeIf { it > 0 }?.let {
+            when (it) {
+                1 -> "Mono"
+                2 -> "Stereo"
+                else -> "$it channels"
+            }
+        },
+        "Subtitles" to tech?.let { it.subtitle ?: "Off" },
+        "Video bitrate" to tech?.videoBitrate?.takeIf { it >= 1000 }?.let { "${it / 1000} kb/s" },
+        "File" to source?.filename,
+    ).filter { !it.second.isNullOrBlank() }
 
     val window = LocalWindowInfo.current.containerSize
     val sidePadding = if (window.width > window.height) 40.dp else 20.dp
@@ -127,16 +85,14 @@ internal fun PlayerStreamInfoDialog(
         label = "Playback info",
         onDismiss = onDismiss,
         fullscreen = true,
-        containerColor = MaterialTheme.colorScheme.background.copy(
-            alpha = if (translucent) .45f else 1f,
-        ),
+        containerColor = if (translucent) MaterialTheme.colorScheme.background.copy(alpha = .45f) else OpaquePlayerPanelColor,
     ) {
         Column(
             Modifier.fillMaxWidth().safeDrawingPadding().padding(horizontal = sidePadding, vertical = 12.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    title,
+                    "Playback info",
                     Modifier.weight(1f).semantics { heading() },
                     style = MaterialTheme.typography.titleMedium,
                 )
@@ -147,62 +103,21 @@ internal fun PlayerStreamInfoDialog(
                 Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(end = 8.dp, bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                playerEpisodeLabel(request)?.let {
-                    Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    if (maxWidth >= 600.dp) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                                sourceInfo()
-                                showInfo()
-                            }
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                                playbackInfo()
+                    val columns = if (maxWidth >= 540.dp) 3 else 2
+                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        fields.chunked(columns).forEach { row ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                                repeat(columns) { index ->
+                                    Column(Modifier.weight(1f)) {
+                                        row.getOrNull(index)?.let { (label, value) ->
+                                            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text(value.orEmpty(), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
                             }
                         }
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            sourceInfo()
-                            playbackInfo()
-                            showInfo()
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PlaybackInfoSection(
-    title: String,
-    vararg fields: Pair<String, String?>,
-    heading: String? = null,
-    description: String? = null,
-) {
-    val rows = fields.filter { !it.second.isNullOrBlank() }
-    if (rows.isEmpty() && description.isNullOrBlank() && heading.isNullOrBlank()) return
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-            title, Modifier.semantics { heading() },
-            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        heading?.takeIf(String::isNotBlank)?.let {
-            Text(it, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-        }
-        description?.takeIf(String::isNotBlank)?.let {
-            Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        if (rows.isNotEmpty()) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                rows.forEach { (label, value) ->
-                    Column(Modifier.widthIn(max = 260.dp)) {
-                        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(value.orEmpty(), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

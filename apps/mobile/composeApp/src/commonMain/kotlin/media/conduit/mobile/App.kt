@@ -2528,7 +2528,7 @@ private fun BoxScope.PlaybackSessionHost(
                                 title = media.name,
                                 episode = playerEpisodeLabel(request),
                                 wide = compactInsets != null,
-                                onClick = if (compactControls) ({ streamInfoVisible = true }) else onShowDetails,
+                                onClick = onShowDetails,
                             )
                         } else {
                             Text(

@@ -755,10 +755,8 @@ actual fun NativePlayer(
                         )
                     } else {
                         IosPlayerTrackPanel(
-                            title = "Audio tracks",
                             tracks = audioTracks,
                             selectedId = audioTracks.firstOrNull { it.selected }?.id,
-                            allowOff = false,
                             onSelect = { trackId ->
                                 bridge.selectAudioTrack(trackId)
                                 audioTracks.firstOrNull { it.id == trackId }?.let { onTrackChoice(audioChoice(it.language, it.label)) }
@@ -883,71 +881,22 @@ private fun IosPlayerBottomAction(
 
 @Composable
 private fun BoxScope.IosPlayerTrackPanel(
-    title: String,
     tracks: List<IosTrack>,
     selectedId: Int?,
-    allowOff: Boolean,
     onSelect: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    if (LocalTranslucentTrackPanels.current) {
-        TranslucentAudioSheet(
-            tracks = tracks.map { track ->
-                AudioSheetTrack(
-                    display = track.audioDisplay(),
-                    selected = track.id == selectedId,
-                    enabled = true,
-                    onSelect = { onSelect(track.id) },
-                )
-            },
-            onDismiss = onDismiss,
-        )
-        return
-    }
-    Box(
-        Modifier
-            .matchParentSize()
-            .background(Color.Black.copy(alpha = .32f))
-            .clickable(onClick = onDismiss),
+    PlayerAudioSheet(
+        tracks = tracks.map { track ->
+            AudioSheetTrack(
+                display = track.audioDisplay(),
+                selected = track.id == selectedId,
+                enabled = true,
+                onSelect = { onSelect(track.id) },
+            )
+        },
+        onDismiss = onDismiss,
     )
-    Surface(
-        Modifier
-            .align(Alignment.Center)
-            .fillMaxWidth(.88f)
-            .fillMaxHeight(.72f)
-            .clickable(onClick = {}),
-        color = Color(0xF21A1A1D),
-        shape = RoundedCornerShape(22.dp),
-        shadowElevation = 20.dp,
-    ) {
-        Column(Modifier.padding(18.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, color = Color.White, style = MaterialTheme.typography.headlineSmall)
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, "Close", tint = Color.White)
-                }
-            }
-            if (tracks.isEmpty() && !allowOff) {
-                Text("No tracks were reported by mpv yet.", color = Color.White.copy(alpha = .65f))
-            } else {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (allowOff) {
-                        item {
-                            IosPlayerTrackRow("Off", selectedId == null) { onSelect(-1) }
-                        }
-                    }
-                    items(tracks, key = { it.id }) { track ->
-                        IosPlayerAudioTrackRow(
-                            display = track.audioDisplay(),
-                            selected = track.id == selectedId,
-                            onClick = { onSelect(track.id) },
-                        )
-                    }
-                }
-            }
-        }
-    }
 }
 
 private fun IosTrack.audioDisplay(): AudioTrackDisplay = audioTrackDisplay(
@@ -1023,18 +972,17 @@ private fun BoxScope.IosSubtitlePanel(
             modifier = if (expanded) {
                 Modifier.align(Alignment.Center).fillMaxWidth(.9f).fillMaxHeight(.8f)
                     .widthIn(max = 1_100.dp).heightIn(max = 760.dp)
-                    .clickable(onClick = {})
+                    .onTap(onDismiss)
             } else {
                 Modifier.fillMaxSize()
             },
-            color = Color(0xFF0D0C12).copy(alpha = if (translucent) .45f else 1f),
+            color = if (translucent) OpaquePlayerPanelColor.copy(alpha = .45f) else OpaquePlayerPanelColor,
             shape = if (expanded) RoundedCornerShape(24.dp) else RoundedCornerShape(0.dp),
             shadowElevation = if (expanded) 24.dp else 0.dp,
         ) {
           Column(Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Subtitles", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.weight(1f))
+                Text("Subtitles", Modifier.weight(1f).padding(start = 18.dp), color = Color.White, style = MaterialTheme.typography.titleLarge)
                 IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, "Close", tint = Color.White, modifier = Modifier.size(30.dp)) }
             }
             Row(
@@ -1042,7 +990,7 @@ private fun BoxScope.IosSubtitlePanel(
                 horizontalArrangement = Arrangement.spacedBy(30.dp),
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("Subtitle Languages", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text("Languages", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(18.dp))
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         item {
@@ -1062,7 +1010,7 @@ private fun BoxScope.IosSubtitlePanel(
                     }
                 }
                 Column(Modifier.weight(1f)) {
-                    Text("Subtitle Variants", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text("Variants", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(18.dp))
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         orderedTracks.filter { it.languageKey == language }.forEach { track ->
@@ -1073,7 +1021,7 @@ private fun BoxScope.IosSubtitlePanel(
                     }
                 }
                 Column(Modifier.weight(1f)) {
-                    Text("Subtitle Settings", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text("Subtitle settings", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(18.dp))
                     SubtitleStyleControls(
                         style = subtitleStyle,
@@ -1129,26 +1077,6 @@ private fun IosPlayerTrackRow(label: String, selected: Boolean, onClick: () -> U
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(label, color = Color.White, modifier = Modifier.weight(1f))
-            if (selected) Icon(Icons.Rounded.Check, "Selected", tint = MaterialTheme.colorScheme.primary)
-        }
-    }
-}
-
-@Composable
-private fun IosPlayerAudioTrackRow(display: AudioTrackDisplay, selected: Boolean, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = .18f) else Color.White.copy(alpha = .05f),
-        shape = RoundedCornerShape(12.dp),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(display.primary, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                Text(display.secondary, color = Color.White.copy(alpha = .6f), style = MaterialTheme.typography.bodySmall, maxLines = 1)
-            }
             if (selected) Icon(Icons.Rounded.Check, "Selected", tint = MaterialTheme.colorScheme.primary)
         }
     }

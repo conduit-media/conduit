@@ -100,8 +100,8 @@ internal fun BoxScope.MpvTrackPanel(
         }
         return
     }
-    if (type == C.TRACK_TYPE_AUDIO && LocalTranslucentTrackPanels.current) {
-        TranslucentAudioSheet(
+    if (type == C.TRACK_TYPE_AUDIO) {
+        PlayerAudioSheet(
             tracks = tracks.map { track ->
                 AudioSheetTrack(
                     display = AudioTrackDisplay(track.label.ifBlank { "Audio ${track.id}" }, track.audioDetail()),
@@ -114,12 +114,6 @@ internal fun BoxScope.MpvTrackPanel(
                     },
                 )
             },
-            onDismiss = onDismiss,
-        )
-    } else if (type == C.TRACK_TYPE_AUDIO) {
-        MpvAudioTrackPanel(
-            tracks = tracks,
-            onSelect = { track -> view.selectAudio(track.id); onAudioSelected(track) },
             onDismiss = onDismiss,
         )
     } else {
@@ -136,71 +130,6 @@ internal fun BoxScope.MpvTrackPanel(
             onSubtitleSelectionChanged = onSubtitleSelectionChanged,
             onDismiss = onDismiss,
         )
-    }
-}
-
-@Composable
-private fun BoxScope.MpvAudioTrackPanel(
-    tracks: List<MpvTrack>,
-    onSelect: (MpvTrack) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    Box(
-        Modifier
-            .matchParentSize()
-            .background(Color.Black.copy(alpha = .32f))
-            .onTap(onDismiss),
-    )
-    Surface(
-        modifier = Modifier
-            .align(Alignment.Center)
-            .fillMaxWidth(.88f)
-            .fillMaxHeight(.72f)
-            .widthIn(max = 1_100.dp)
-            .heightIn(max = 760.dp)
-            .onTap {},
-        color = Color(0xF21A1A1D),
-        shape = RoundedCornerShape(22.dp),
-        shadowElevation = 20.dp,
-    ) {
-        Column(Modifier.padding(18.dp)) {
-            MpvPanelHeader(title = "Audio tracks", onDismiss = onDismiss)
-            if (tracks.isEmpty()) {
-                Text("Loading audio tracks…", color = Color.White.copy(alpha = .65f))
-            } else {
-                LazyColumn(
-                    modifier = Modifier.padding(top = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(tracks, key = { "audio:${it.id}" }) { track ->
-                        MpvAudioTrackRow(track = track, onClick = { onSelect(track); onDismiss() })
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MpvAudioTrackRow(track: MpvTrack, onClick: () -> Unit) {
-    val primary = track.label.ifBlank { "Audio ${track.id}" }
-    val secondary = track.audioDetail()
-    Surface(
-        onClick = onClick,
-        modifier = Modifier.focusRing(RoundedCornerShape(12.dp), Color.White).initialFocus(track.selected),
-        color = if (track.selected) MaterialTheme.colorScheme.primary.copy(alpha = .18f) else Color.White.copy(alpha = .05f),
-        shape = RoundedCornerShape(12.dp),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(primary, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (secondary.isNotBlank()) Text(secondary, color = Color.White.copy(alpha = .6f), style = MaterialTheme.typography.bodySmall)
-            }
-            if (track.selected) Icon(Icons.Rounded.Check, "Selected", tint = MaterialTheme.colorScheme.primary)
-        }
     }
 }
 
@@ -277,18 +206,17 @@ private fun BoxScope.MpvSubtitlePanel(
                     .fillMaxHeight(.8f)
                     .widthIn(max = 1_100.dp)
                     .heightIn(max = 760.dp)
-                    .onTap {}
+                    .onTap(onDismiss)
             } else {
                 Modifier.fillMaxSize()
             },
-            color = Color(0xFF0D0C12).copy(alpha = if (translucent) .45f else 1f),
+            color = if (translucent) OpaquePlayerPanelColor.copy(alpha = .45f) else OpaquePlayerPanelColor,
             shape = if (expanded) RoundedCornerShape(24.dp) else RoundedCornerShape(0.dp),
             shadowElevation = if (expanded) 24.dp else 0.dp,
         ) {
             Column(Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Subtitles", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.weight(1f))
+                    Text("Subtitles", Modifier.weight(1f).padding(start = 18.dp), color = Color.White, style = MaterialTheme.typography.titleLarge)
                     IconButton(onClick = onDismiss, modifier = Modifier.focusRing(CircleShape, Color.White)) { Icon(Icons.Rounded.Close, "Close", tint = Color.White, modifier = Modifier.size(30.dp)) }
                 }
                 Row(
@@ -299,7 +227,7 @@ private fun BoxScope.MpvSubtitlePanel(
                     horizontalArrangement = Arrangement.spacedBy(30.dp),
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("Subtitle Languages", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                        Text("Languages", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(18.dp))
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             item {
@@ -323,7 +251,7 @@ private fun BoxScope.MpvSubtitlePanel(
                         }
                     }
                     Column(Modifier.weight(1f)) {
-                        Text("Subtitle Variants", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                        Text("Variants", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(18.dp))
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             orderedTracks.filter { mpvSubtitleLanguageKey(it.language, it.label) == language }.forEach { track ->
@@ -334,7 +262,7 @@ private fun BoxScope.MpvSubtitlePanel(
                         }
                     }
                     Column(Modifier.weight(1f)) {
-                        Text("Subtitle Settings", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                        Text("Subtitle settings", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(18.dp))
                         SubtitleStyleControls(
                             style = subtitleStyle,
@@ -350,15 +278,6 @@ private fun BoxScope.MpvSubtitlePanel(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun MpvPanelHeader(title: String, onDismiss: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(title, color = Color.White, style = MaterialTheme.typography.headlineSmall)
-        Spacer(Modifier.weight(1f))
-        IconButton(onClick = onDismiss, modifier = Modifier.focusRing(CircleShape, Color.White)) { Icon(Icons.Rounded.Close, "Close", tint = Color.White) }
     }
 }
 
