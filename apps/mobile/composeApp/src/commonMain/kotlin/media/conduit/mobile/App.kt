@@ -2495,7 +2495,7 @@ private fun BoxScope.PlaybackSessionHost(
             }
             FadingChrome(
                 playbackTransition != null || controlsVisible || appPlayerPanelOpen || playerOverlayVisible || pipHandoffVisible,
-                Modifier.align(Alignment.TopStart),
+                Modifier.align(Alignment.TopStart).dimBehindPlayerPanel(appPlayerPanelOpen || playerOverlayVisible),
                 FadeMillis,
             ) {
                 Row(

@@ -1036,7 +1036,7 @@ actual fun NativePlayer(
                     )
                 },
         )
-        if (showMobileChrome) FadingChrome(controlsVisible || playerPanelOpen, Modifier.fillMaxSize(), FadeMillis) {
+        if (showMobileChrome) FadingChrome(controlsVisible || playerPanelOpen, Modifier.fillMaxSize().dimBehindPlayerPanel(playerPanelOpen), FadeMillis) {
             // Keep clearance until the bottom controls finish fading out.
             DisposableEffect(Unit) {
                 onDispose { bottomControlsHeight = 0 }
@@ -1645,14 +1645,15 @@ private fun BoxScope.FullscreenSubtitlePanel(
     LaunchedEffect(selected?.key) { selectedTrackKey = selected?.key }
     fun choose(option: PlayerTrackOption) { onBeforeSelection(); onSubtitleSelectionChanged(option.trackId, option.languageKey, true); language = option.languageKey; selectedTrackKey = option.key; player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).clearOverridesOfType(C.TRACK_TYPE_TEXT).addOverride(TrackSelectionOverride(option.group.mediaTrackGroup, option.index)).build() }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val expanded = maxWidth >= 700.dp && maxHeight >= 500.dp
+        val translucent = LocalTranslucentTrackPanels.current
+        val expanded = !translucent && maxWidth >= 700.dp && maxHeight >= 500.dp
         if (expanded) Box(Modifier.fillMaxSize().background(Color.Black.copy(.52f)).onTap(onDismiss))
         Surface(
             modifier = if (expanded) {
                 Modifier.align(Alignment.Center).fillMaxWidth(.9f).fillMaxHeight(.8f)
                     .widthIn(max = 1_100.dp).heightIn(max = 760.dp).onTap {}
             } else Modifier.fillMaxSize(),
-            color = if (LocalTranslucentTrackPanels.current) {
+            color = if (translucent) {
                 Color(0xFF0D0C22).copy(alpha = .45f)
             } else {
                 Color(0xFF0D0C22)

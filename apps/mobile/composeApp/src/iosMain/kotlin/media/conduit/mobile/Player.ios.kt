@@ -497,7 +497,7 @@ actual fun NativePlayer(
             interactive = false,
         )
 
-        if (showChrome) FadingChrome(controlsVisible || playerPanelOpen, Modifier.fillMaxSize(), FadeMillis) {
+        if (showChrome) FadingChrome(controlsVisible || playerPanelOpen, Modifier.fillMaxSize().dimBehindPlayerPanel(playerPanelOpen), FadeMillis) {
             // Keep clearance until the bottom controls finish fading out.
             DisposableEffect(Unit) {
                 onDispose { bottomControlsHeight = 0 }
@@ -890,6 +890,20 @@ private fun BoxScope.IosPlayerTrackPanel(
     onSelect: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    if (LocalTranslucentTrackPanels.current) {
+        TranslucentAudioSheet(
+            tracks = tracks.map { track ->
+                AudioSheetTrack(
+                    display = track.audioDisplay(),
+                    selected = track.id == selectedId,
+                    enabled = true,
+                    onSelect = { onSelect(track.id) },
+                )
+            },
+            onDismiss = onDismiss,
+        )
+        return
+    }
     Box(
         Modifier
             .matchParentSize()
@@ -924,21 +938,8 @@ private fun BoxScope.IosPlayerTrackPanel(
                         }
                     }
                     items(tracks, key = { it.id }) { track ->
-                        val display = audioTrackDisplay(
-                            AudioTrackDisplayInfo(
-                                title = track.label,
-                                languageCode = track.language,
-                                languageName = track.audioLanguageName,
-                                codec = track.codec,
-                                channels = track.channels,
-                                channelCount = track.channelCount.takeIf { it > 0 },
-                                sampleRate = track.sampleRate.takeIf { it > 0 },
-                                bitrate = track.bitrate.takeIf { it > 0 },
-                            ),
-                            fallback = "Audio ${track.id}",
-                        )
                         IosPlayerAudioTrackRow(
-                            display = display,
+                            display = track.audioDisplay(),
                             selected = track.id == selectedId,
                             onClick = { onSelect(track.id) },
                         )
@@ -948,6 +949,20 @@ private fun BoxScope.IosPlayerTrackPanel(
         }
     }
 }
+
+private fun IosTrack.audioDisplay(): AudioTrackDisplay = audioTrackDisplay(
+    AudioTrackDisplayInfo(
+        title = label,
+        languageCode = language,
+        languageName = audioLanguageName,
+        codec = codec,
+        channels = channels,
+        channelCount = channelCount.takeIf { it > 0 },
+        sampleRate = sampleRate.takeIf { it > 0 },
+        bitrate = bitrate.takeIf { it > 0 },
+    ),
+    fallback = "Audio $id",
+)
 
 @Composable
 private fun BoxScope.IosSubtitlePanel(
@@ -996,7 +1011,8 @@ private fun BoxScope.IosSubtitlePanel(
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val expanded = maxWidth >= 700.dp && maxHeight >= 500.dp
+        val translucent = LocalTranslucentTrackPanels.current
+        val expanded = !translucent && maxWidth >= 700.dp && maxHeight >= 500.dp
         if (expanded) {
             Box(
                 Modifier.fillMaxSize().background(Color.Black.copy(alpha = .52f))
@@ -1011,7 +1027,7 @@ private fun BoxScope.IosSubtitlePanel(
             } else {
                 Modifier.fillMaxSize()
             },
-            color = Color(0xFF0D0C12),
+            color = Color(0xFF0D0C12).copy(alpha = if (translucent) .45f else 1f),
             shape = if (expanded) RoundedCornerShape(24.dp) else RoundedCornerShape(0.dp),
             shadowElevation = if (expanded) 24.dp else 0.dp,
         ) {

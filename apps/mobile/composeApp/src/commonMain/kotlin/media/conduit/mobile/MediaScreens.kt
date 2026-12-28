@@ -4586,7 +4586,7 @@ internal fun PlaybackSettingsScreen(platform: PlatformInfo, preferences: DeviceP
             SettingsToggle("Auto-pick streams for Next", "Choose sources for Next and queued items", preferences.autoSelectNextStreams) { update(preferences.copy(autoSelectNextStreams = it)) }
         }
         SettingsGroup("Controls") {
-            if (android) {
+            if (android || platform.name.isIosPlatformName()) {
                 SettingsToggle(
                     "Translucent track panels",
                     "Show video behind Audio and Subtitles",
