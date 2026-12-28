@@ -12,7 +12,7 @@ import androidx.compose.ui.platform.LocalContext
  * the user's default. `title`, `position`, and `headers` are the extras those players read.
  */
 @Composable
-internal actual fun rememberExternalPlayerLauncher(): ((ExternalPlayerRequest) -> Boolean)? {
+internal actual fun rememberExternalPlayerLauncher(allowVlc: Boolean): ((ExternalPlayerRequest) -> Boolean)? {
     val context = LocalContext.current
     return remember(context) {
         { request ->
@@ -23,11 +23,15 @@ internal actual fun rememberExternalPlayerLauncher(): ((ExternalPlayerRequest) -
             if (request.requestHeaders.isNotEmpty()) {
                 intent.putExtra("headers", request.requestHeaders.flatMap { (key, value) -> listOf(key, value) }.toTypedArray())
             }
-            try {
-                context.startActivity(intent)
-                true
-            } catch (_: ActivityNotFoundException) {
+            if (request.chooseApp && intent.resolveActivity(context.packageManager) == null) {
                 false
+            } else {
+                try {
+                    context.startActivity(if (request.chooseApp) Intent.createChooser(intent, "Open in external player") else intent)
+                    true
+                } catch (_: ActivityNotFoundException) {
+                    false
+                }
             }
         }
     }

@@ -15,10 +15,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -129,6 +132,8 @@ actual fun NativePlayer(
     playbackTuning: PlaybackTuning,
     onEpisodes: () -> Unit,
     onSources: () -> Unit,
+    onStreamInfo: () -> Unit,
+    onOpenExternally: (() -> Unit)?,
     onControlsVisibilityChanged: (Boolean) -> Unit,
     onOverlayVisibilityChanged: (Boolean) -> Unit,
     onTemporarySpeedChanged: (Boolean) -> Unit,
@@ -184,6 +189,7 @@ actual fun NativePlayer(
     var dragging by remember(bridge, loadId) { mutableStateOf(false) }
     var draggedPosition by remember(bridge, loadId) { mutableLongStateOf(0L) }
     var positionMs by remember(bridge, loadId) { mutableLongStateOf(0L) }
+    var bufferedPositionMs by remember(bridge, loadId) { mutableLongStateOf(0L) }
     var durationMs by remember(bridge, loadId) { mutableLongStateOf(0L) }
     var playing by remember(bridge, loadId) { mutableStateOf(false) }
     var buffering by remember(bridge, loadId) { mutableStateOf(false) }
@@ -300,7 +306,10 @@ actual fun NativePlayer(
     val showChrome = controlsEnabled && playbackReady && presentation != PlaybackPresentation.Mini
     var playerHeight by remember { mutableIntStateOf(0) }
     var bottomControlsHeight by remember { mutableIntStateOf(0) }
-    val subtitleGap = with(density) { 8.dp.roundToPx() }
+    val controlsTopPadding = 14.dp
+    val subtitleGap = with(density) {
+        (if (compactControls) CompactSubtitleClearanceAdjustment - controlsTopPadding else 8.dp).roundToPx()
+    }
     val subtitleClearance = if (
         showChrome && presentation == PlaybackPresentation.FullScreen && playerHeight > 0 && bottomControlsHeight > 0
     ) {
@@ -332,6 +341,7 @@ actual fun NativePlayer(
                 rate = bridge.getPlaybackSpeed().toDouble(),
                 positionMs = bridge.getPositionMs().coerceAtLeast(0),
                 durationMs = bridge.getDurationMs().coerceAtLeast(0),
+                bufferedPositionMs = bridge.getBufferedPositionMs(),
                 videoWidth = bridge.getVideoWidth(),
                 videoHeight = bridge.getVideoHeight(),
                 ended = bridge.getIsEnded(),
@@ -353,6 +363,7 @@ actual fun NativePlayer(
             }
             if (!dragging) positionMs = next.positionMs
             durationMs = next.durationMs
+            bufferedPositionMs = next.bufferedPositionMs
             playbackReady = playbackReady || (
                 !next.loading &&
                     !next.buffering &&
@@ -525,15 +536,18 @@ actual fun NativePlayer(
                     }
                 }
 
+                val compactInsets = compactPlayerLandscapeInsets(compactControls)
                 Column(
                     Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .onSizeChanged { bottomControlsHeight = it.height }
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                        .padding(horizontal = compactInsets?.horizontal ?: 18.dp)
+                        .padding(top = controlsTopPadding, bottom = compactInsets?.bottom ?: PLAYER_CONTROLS_BOTTOM_PADDING_DP.dp),
                 ) {
                     PlayerTimeline(
                         compact = compactControls,
+                        bufferedPositionMs = bufferedPositionMs,
                         enabled = !compactControls || transportEnabled,
                         value = (if (dragging) draggedPosition else positionMs).toFloat(),
                         onValueChange = {
@@ -644,7 +658,11 @@ actual fun NativePlayer(
                             }
                         }
                         val subtitlesOption: PlayerOption = {
-                            IosPlayerBottomAction(Icons.Rounded.Subtitles, "Subtitles", showLabel) {
+                            IosPlayerBottomAction(
+                                if (compactControls) Icons.Outlined.ClosedCaption else Icons.Rounded.Subtitles,
+                                "Subtitles",
+                                showLabel,
+                            ) {
                                 audioTracks = bridge.readAudioTracks()
                                 subtitleTracks = bridge.readSubtitleTracks()
                                 trackPanel = 1
@@ -665,6 +683,10 @@ actual fun NativePlayer(
                                 if (hasEpisodes) add(episodes)
                                 add(speedControl)
                                 if (isIpad) add(resizeControl)
+                                add { IosPlayerBottomAction(Icons.Rounded.Info, "Stream info", false, onClick = onStreamInfo) }
+                                if (onOpenExternally != null) {
+                                    add { IosPlayerBottomAction(Icons.Rounded.OpenInNew, "Open in external player", false, onClick = onOpenExternally) }
+                                }
                             } else {
                                 add(speedControl)
                                 if (isIpad) add(resizeControl)

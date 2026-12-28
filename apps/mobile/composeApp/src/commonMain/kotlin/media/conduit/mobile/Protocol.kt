@@ -137,4 +137,5 @@ data class PlaybackState(
     val pipReady: Boolean = false,
     val engine: NativePlaybackEngine = NativePlaybackEngine.Media3,
     val fallbackReason: String? = null,
+    val bufferedPositionMs: Long = 0,
 )

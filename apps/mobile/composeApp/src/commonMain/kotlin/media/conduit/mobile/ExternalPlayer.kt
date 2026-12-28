@@ -10,6 +10,7 @@ internal data class ExternalPlayerRequest(
     val title: String,
     val requestHeaders: Map<String, String> = emptyMap(),
     val startPositionMs: Long = 0L,
+    val chooseApp: Boolean = false,
 )
 
 /**
@@ -17,4 +18,4 @@ internal data class ExternalPlayerRequest(
  * where that is unavailable. The launcher returns false when no app can play the stream.
  */
 @Composable
-internal expect fun rememberExternalPlayerLauncher(): ((ExternalPlayerRequest) -> Boolean)?
+internal expect fun rememberExternalPlayerLauncher(allowVlc: Boolean = false): ((ExternalPlayerRequest) -> Boolean)?

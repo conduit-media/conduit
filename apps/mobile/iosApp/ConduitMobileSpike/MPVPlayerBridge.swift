@@ -381,6 +381,7 @@ final class ConduitMPVPlayerBridge: NSObject, IosPlayerBridge {
     func getIsPlaying() -> Bool { playerViewController?.isPlayerPlaying ?? false }
     func getIsEnded() -> Bool { playerViewController?.isPlayerEnded ?? false }
     func getDurationMs() -> Int64 { playerViewController?.durationMs ?? 0 }
+    func getBufferedPositionMs() -> Int64 { playerViewController?.bufferedPositionMs ?? 0 }
     func getPositionMs() -> Int64 { playerViewController?.positionMs ?? 0 }
     func getCurrentPositionMs() -> Int64 { playerViewController?.currentPositionMs() ?? 0 }
     func getVideoWidth() -> Int32 { Int32(playerViewController?.videoWidth ?? 0) }
@@ -562,6 +563,7 @@ final class ConduitMPVPlayerViewController: UIViewController {
     var isPlayerPlaying = false
     var isPlayerEnded = false
     var durationMs: Int64 = 0
+    var bufferedPositionMs: Int64 = 0
     var positionMs: Int64 = 0
     var videoWidth = 0
     var videoHeight = 0
@@ -843,6 +845,7 @@ final class ConduitMPVPlayerViewController: UIViewController {
             self.isPlayerEnded = false
             self.positionMs = request.initialPositionMs
             self.durationMs = 0
+            self.bufferedPositionMs = 0
             self.videoWidth = 0
             self.videoHeight = 0
             self.pendingLoad = request
@@ -1098,6 +1101,7 @@ final class ConduitMPVPlayerViewController: UIViewController {
         let hasInitialVideoOutput: Bool
         let duration: Double
         let position: Double
+        let bufferedPosition: Double
         let speed: Double
         let paused: Bool
         let eofReached: Bool
@@ -1189,6 +1193,7 @@ final class ConduitMPVPlayerViewController: UIViewController {
             hasInitialVideoOutput: hasInitialVideoOutput,
             duration: duration,
             position: position,
+            bufferedPosition: getDouble("demuxer-cache-time"),
             speed: speed,
             paused: paused,
             eofReached: eofReached,
@@ -1258,6 +1263,9 @@ final class ConduitMPVPlayerViewController: UIViewController {
         isPlayerEnded = snapshot.eofReached
         positionMs = Int64(max(snapshot.position, 0) * 1000)
         durationMs = Int64(max(snapshot.duration, 0) * 1000)
+        bufferedPositionMs = snapshot.bufferedPosition.isFinite
+            ? Int64(min(max(snapshot.bufferedPosition, 0), max(snapshot.duration, 0)) * 1000)
+            : 0
         videoWidth = nextVideoWidth
         videoHeight = nextVideoHeight
         currentSpeed = Float(snapshot.speed > 0 ? snapshot.speed : 1.0)
