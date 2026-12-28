@@ -74,7 +74,7 @@ vi.mock("./lib/core", async () => ({
   })),
 }))
 
-it("shows actor results immediately after opening a title from search and clicking its cast", async () => {
+async function mountApp() {
   localStorage.clear()
   const container = document.createElement("div")
   document.body.append(container)
@@ -92,15 +92,26 @@ it("shows actor results immediately after opening a title from search and clicki
     await act(async () => button!.click())
     await settle()
   }
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <App />
+      </QueryClientProvider>,
+    ),
+  )
+  await settle()
+  const cleanup = async () => {
+    await act(async () => root.unmount())
+    client.clear()
+    container.remove()
+    localStorage.clear()
+  }
+  return { container, settle, click, cleanup }
+}
+
+it("shows actor results immediately after opening a title from search and clicking its cast", async () => {
+  const { container, settle, click, cleanup } = await mountApp()
   try {
-    await act(async () =>
-      root.render(
-        <QueryClientProvider client={client}>
-          <App />
-        </QueryClientProvider>,
-      ),
-    )
-    await settle()
     const input = container.querySelector<HTMLInputElement>('input[type="search"]')!
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
@@ -121,9 +132,27 @@ it("shows actor results immediately after opening a title from search and clicki
     expect(container.querySelector('[aria-label="Original show details"]')).toBeNull()
     expect(viewport.scrollTop).toBe(0)
   } finally {
-    await act(async () => root.unmount())
-    client.clear()
-    container.remove()
-    localStorage.clear()
+    await cleanup()
+  }
+})
+
+it("scrolls the current settings page to the top when the logo is clicked", async () => {
+  const { container, cleanup } = await mountApp()
+  try {
+    const settings = container.querySelector<HTMLButtonElement>('button[aria-label="Settings"]')!
+    await act(async () => settings.click())
+    const viewport = container.querySelector<HTMLDivElement>("#app-scroll-viewport")!
+    const pane = viewport.querySelector<HTMLElement>("[data-page-scroll]")!
+    const logo = container.querySelector<HTMLButtonElement>('button[aria-label="Scroll to top"]')!
+    viewport.scrollTop = 200
+    pane.scrollTop = 600
+
+    await act(async () => logo.click())
+
+    expect(viewport.scrollTop).toBe(0)
+    expect(pane.scrollTop).toBe(0)
+    expect(viewport.querySelector("[data-page-scroll]")).toBe(pane)
+  } finally {
+    await cleanup()
   }
 })

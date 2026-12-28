@@ -67,6 +67,13 @@ struct Release {
 }
 
 impl Calendar {
+    pub fn scroll_to_top(&self, cx: &mut Context<Self>) {
+        self.scroll.set_offset(Default::default());
+        self.rail_scroll
+            .scroll_to_item(0, gpui::ScrollStrategy::Top);
+        cx.notify();
+    }
+
     pub fn new(library: Entity<Library>, posters: Entity<Posters>, cx: &mut Context<Self>) -> Self {
         cx.observe(&library, |this, _, cx| this.update(cx)).detach();
         let mut calendar = Self {

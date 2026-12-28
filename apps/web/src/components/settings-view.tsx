@@ -294,6 +294,7 @@ export function SettingsView({
       {/* The key starts every page at its top. */}
       <section
         key={page}
+        data-page-scroll
         className="min-w-0 sm:flex-1 sm:overflow-y-auto sm:px-7 sm:pb-8 sm:pt-6"
       >
         {page === "profile" && (

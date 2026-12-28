@@ -1401,6 +1401,30 @@ impl Conduit {
         self.show_sign_in(None, window, cx);
     }
 
+    fn scroll_to_top(&self, cx: &mut Context<Self>) {
+        let Page::Home(home, account) = &self.page else {
+            return;
+        };
+        if account.search.read(cx).is_open(cx) {
+            account.search.update(cx, |page, cx| page.scroll_to_top(cx));
+            return;
+        }
+        match &self.section {
+            Section::Home => home.update(cx, |page, cx| page.scroll_to_top(cx)),
+            Section::Continue(page) => page.update(cx, |page, cx| page.scroll_to_top(cx)),
+            Section::Discover => account
+                .discover
+                .update(cx, |page, cx| page.scroll_to_top(cx)),
+            Section::Library(page) => page.update(cx, |page, cx| page.scroll_to_top(cx)),
+            Section::Calendar(page) => page.update(cx, |page, cx| page.scroll_to_top(cx)),
+            Section::Addons(page) => page.update(cx, |page, cx| page.scroll_to_top(cx)),
+            Section::Updates => account
+                .updates
+                .update(cx, |page, cx| page.scroll_to_top(cx)),
+            Section::Settings(page) => page.update(cx, |page, cx| page.scroll_to_top(cx)),
+        }
+    }
+
     fn shell(
         &self,
         home: &Entity<Home>,
@@ -1439,11 +1463,16 @@ impl Conduit {
             .border_color(alpha(theme::white(), 0.1))
             .child(
                 div()
+                    .id("scroll-to-top")
                     .flex()
                     .items_center()
                     .gap(px(8.))
+                    .rounded(px(8.))
+                    .cursor_pointer()
                     .text_size(px(18.))
                     .font_weight(theme::SEMIBOLD)
+                    .tooltip(theme::tip("Scroll to top"))
+                    .on_press(cx.listener(|this, _, _, cx| this.scroll_to_top(cx)))
                     .child(theme::mark(px(32.)))
                     .child("conduit"),
             )

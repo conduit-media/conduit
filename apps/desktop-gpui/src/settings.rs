@@ -224,6 +224,11 @@ pub struct SettingsPage {
 impl EventEmitter<SettingsEvent> for SettingsPage {}
 
 impl SettingsPage {
+    pub fn scroll_to_top(&self, cx: &mut Context<Self>) {
+        self.scroll.set_offset(Default::default());
+        cx.notify();
+    }
+
     pub fn new(
         api: Api,
         accounts: Arc<Accounts>,
