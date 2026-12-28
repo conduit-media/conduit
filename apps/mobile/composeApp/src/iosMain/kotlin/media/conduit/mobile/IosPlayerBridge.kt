@@ -83,6 +83,7 @@ interface IosPlayerBridge {
     fun getIsPlaying(): Boolean
     fun getIsEnded(): Boolean
     fun getDurationMs(): Long
+    fun getBufferedPositionMs(): Long
     fun getPositionMs(): Long
     /** Reads the position from the player now, for timing finer than [getPositionMs]'s periodic refresh. */
     fun getCurrentPositionMs(): Long

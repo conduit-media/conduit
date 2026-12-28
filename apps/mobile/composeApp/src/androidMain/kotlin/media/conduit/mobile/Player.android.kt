@@ -61,6 +61,8 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.text.Cue
+import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -200,6 +202,8 @@ actual fun NativePlayer(
     playbackTuning: PlaybackTuning,
     onEpisodes: () -> Unit,
     onSources: () -> Unit,
+    onStreamInfo: () -> Unit,
+    onOpenExternally: (() -> Unit)?,
     onControlsVisibilityChanged: (Boolean) -> Unit,
     onOverlayVisibilityChanged: (Boolean) -> Unit,
     onTemporarySpeedChanged: (Boolean) -> Unit,
@@ -274,6 +278,7 @@ actual fun NativePlayer(
     var speedMenuOpen by remember(player) { mutableStateOf(false) }
     LaunchedEffect(controlsVisible) { onControlsVisibilityChanged(controlsVisible) }
     var positionMs by remember(player) { mutableLongStateOf(0L) }
+    var bufferedPositionMs by remember(player, loadId) { mutableLongStateOf(0L) }
     var durationMs by remember(player) { mutableLongStateOf(0L) }
     var playing by remember(player) { mutableStateOf(false) }
     val latestTransportEnabled by rememberUpdatedState(transportEnabled)
@@ -706,6 +711,7 @@ actual fun NativePlayer(
                     rate = mpvView?.playbackSpeed()?.toDouble() ?: 1.0,
                     positionMs = mpvSnapshot.positionMs,
                     durationMs = mpvSnapshot.durationMs,
+                    bufferedPositionMs = mpvSnapshot.bufferedPositionMs,
                     videoWidth = mpvSnapshot.videoWidth,
                     videoHeight = mpvSnapshot.videoHeight,
                     ended = mpvSnapshot.ended,
@@ -737,6 +743,7 @@ actual fun NativePlayer(
                     rate = player.playbackParameters.speed.toDouble(),
                     positionMs = player.currentPosition.coerceAtLeast(0),
                     durationMs = player.duration.coerceAtLeast(0),
+                    bufferedPositionMs = player.bufferedPosition.coerceAtLeast(0),
                     videoWidth = player.videoSize.width,
                     videoHeight = player.videoSize.height,
                     ended = player.playbackState == Player.STATE_ENDED,
@@ -766,6 +773,7 @@ actual fun NativePlayer(
             }
             if (!dragging) positionMs = next.positionMs
             durationMs = next.durationMs
+            bufferedPositionMs = next.bufferedPositionMs
             playing = next.playing
             buffering = next.buffering
             playbackSpeed = mpvSnapshot?.playbackSpeed ?: player.playbackParameters.speed
@@ -871,7 +879,10 @@ actual fun NativePlayer(
     val showMobileChrome = engineBridge == null && controlsEnabled && presentation == PlaybackPresentation.FullScreen
     var playerHeight by remember { mutableIntStateOf(0) }
     var bottomControlsHeight by remember { mutableIntStateOf(0) }
-    val subtitleGap = with(LocalDensity.current) { 8.dp.roundToPx() }
+    val controlsTopPadding = 6.dp
+    val subtitleGap = with(LocalDensity.current) {
+        (if (compactControls) CompactSubtitleClearanceAdjustment - controlsTopPadding else 8.dp).roundToPx()
+    }
     val subtitleClearance = if (showMobileChrome && playerHeight > 0 && bottomControlsHeight > 0) {
         (bottomControlsHeight + subtitleGap).toFloat() / playerHeight
     } else {
@@ -969,6 +980,7 @@ actual fun NativePlayer(
         } else {
             AndroidView(
                 factory = { SubtitleAwarePlayerView(it).apply { this.player = player; useController = false; setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER); keepScreenOn = true; (activity as? MainActivity)?.setConduitPipSourceView(this) } },
+                onRelease = { it.player = null },
                 update = {
                     it.player = player
                     it.resizeMode = if (resizeMode == ANDROID_RESIZE_MODE_ZOOM) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else resizeMode
@@ -1038,7 +1050,7 @@ actual fun NativePlayer(
                         .onSizeChanged { bottomControlsHeight = it.height }
                         .padding(horizontal = compactInsets?.horizontal ?: 18.dp)
                         .padding(
-                            top = 6.dp,
+                            top = controlsTopPadding,
                             bottom = compactInsets?.bottom
                                 ?: if (portraitLayout && !compactControls) 66.dp else PLAYER_CONTROLS_BOTTOM_PADDING_DP.dp,
                         ),
@@ -1046,6 +1058,7 @@ actual fun NativePlayer(
                 ) {
                     PlayerTimeline(
                         compact = compactControls,
+                        bufferedPositionMs = bufferedPositionMs,
                         enabled = timelineAvailable && transportEnabled,
                         value = if (dragging) draggedPosition else positionMs.toFloat(),
                         onValueChange = { dragging = true; draggedPosition = it },
@@ -1162,6 +1175,10 @@ actual fun NativePlayer(
                                 if (hasEpisodes) add(episodes)
                                 add(speedControl)
                                 if (isTablet) add(resizeControl)
+                                add { PlayerBottomAction(Icons.Rounded.Info, "Stream info", false, onClick = onStreamInfo) }
+                                if (onOpenExternally != null) {
+                                    add { PlayerBottomAction(Icons.Rounded.OpenInNew, "Open in external player", false, onClick = onOpenExternally) }
+                                }
                             } else {
                                 add(speedControl)
                                 if (isTablet) add(resizeControl)
@@ -1367,12 +1384,27 @@ private const val TvControlsSubtitleOffset = 26
 private class SubtitleAwarePlayerView(context: Context) : PlayerView(context) {
     private var subtitlePadding = .09f
     private var controlsClearance = 0f
+    private var subtitleSize = .06f
+    private val cueListener = object : Player.Listener {
+        override fun onCues(cueGroup: CueGroup) {
+            updateSubtitlePadding()
+        }
+    }
+
+    override fun setPlayer(player: Player?) {
+        if (player === this.player) return
+        this.player?.removeListener(cueListener)
+        super.setPlayer(player)
+        player?.addListener(cueListener)
+        updateSubtitlePadding()
+    }
 
     fun applySubtitleStyle(style: SubtitleStyle, fullScreen: Boolean, clearance: Float) {
         subtitlePadding = .09f + style.offsetPercent / 100f
         controlsClearance = clearance
+        subtitleSize = (if (fullScreen) .06f else .039f) * style.scale
         subtitleView?.apply {
-            setFractionalTextSize((if (fullScreen) .06f else .039f) * style.scale)
+            setFractionalTextSize(subtitleSize)
             setStyle(
                 CaptionStyleCompat(
                     android.graphics.Color.WHITE,
@@ -1403,6 +1435,32 @@ private class SubtitleAwarePlayerView(context: Context) : PlayerView(context) {
             0f
         }
         subtitles.setBottomPaddingFraction(maxOf(subtitlePadding, clearanceInVideo).coerceAtMost(1f))
+        val cues = player?.currentCues?.cues.orEmpty()
+        val bottom = (1f - clearanceInVideo).coerceIn(0f, 1f)
+        subtitles.setCues(if (bottom < 1f) cues.map { it.aboveControls(bottom) } else cues)
+    }
+
+    private fun Cue.aboveControls(bottom: Float): Cue {
+        if (verticalType != Cue.TYPE_UNSET || line == Cue.DIMEN_UNSET) return this
+        val lines = 1 + (text?.count { it == '\n' } ?: 0)
+        val lineHeight = subtitleSize * 1.2f
+        val cueHeight = if (bitmap == null) {
+            lineHeight * lines
+        } else {
+            bitmapHeight.takeUnless { it == Cue.DIMEN_UNSET } ?: return this
+        }
+        val cueBottom = when (lineType) {
+            Cue.LINE_TYPE_FRACTION -> line + when (lineAnchor) {
+                Cue.ANCHOR_TYPE_END -> 0f
+                Cue.ANCHOR_TYPE_MIDDLE -> cueHeight / 2f
+                else -> cueHeight
+            }
+            Cue.LINE_TYPE_NUMBER -> if (line < 0) 1f + (line + 1) * lineHeight else line * lineHeight + cueHeight
+            else -> return this
+        }
+        return if (cueBottom > bottom) {
+            buildUpon().setLine(bottom, Cue.LINE_TYPE_FRACTION).setLineAnchor(Cue.ANCHOR_TYPE_END).build()
+        } else this
     }
 }
 

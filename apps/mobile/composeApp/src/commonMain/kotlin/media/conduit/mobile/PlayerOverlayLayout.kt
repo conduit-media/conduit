@@ -14,7 +14,7 @@ internal const val TABLET_PLAYER_ACTION_BOTTOM_PADDING_DP = 132
 internal const val PLAYER_ACTION_BOTTOM_PADDING_DP = 102
 internal const val PLAYER_CONTROLS_BOTTOM_PADDING_DP = 14
 
-internal data class CompactPlayerInsets(val horizontal: Dp, val bottom: Dp)
+internal data class CompactPlayerInsets(val horizontal: Dp, val bottom: Dp, val headerHorizontal: Dp)
 
 @Composable
 internal fun compactPlayerLandscapeInsets(enabled: Boolean): CompactPlayerInsets? {
@@ -28,9 +28,11 @@ internal fun compactPlayerLandscapeInsets(enabled: Boolean): CompactPlayerInsets
             safe.getLeft(this, LayoutDirection.Ltr),
             safe.getRight(this, LayoutDirection.Ltr),
         ).toDp()
+        val width = window.width.toDp()
         CompactPlayerInsets(
-            horizontal = maxOf((window.width.toDp() * .075f).coerceIn(24.dp, 72.dp), safeHorizontal),
+            horizontal = maxOf((width * .075f).coerceIn(24.dp, 72.dp), safeHorizontal),
             bottom = maxOf(26.dp, safe.getBottom(this).toDp()),
+            headerHorizontal = maxOf((width * .045f).coerceIn(18.dp, 44.dp), safeHorizontal),
         )
     }
 }

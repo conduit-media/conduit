@@ -31,6 +31,7 @@ internal data class MpvPlaybackSnapshot(
     val error: String?,
     val trackRevision: Int,
     val playbackSpeed: Float,
+    val bufferedPositionMs: Long = 0,
 )
 
 internal data class MpvTrack(
@@ -792,6 +793,7 @@ internal class ConduitMpvView(
                 error = errorMessage,
                 trackRevision = trackRevision,
                 playbackSpeed = speed,
+                bufferedPositionMs = mpv.getPropertyDouble("demuxer-cache-time").toMillis(),
             )
         }.getOrElse {
             cachedSnapshot.copy(

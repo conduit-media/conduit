@@ -975,6 +975,7 @@ private fun AppShell(
     val mutationMutex = remember { Mutex() }
     val profileSyncMutex = remember { Mutex() }
     val appScope = rememberCoroutineScope()
+    val reduceScrollMotion = LocalReducedMotion.current
     val playbackSession = remember(appScope) { PlaybackSessionController(appScope) }
     DisposableEffect(playbackSession) { onDispose { playbackSession.close(saveProgress = false) } }
     val p2pEnvironment = rememberP2pEnvironment()
@@ -1569,15 +1570,20 @@ private fun AppShell(
                 onSearchFocusConsumed = { focusSearchOnOpen = false },
                 onSelectProfile = { dispatch(AppAction.SelectProfile(it)) },
                 onScrollToTop = {
-                    when (state.destination) {
-                        AppDestination.Home -> homeListState.requestScrollToItem(0)
-                        AppDestination.Search -> if (browseQuery.isBlank()) {
-                            discoverGridState.requestScrollToItem(0)
-                        } else {
-                            searchListState.requestScrollToItem(0)
+                    adaptiveNavigation.reset()
+                    val destination = state.destination
+                    val discover = browseQuery.isBlank()
+                    appScope.launch {
+                        when (destination) {
+                            AppDestination.Home -> if (reduceScrollMotion) homeListState.scrollToItem(0) else homeListState.animateScrollToItem(0)
+                            AppDestination.Search -> if (discover) {
+                                if (reduceScrollMotion) discoverGridState.scrollToItem(0) else discoverGridState.animateScrollToItem(0)
+                            } else {
+                                if (reduceScrollMotion) searchListState.scrollToItem(0) else searchListState.animateScrollToItem(0)
+                            }
+                            AppDestination.Library -> if (reduceScrollMotion) libraryGridState.scrollToItem(0) else libraryGridState.animateScrollToItem(0)
+                            else -> Unit
                         }
-                        AppDestination.Library -> libraryGridState.requestScrollToItem(0)
-                        else -> Unit
                     }
                 },
                 onAddProfile = { openProfile(ProfileLaunchTarget.Manage) },
@@ -1971,6 +1977,23 @@ private fun BoxScope.PlaybackSessionHost(
     val engineBridge = remember { PlayerEngineBridge() }
     val request = session.request ?: return
     CloseWhenRefused(request.identity, controller)
+    val compactControls = preferences.compactPlayerControls && tv == null
+    var streamInfoVisible by remember(session.sessionId) { mutableStateOf(false) }
+    val externalPlayer = rememberExternalPlayerLauncher(allowVlc = request.requestHeaders.isEmpty())
+    val openExternally: (() -> Unit)? = if (
+        compactControls && externalPlayer != null && !request.isDownload && request.p2pRequestId == null &&
+        watchParty?.party == null && !controller.partyGuest &&
+        (request.url.startsWith("https://", ignoreCase = true) || request.url.startsWith("http://", ignoreCase = true))
+    ) {
+        {
+            val position = controller.state.playback.positionMs
+            if (externalPlayer(ExternalPlayerRequest(request.url, request.mediaName, request.requestHeaders, position, chooseApp = true))) {
+                controller.send(PlaybackCommand.Pause)
+            } else {
+                controller.showNotice("No installed app can play this source")
+            }
+        }
+    } else null
     val upNext = playbackUpNext(request, snapshot?.queue.orEmpty())
     SideEffect {
         controller.updateQueuedNext(request.identity, upNext?.queuedItem)
@@ -2327,7 +2350,7 @@ private fun BoxScope.PlaybackSessionHost(
             url = request.url,
             loadId = session.sessionId,
             controlsEnabled = playbackTransition == null && miniMotion.fillsScreen,
-            compactControls = preferences.compactPlayerControls && tv == null,
+            compactControls = compactControls,
             transportEnabled = !controller.partyGuest,
             active = playbackTransition == null || playbackTransition.loadingSessionId == session.sessionId,
             presentation = session.presentation,
@@ -2346,6 +2369,8 @@ private fun BoxScope.PlaybackSessionHost(
             onEpisodes = controller::openEpisodes,
             hasSources = !request.isDownload,
             onSources = controller::openSources,
+            onStreamInfo = { streamInfoVisible = true },
+            onOpenExternally = openExternally,
             touchGestures = preferences.touchGestures && playbackTransition == null && !controller.partyGuest,
             holdToSpeed = holdToSpeed,
             preferredAudioLanguage = languages.audio,
@@ -2422,6 +2447,9 @@ private fun BoxScope.PlaybackSessionHost(
             )
         } else if ((fullScreen && miniMotion.fillsScreen) || pipHandoffVisible) {
             val compactInsets = compactPlayerLandscapeInsets(preferences.compactPlayerControls && !pipHandoffVisible)
+            if (streamInfoVisible && compactControls && fullScreen) {
+                PlayerStreamInfoDialog(request, session.playback, snapshot) { streamInfoVisible = false }
+            }
             if (playbackTransition != null || (initialPlaybackLoad && !presentPlaybackError)) {
                 PlayerOpeningOverlay(
                     artwork = playbackTransition?.artwork ?: coverRequest?.artwork,
@@ -2444,7 +2472,7 @@ private fun BoxScope.PlaybackSessionHost(
                         .statusBarsPadding()
                         .padding(top = windowedIpadTopInset())
                         .fillMaxWidth()
-                        .padding(12.dp),
+                        .padding(horizontal = compactInsets?.headerHorizontal ?: 12.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (pipHandoffVisible) {
@@ -2468,6 +2496,7 @@ private fun BoxScope.PlaybackSessionHost(
                             PlayerDetailsButton(
                                 title = media.name,
                                 episode = playerEpisodeLabel(request),
+                                wide = compactInsets != null,
                                 onClick = onShowDetails,
                             )
                         } else {
@@ -2791,8 +2820,7 @@ private fun BoxScope.PlaybackSessionHost(
                     },
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(2.dp)
-                        .background(Color.Black.copy(alpha = .68f), androidx.compose.foundation.shape.CircleShape),
+                        .padding(2.dp),
                 ) {
                     Icon(
                         if (session.playback.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
@@ -2804,8 +2832,7 @@ private fun BoxScope.PlaybackSessionHost(
                     onClick = controller::close,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(2.dp)
-                        .background(Color.Black.copy(alpha = .68f), androidx.compose.foundation.shape.CircleShape),
+                        .padding(2.dp),
                 ) {
                     Icon(Icons.Rounded.Close, "Close player", tint = Color.White)
                 }
@@ -2935,10 +2962,10 @@ private fun BoxScope.PlayerQueueToast(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun PlayerDetailsButton(title: String, episode: String?, onClick: () -> Unit) {
+private fun PlayerDetailsButton(title: String, episode: String?, wide: Boolean, onClick: () -> Unit) {
     Row(
         modifier = Modifier
-            .widthIn(max = 248.dp)
+            .widthIn(max = if (wide) 460.dp else 248.dp)
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(8.dp))
             .clickable(role = Role.Button, onClickLabel = "Show details", onClick = onClick)
@@ -2950,9 +2977,9 @@ private fun PlayerDetailsButton(title: String, episode: String?, onClick: () -> 
             Text(
                 title,
                 color = Color.White,
-                style = MaterialTheme.typography.titleMedium,
+                style = if (wide) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
+                maxLines = if (wide) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
             )
             if (episode != null) {

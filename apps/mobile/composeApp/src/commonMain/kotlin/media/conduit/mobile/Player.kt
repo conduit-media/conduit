@@ -179,6 +179,8 @@ expect fun NativePlayer(
     playbackTuning: PlaybackTuning = PlaybackTuning(),
     onEpisodes: () -> Unit = {},
     onSources: () -> Unit = {},
+    onStreamInfo: () -> Unit = {},
+    onOpenExternally: (() -> Unit)? = null,
     onControlsVisibilityChanged: (Boolean) -> Unit = {},
     onOverlayVisibilityChanged: (Boolean) -> Unit = {},
     onTemporarySpeedChanged: (Boolean) -> Unit = {},
