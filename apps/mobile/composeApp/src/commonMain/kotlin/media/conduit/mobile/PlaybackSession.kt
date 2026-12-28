@@ -11,6 +11,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import media.conduit.mobile.account.CatalogItem
 import media.conduit.mobile.account.DiagnosticLogStore
+import media.conduit.mobile.account.MetaItem
 import media.conduit.mobile.account.PlaybackSource
 import media.conduit.mobile.account.PlaybackQueueItem
 import media.conduit.mobile.account.SubtitleItem
@@ -64,6 +65,8 @@ data class PlaybackRequest(
     val hasEpisodes: Boolean = false,
     val mediaItem: CatalogItem? = null,
     val episodes: List<VideoItem> = emptyList(),
+    val metadata: MetaItem? = null,
+    val streamDescription: String? = null,
 )
 
 sealed interface PlaybackCommand {

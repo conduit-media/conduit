@@ -2056,6 +2056,8 @@ internal fun MediaDetailsScreen(
             hasEpisodes = orderedVideos.isNotEmpty(),
             mediaItem = item,
             episodes = orderedVideos,
+            metadata = meta,
+            streamDescription = sourceStream.description,
         )
         DiagnosticLogStore.info(
             "playback/request",
@@ -4562,6 +4564,7 @@ internal fun PlaybackSettingsScreen(platform: PlatformInfo, preferences: DeviceP
     var enginePicker by remember { mutableStateOf(false) }
     var resumePicker by remember { mutableStateOf(false) }
     var showSkipButtonPosition by remember { mutableStateOf(false) }
+    var transparencyDraft by remember { mutableStateOf<Int?>(null) }
     val android = platform.name.equals("Android", ignoreCase = true)
     val isIpad = platform.isIpad()
     SettingsPage("Playback", onBack, modifier) {
@@ -4584,7 +4587,19 @@ internal fun PlaybackSettingsScreen(platform: PlatformInfo, preferences: DeviceP
             SettingsToggle("Auto-pick streams for Next", "Choose sources for Next and queued items", preferences.autoSelectNextStreams) { update(preferences.copy(autoSelectNextStreams = it)) }
         }
         SettingsGroup("Controls") {
+            if (android) {
+                SettingsToggle(
+                    "Translucent track panels",
+                    "Show video behind Audio and Subtitles",
+                    preferences.translucentTrackPanels,
+                ) { update(preferences.copy(translucentTrackPanels = it)) }
+            }
             SettingsToggle("Compact player controls", "Keep track controls in an expandable strip", preferences.compactPlayerControls) { update(preferences.copy(compactPlayerControls = it)) }
+            if (preferences.compactPlayerControls) {
+                SettingsValueAction("Playback info transparency", "${preferences.playbackInfoTransparency}%") {
+                    transparencyDraft = preferences.playbackInfoTransparency
+                }
+            }
             SettingsToggle("Skip intro and credits", "Show skip buttons when timestamps exist", preferences.skipSegments) { update(preferences.copy(skipSegments = it)) }
             if (isIpad) {
                 SettingsValueAction("Skip button position", preferences.skipButtonPosition.label) { showSkipButtonPosition = true }
@@ -4612,6 +4627,26 @@ internal fun PlaybackSettingsScreen(platform: PlatformInfo, preferences: DeviceP
         SettingsGroup("P2P streaming") {
             SettingsToggle("Allow P2P sources", if (p2pAvailable) "Master permission for peer-to-peer playback on this device" else "Not available in this build", preferences.p2pEnabled && p2pAvailable, enabled = p2pAvailable) { update(preferences.copy(p2pEnabled = it)) }
             if (!p2pAvailable) Text("This distribution does not include a P2P engine. Builds that permit P2P can expose this switch without changing the rest of the playback settings.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 12.dp))
+        }
+    }
+    transparencyDraft?.let { percent ->
+        val range = PlaybackInfoTransparencyRange
+        ConduitDialog(
+            title = "Playback info transparency",
+            message = "Higher values show more of the video through the panel.",
+            onDismiss = { transparencyDraft = null },
+            confirm = DialogAction("Save", onClick = {
+                update(preferences.copy(playbackInfoTransparency = percent))
+                transparencyDraft = null
+            }),
+        ) {
+            Text("$percent%", style = MaterialTheme.typography.labelLarge)
+            Slider(
+                value = percent.toFloat(),
+                onValueChange = { transparencyDraft = it.roundToInt() },
+                valueRange = range.first.toFloat()..range.last.toFloat(),
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Playback info transparency" },
+            )
         }
     }
     if (resumePicker) ResumeBehaviorDialog(

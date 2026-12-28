@@ -2,6 +2,7 @@ package media.conduit.mobile
 
 import media.conduit.mobile.foundation.LocalScreenReader
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -133,6 +134,7 @@ actual fun NativePlayer(
     onEpisodes: () -> Unit,
     onSources: () -> Unit,
     onStreamInfo: () -> Unit,
+    streamInfoOpen: Boolean,
     onOpenExternally: (() -> Unit)?,
     onControlsVisibilityChanged: (Boolean) -> Unit,
     onOverlayVisibilityChanged: (Boolean) -> Unit,
@@ -145,6 +147,7 @@ actual fun NativePlayer(
 ) {
     val currentCallback by rememberUpdatedState(onState)
     val latestControlsCallback by rememberUpdatedState(onControlsVisibilityChanged)
+    val readStreamDetails by rememberUpdatedState(streamInfoOpen)
     val latestTemporarySpeedCallback by rememberUpdatedState(onTemporarySpeedChanged)
     val latestPipCallback by rememberUpdatedState(onSystemPipChanged)
     val latestPipAvailabilityCallback by rememberUpdatedState(onSystemPipAvailabilityChanged)
@@ -310,16 +313,19 @@ actual fun NativePlayer(
     val subtitleGap = with(density) {
         (if (compactControls) CompactSubtitleClearanceAdjustment - controlsTopPadding else 8.dp).roundToPx()
     }
-    val subtitleClearance = if (
+    val targetSubtitleClearance = if (
         showChrome && presentation == PlaybackPresentation.FullScreen && playerHeight > 0 && bottomControlsHeight > 0
     ) {
-        (bottomControlsHeight + subtitleGap).toDouble() / playerHeight
+        (bottomControlsHeight + subtitleGap).toFloat() / playerHeight
     } else {
-        0.0
+        0f
     }
+    val subtitleClearance by animateFloatAsState(
+        targetSubtitleClearance, animationSpec = fadeSpec(), label = "Subtitle clearance",
+    )
     LaunchedEffect(bridge, subtitleStyle, subtitleClearance) {
         bridge.setSubtitleStyle(
-            subtitleStyle.sizePercent, subtitleStyle.offsetPercent, subtitleStyle.outline, subtitleClearance,
+            subtitleStyle.sizePercent, subtitleStyle.offsetPercent, subtitleStyle.outline, subtitleClearance.toDouble(),
         )
     }
 
@@ -344,6 +350,7 @@ actual fun NativePlayer(
                 bufferedPositionMs = bridge.getBufferedPositionMs(),
                 videoWidth = bridge.getVideoWidth(),
                 videoHeight = bridge.getVideoHeight(),
+                streamDetails = if (readStreamDetails && !bridge.getIsLoading()) bridge.streamDetails() else null,
                 ended = bridge.getIsEnded(),
                 error = bridge.getErrorMessage().ifBlank { null },
                 engine = NativePlaybackEngine.MPVKit,
@@ -407,8 +414,9 @@ actual fun NativePlayer(
         controlsVisible = presentation != PlaybackPresentation.Mini
     }
 
-    LaunchedEffect(controlsVisible, playing, speedMenuOpen, optionsExpanded, compactControls && dragging, presentation, screenReader) {
-        if (!screenReader && presentation == PlaybackPresentation.FullScreen && controlsVisible && playing && !speedMenuOpen && !optionsExpanded && (!compactControls || !dragging)) {
+    val playerPanelOpen = LocalAppPlayerPanelOpen.current || trackPanel != null
+    LaunchedEffect(controlsVisible, playing, playerPanelOpen, speedMenuOpen, optionsExpanded, compactControls && dragging, presentation, screenReader) {
+        if (!playerPanelOpen && !screenReader && presentation == PlaybackPresentation.FullScreen && controlsVisible && playing && !speedMenuOpen && !optionsExpanded && (!compactControls || !dragging)) {
             delay(4_000)
             controlsVisible = false
         }
@@ -488,7 +496,7 @@ actual fun NativePlayer(
             interactive = false,
         )
 
-        if (showChrome) FadingChrome(controlsVisible, Modifier.fillMaxSize(), FadeMillis) {
+        if (showChrome) FadingChrome(controlsVisible || playerPanelOpen, Modifier.fillMaxSize(), FadeMillis) {
             // Keep clearance until the bottom controls finish fading out.
             DisposableEffect(Unit) {
                 onDispose { bottomControlsHeight = 0 }
@@ -1129,4 +1137,18 @@ private fun formatPlayerTime(milliseconds: Long): String {
     } else {
         "$minutes:${seconds.toString().padStart(2, '0')}"
     }
+}
+
+private fun IosPlayerBridge.streamDetails(): PlaybackStreamDetails {
+    val audio = readAudioTracks().firstOrNull(IosTrack::selected)
+    val subtitle = readSubtitleTracks().firstOrNull(IosTrack::selected)
+    return PlaybackStreamDetails(
+        videoCodec = getVideoCodec(),
+        frameRate = getVideoFrameRate(),
+        videoBitrate = getVideoBitrate(),
+        audio = audio?.let { playbackTrackName(it.label, it.language) },
+        audioCodec = audio?.codec,
+        audioChannels = audio?.channelCount,
+        subtitle = subtitle?.let { playbackTrackName(it.label, it.language) },
+    )
 }

@@ -100,7 +100,23 @@ internal fun BoxScope.MpvTrackPanel(
         }
         return
     }
-    if (type == C.TRACK_TYPE_AUDIO) {
+    if (type == C.TRACK_TYPE_AUDIO && LocalTranslucentTrackPanels.current) {
+        TranslucentAudioSheet(
+            tracks = tracks.map { track ->
+                AudioSheetTrack(
+                    display = AudioTrackDisplay(track.label.ifBlank { "Audio ${track.id}" }, track.audioDetail()),
+                    selected = track.selected,
+                    enabled = true,
+                    onSelect = {
+                        view.selectAudio(track.id)
+                        onAudioSelected(track)
+                        onDismiss()
+                    },
+                )
+            },
+            onDismiss = onDismiss,
+        )
+    } else if (type == C.TRACK_TYPE_AUDIO) {
         MpvAudioTrackPanel(
             tracks = tracks,
             onSelect = { track -> view.selectAudio(track.id); onAudioSelected(track) },
@@ -243,7 +259,8 @@ private fun BoxScope.MpvSubtitlePanel(
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val expanded = maxWidth >= 700.dp && maxHeight >= 500.dp
+        val translucent = LocalTranslucentTrackPanels.current
+        val expanded = !translucent && maxWidth >= 700.dp && maxHeight >= 500.dp
         if (expanded) {
             Box(
                 Modifier
@@ -264,7 +281,7 @@ private fun BoxScope.MpvSubtitlePanel(
             } else {
                 Modifier.fillMaxSize()
             },
-            color = Color(0xFA0D0C12),
+            color = Color(0xFF0D0C12).copy(alpha = if (translucent) .45f else .98f),
             shape = if (expanded) RoundedCornerShape(24.dp) else RoundedCornerShape(0.dp),
             shadowElevation = if (expanded) 24.dp else 0.dp,
         ) {

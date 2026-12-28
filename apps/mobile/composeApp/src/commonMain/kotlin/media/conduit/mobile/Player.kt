@@ -180,6 +180,7 @@ expect fun NativePlayer(
     onEpisodes: () -> Unit = {},
     onSources: () -> Unit = {},
     onStreamInfo: () -> Unit = {},
+    streamInfoOpen: Boolean = false,
     onOpenExternally: (() -> Unit)? = null,
     onControlsVisibilityChanged: (Boolean) -> Unit = {},
     onOverlayVisibilityChanged: (Boolean) -> Unit = {},
