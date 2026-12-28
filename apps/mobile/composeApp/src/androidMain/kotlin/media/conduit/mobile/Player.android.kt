@@ -167,6 +167,7 @@ actual fun NativePlayer(
     active: Boolean,
     loadId: String,
     controlsEnabled: Boolean,
+    compactControls: Boolean,
     transportEnabled: Boolean,
     presentation: PlaybackPresentation,
     command: SequencedPlaybackCommand?,
@@ -266,6 +267,8 @@ actual fun NativePlayer(
     var playbackError by remember(player) { mutableStateOf<String?>(null) }
     val screenReader = LocalScreenReader.current
     var controlsVisible by remember(player) { mutableStateOf(true) }
+    var optionsExpanded by remember(loadId) { mutableStateOf(false) }
+    LaunchedEffect(controlsVisible) { if (!controlsVisible) optionsExpanded = false }
     var speedMenuOpen by remember(player) { mutableStateOf(false) }
     LaunchedEffect(controlsVisible) { onControlsVisibilityChanged(controlsVisible) }
     var positionMs by remember(player) { mutableLongStateOf(0L) }
@@ -871,8 +874,8 @@ actual fun NativePlayer(
     LaunchedEffect(mpvView, shownSubtitleStyle, activeEngine) {
         if (activeEngine == NativePlaybackEngine.Libmpv) mpvView?.applySubtitleStyle(shownSubtitleStyle)
     }
-    LaunchedEffect(controlsVisible, playing, speedMenuOpen, screenReader) {
-        if (!screenReader && controlsVisible && playing && !speedMenuOpen) {
+    LaunchedEffect(controlsVisible, playing, speedMenuOpen, optionsExpanded, compactControls && dragging, screenReader) {
+        if (!screenReader && controlsVisible && playing && !speedMenuOpen && !optionsExpanded && (!compactControls || !dragging)) {
             delay(4_000)
             controlsVisible = false
         }
@@ -991,7 +994,7 @@ actual fun NativePlayer(
                 },
         )
         if (engineBridge == null && controlsEnabled && presentation == PlaybackPresentation.FullScreen) FadingChrome(controlsVisible, Modifier.fillMaxSize(), FadeMillis) {
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .42f))) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (compactControls) .22f else .42f))) {
                 val portraitLayout = !landscape
                 val timelineAvailable = durationMs > 0
                 Box(Modifier.fillMaxSize()) {
@@ -1000,7 +1003,7 @@ actual fun NativePlayer(
                             Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pause" else "Play", modifier = Modifier.size(38.dp))
                         }
                     }
-                    if (hasNextEpisode) {
+                    if (hasNextEpisode && !dragging) {
                         FilledIconButton(
                             onClick = { onNextEpisode(); controlsVisible = true },
                             modifier = Modifier.align(Alignment.Center).offset(x = 70.dp).size(52.dp),
@@ -1010,28 +1013,31 @@ actual fun NativePlayer(
                         }
                     }
                 }
-                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = if (portraitLayout) 66.dp else 14.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
-                    Slider(
+                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = if (portraitLayout && !compactControls) 66.dp else 14.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                    PlayerTimeline(
+                        compact = compactControls,
                         enabled = timelineAvailable && transportEnabled,
                         value = if (dragging) draggedPosition else positionMs.toFloat(),
                         onValueChange = { dragging = true; draggedPosition = it },
                         onValueChangeFinished = { seekTo(draggedPosition.toLong()); dragging = false; controlsVisible = true },
-                        valueRange = 0f..durationMs.coerceAtLeast(1).toFloat(),
-                        colors = SliderDefaults.colors(thumbColor = MaterialTheme.colorScheme.primary, activeTrackColor = MaterialTheme.colorScheme.primary, inactiveTrackColor = Color.White.copy(.35f)), modifier = Modifier.height(30.dp),
+                        durationMs = durationMs,
                     )
                     val displayedPosition = if (dragging) draggedPosition.toLong() else positionMs
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        PlayerTimePill(formatPlayerTime(displayedPosition))
+                    val elapsed = formatPlayerTime(displayedPosition)
+                    val end = if (showRemainingTime) {
+                        "-${formatPlayerTime((durationMs - displayedPosition).coerceAtLeast(0))}"
+                    } else {
+                        formatPlayerTime(durationMs)
+                    }
+                    val toggleTime = {
+                        showRemainingTime = !showRemainingTime
+                        controlsVisible = true
+                    }
+                    if (!compactControls) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        PlayerTimePill(elapsed)
                         PlayerTimePill(
-                            value = if (showRemainingTime) {
-                                "-${formatPlayerTime((durationMs - displayedPosition).coerceAtLeast(0))}"
-                            } else {
-                                formatPlayerTime(durationMs)
-                            },
-                            onClick = {
-                                showRemainingTime = !showRemainingTime
-                                controlsVisible = true
-                            },
+                            value = end,
+                            onClick = toggleTime,
                             contentDescription = if (showRemainingTime) {
                                 "Time remaining. Tap to show end time."
                             } else {
@@ -1039,65 +1045,108 @@ actual fun NativePlayer(
                             },
                         )
                     }
-                    if (!portraitLayout) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
+                    if (!portraitLayout || compactControls) {
                         val haptics = LocalHapticFeedback.current
                         val speeds = playbackSpeeds
-                        Box {
-                            PlayerBottomAction(
-                                Icons.Rounded.Speed,
-                                "$playbackSpeed×",
-                                landscape,
-                                onLongClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    speedMenuOpen = true
+                        val showLabel = landscape && !compactControls
+                        val speedControl: @Composable () -> Unit = {
+                            Box {
+                                PlayerBottomAction(
+                                    Icons.Rounded.Speed,
+                                    "$playbackSpeed×",
+                                    showLabel,
+                                    onLongClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        speedMenuOpen = true
+                                        controlsVisible = true
+                                    },
+                                ) {
+                                    cyclePlaybackSpeed()
                                     controlsVisible = true
-                                },
-                            ) {
-                                cyclePlaybackSpeed()
-                                controlsVisible = true
-                            }
-                            DropdownMenu(
-                                expanded = speedMenuOpen,
-                                onDismissRequest = { speedMenuOpen = false },
-                                modifier = Modifier.width(176.dp).background(Color(0xFF151518)),
-                                shape = RoundedCornerShape(16.dp),
-                                containerColor = Color(0xFF151518),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = .16f)),
-                                shadowElevation = 12.dp,
-                            ) {
-                                Text(
-                                    "Playback speed",
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                                    color = Color.White.copy(alpha = .58f),
-                                    style = MaterialTheme.typography.labelMedium,
-                                )
-                                speeds.forEach { speed ->
-                                    val selected = speed == playbackSpeed
-                                    DropdownMenuItem(
-                                        modifier = Modifier.padding(horizontal = 6.dp).clip(RoundedCornerShape(10.dp)).background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = .13f) else Color.Transparent),
-                                        text = { Text("$speed×", color = if (selected) Color.White else Color.White.copy(alpha = .78f), fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal) },
-                                        trailingIcon = if (selected) {{ Icon(Icons.Rounded.Check, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)) }} else null,
-                                        onClick = {
-                                            setPlaybackSpeed(speed)
-                                            playbackSpeed = speed
-                                            speedMenuOpen = false
-                                            controlsVisible = true
-                                        },
+                                }
+                                DropdownMenu(
+                                    expanded = speedMenuOpen,
+                                    onDismissRequest = { speedMenuOpen = false },
+                                    modifier = Modifier.width(176.dp).background(Color(0xFF151518)),
+                                    shape = RoundedCornerShape(16.dp),
+                                    containerColor = Color(0xFF151518),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = .16f)),
+                                    shadowElevation = 12.dp,
+                                ) {
+                                    Text(
+                                        "Playback speed",
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                        color = Color.White.copy(alpha = .58f),
+                                        style = MaterialTheme.typography.labelMedium,
                                     )
+                                    speeds.forEach { speed ->
+                                        val selected = speed == playbackSpeed
+                                        DropdownMenuItem(
+                                            modifier = Modifier.padding(horizontal = 6.dp).clip(RoundedCornerShape(10.dp)).background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = .13f) else Color.Transparent),
+                                            text = { Text("$speed×", color = if (selected) Color.White else Color.White.copy(alpha = .78f), fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal) },
+                                            trailingIcon = if (selected) {{ Icon(Icons.Rounded.Check, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)) }} else null,
+                                            onClick = {
+                                                setPlaybackSpeed(speed)
+                                                playbackSpeed = speed
+                                                speedMenuOpen = false
+                                                controlsVisible = true
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
-                        if (isTablet) PlayerBottomAction(Icons.Rounded.AspectRatio, androidResizeModeLabel(resizeMode), landscape) {
-                            resizeMode = nextAndroidResizeMode(resizeMode)
-                            controlsVisible = true
+                        val resizeControl: @Composable () -> Unit = {
+                            PlayerBottomAction(Icons.Rounded.AspectRatio, androidResizeModeLabel(resizeMode), showLabel) {
+                                resizeMode = nextAndroidResizeMode(resizeMode)
+                                controlsVisible = true
+                            }
                         }
-                        PlayerBottomAction(Icons.Rounded.Headphones, "Audio", landscape) { trackPanel = C.TRACK_TYPE_AUDIO; controlsVisible = false }
-                        PlayerBottomAction(Icons.Rounded.Subtitles, "Subtitles", landscape) { trackPanel = C.TRACK_TYPE_TEXT; controlsVisible = false }
-                        if (hasSources) PlayerBottomAction(Icons.Rounded.Tune, "Sources", landscape, onClick = onSources)
-                        if (hasEpisodes) PlayerBottomAction(Icons.Rounded.PlaylistPlay, "Episodes", landscape, onClick = onEpisodes)
+                        val audio: PlayerOption = {
+                            PlayerBottomAction(Icons.Rounded.Headphones, "Audio", showLabel) {
+                                trackPanel = C.TRACK_TYPE_AUDIO
+                                controlsVisible = false
+                            }
+                        }
+                        val subtitlesOption: PlayerOption = {
+                            PlayerBottomAction(Icons.Rounded.Subtitles, "Subtitles", showLabel) {
+                                trackPanel = C.TRACK_TYPE_TEXT
+                                controlsVisible = false
+                            }
+                        }
+                        val sources: PlayerOption = {
+                            PlayerBottomAction(if (compactControls) Icons.Rounded.SwapHoriz else Icons.Rounded.Tune, "Sources", showLabel, onClick = onSources)
+                        }
+                        val episodes: PlayerOption = {
+                            PlayerBottomAction(if (compactControls) Icons.Rounded.VideoLibrary else Icons.Rounded.PlaylistPlay, "Episodes", showLabel, onClick = onEpisodes)
+                        }
+                        val actions = buildList {
+                            if (compactControls) {
+                                add(subtitlesOption)
+                                add(audio)
+                                if (hasSources) add(sources)
+                                if (hasEpisodes) add(episodes)
+                                add(speedControl)
+                                if (isTablet) add(resizeControl)
+                            } else {
+                                add(speedControl)
+                                if (isTablet) add(resizeControl)
+                                add(audio)
+                                add(subtitlesOption)
+                                if (hasSources) add(sources)
+                                if (hasEpisodes) add(episodes)
+                            }
+                        }
+                        PlayerOptionsRow(
+                            compact = compactControls,
+                            expanded = optionsExpanded,
+                            onExpandedChange = { optionsExpanded = it },
+                            time = { CompactPlayerTime(elapsed, end, showRemainingTime, toggleTime) },
+                            actions = actions,
+                        )
                     }
                 }
-                if (portraitLayout && hasEpisodes) IconButton(onClick = onEpisodes, modifier = Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 8.dp).background(Color.Black.copy(.58f), CircleShape)) { Icon(Icons.Rounded.PlaylistPlay, "Episodes", tint = Color.White) }
+                if (portraitLayout && !compactControls && hasEpisodes) IconButton(onClick = onEpisodes, modifier = Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 8.dp).background(Color.Black.copy(.58f), CircleShape)) { Icon(Icons.Rounded.PlaylistPlay, "Episodes", tint = Color.White) }
             }
         }
         // Auto sync compares the selected add-on subtitle with the video's embedded subtitle timing.
@@ -1468,7 +1517,9 @@ private fun PlayerBottomAction(
 ) {
     Row(
         Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .then(if (showLabel) Modifier else Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp))
             .padding(horizontal = if (showLabel) 10.dp else 6.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, label, tint = Color.White)

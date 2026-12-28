@@ -72,6 +72,7 @@ data class DevicePreferences(
     val autoplayNextEpisode: Boolean = false,
     /** Asks before autoplaying after a few episodes in a row with no input. */
     val askIfStillWatching: Boolean = false,
+    val compactPlayerControls: Boolean = false,
     val skipSegments: Boolean = true,
     val skipButtonPosition: SkipButtonPosition = SkipButtonPosition.Left,
     /** Only takes effect in builds that include the P2P engine; store builds exclude it. */
@@ -135,6 +136,7 @@ class DevicePreferencesRepository(private val store: SettingsStore, private val 
         miniplayerOnBack = bool("miniplayer-on-back", true),
         autoplayNextEpisode = bool("autoplay-next", false),
         askIfStillWatching = bool("ask-still-watching", false),
+        compactPlayerControls = bool("compact-player-controls", false),
         skipSegments = bool("skip-segments", true),
         skipButtonPosition = store.get(prefix + "skip-button-position")
             ?.let { runCatching { SkipButtonPosition.valueOf(it) }.getOrNull() }
@@ -184,6 +186,7 @@ class DevicePreferencesRepository(private val store: SettingsStore, private val 
         store.put(prefix + "miniplayer-on-back", value.miniplayerOnBack.toString())
         store.put(prefix + "autoplay-next", value.autoplayNextEpisode.toString())
         store.put(prefix + "ask-still-watching", value.askIfStillWatching.toString())
+        store.put(prefix + "compact-player-controls", value.compactPlayerControls.toString())
         store.put(prefix + "skip-segments", value.skipSegments.toString())
         store.put(prefix + "skip-button-position", value.skipButtonPosition.name)
         store.put(prefix + "p2p-allowed", value.p2pEnabled.toString())
