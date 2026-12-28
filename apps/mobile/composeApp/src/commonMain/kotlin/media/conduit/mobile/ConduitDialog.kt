@@ -44,6 +44,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
+internal val OpaquePlayerPanelColor = Color(0xFF0D0C12)
+
 /** A small window over the page: a title, a [message] or [content], and up to two buttons of the same size. */
 @Composable
 internal fun ConduitDialog(
@@ -84,9 +86,9 @@ internal fun DialogFrame(
 ) {
     val window = LocalWindowInfo.current.containerSize
     val (width, height) = with(LocalDensity.current) { window.width.toDp() to window.height.toDp() }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    val frame: @Composable () -> Unit = {
         // Sized rather than padded, because a press on padding would count as inside.
-        val bounds = if (fullscreen) Modifier.fillMaxSize()
+        val bounds = if (fullscreen) Modifier.fillMaxSize().onTap(onDismiss)
         else Modifier.width(minOf(width - 48.dp, maxWidth)).heightIn(max = height - 48.dp)
         Surface(
             bounds.dismissKeyboardOnOutsideTouch().semantics { paneTitle = label },
@@ -97,7 +99,15 @@ internal fun DialogFrame(
             content = content,
         )
     }
+    if (fullscreen) {
+        FullscreenPlayerDialog(onDismiss, frame)
+    } else {
+        Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false), content = frame)
+    }
 }
+
+@Composable
+internal expect fun FullscreenPlayerDialog(onDismiss: () -> Unit, content: @Composable () -> Unit)
 
 /** Buttons that share the width, or go below each other when the text is large. */
 @Composable

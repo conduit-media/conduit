@@ -23,7 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,41 +51,35 @@ internal data class AudioSheetTrack(
 )
 
 @Composable
-internal fun BoxScope.TranslucentAudioSheet(tracks: List<AudioSheetTrack>, onDismiss: () -> Unit) {
-    Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = .22f)).clickable(
+internal fun BoxScope.PlayerAudioSheet(tracks: List<AudioSheetTrack>, onDismiss: () -> Unit) {
+    val background = if (LocalTranslucentTrackPanels.current) Color(0xFF0D0C22).copy(alpha = .45f) else OpaquePlayerPanelColor
+    Box(Modifier.matchParentSize().background(background).clickable(
         onClickLabel = "Dismiss audio tracks",
         onClick = onDismiss,
     ))
     val reduceMotion = LocalReducedMotion.current
     AnimatedVisibility(
         visibleState = remember { MutableTransitionState(false).apply { targetState = true } },
-        modifier = Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(horizontal = 20.dp, vertical = 14.dp),
+        modifier = Modifier.align(Alignment.CenterStart).safeDrawingPadding().padding(horizontal = 30.dp, vertical = 14.dp),
         enter = slideInVertically(tween(if (reduceMotion) 0 else 240)) { it / 2 } +
             fadeIn(tween(if (reduceMotion) 0 else 180)),
     ) {
-        Surface(
-            modifier = Modifier.widthIn(max = 500.dp).fillMaxWidth(),
-            color = Color(0x73191C23),
-            contentColor = Color.White,
-            shape = RoundedCornerShape(22.dp),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = .16f)),
-        ) {
-            Column(Modifier.padding(horizontal = 14.dp).padding(bottom = 14.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "Audio tracks",
-                        Modifier.weight(1f).padding(start = 2.dp).semantics { heading() },
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, "Close audio tracks") }
-                }
-                if (tracks.isEmpty()) {
-                    Text("No audio tracks", Modifier.padding(10.dp))
-                } else {
-                    LazyColumn(Modifier.heightIn(max = 176.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(tracks) { TranslucentAudioTrackRow(it, Modifier.fillMaxWidth()) }
-                    }
+        Column(Modifier.widthIn(max = 400.dp).fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Audio tracks",
+                    Modifier.weight(1f).semantics { heading() },
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                )
+                IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, "Close audio tracks", tint = Color.White) }
+            }
+            if (tracks.isEmpty()) {
+                Text("No audio tracks", Modifier.padding(10.dp), color = Color.White)
+            } else {
+                LazyColumn(Modifier.padding(top = 8.dp).heightIn(max = 300.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(tracks) { AudioSheetRow(it, Modifier.fillMaxWidth()) }
                 }
             }
         }
@@ -93,15 +87,15 @@ internal fun BoxScope.TranslucentAudioSheet(tracks: List<AudioSheetTrack>, onDis
 }
 
 @Composable
-private fun TranslucentAudioTrackRow(track: AudioSheetTrack, modifier: Modifier) {
+private fun AudioSheetRow(track: AudioSheetTrack, modifier: Modifier) {
     val accent = MaterialTheme.colorScheme.primary
     Surface(
         onClick = track.onSelect,
         enabled = track.enabled,
-        modifier = modifier.semantics { selected = track.selected },
-        shape = RoundedCornerShape(12.dp),
-        color = if (track.selected) accent.copy(alpha = .17f) else Color.Black.copy(alpha = .18f),
-        border = BorderStroke(1.dp, if (track.selected) accent.copy(alpha = .75f) else Color.White.copy(alpha = .14f)),
+        modifier = modifier.focusRing(RoundedCornerShape(14.dp), Color.White).initialFocus(track.selected).semantics { selected = track.selected },
+        shape = RoundedCornerShape(14.dp),
+        color = if (track.selected) accent.copy(alpha = .18f) else Color.White.copy(alpha = .06f),
+        border = if (track.selected) BorderStroke(1.dp, accent) else null,
     ) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 6.dp),
@@ -124,7 +118,7 @@ private fun TranslucentAudioTrackRow(track: AudioSheetTrack, modifier: Modifier)
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (track.selected) Icon(Icons.Rounded.Check, null, Modifier.size(18.dp), tint = accent)
+            if (track.selected) Icon(Icons.Rounded.CheckCircle, null, Modifier.size(24.dp), tint = accent)
         }
     }
 }
