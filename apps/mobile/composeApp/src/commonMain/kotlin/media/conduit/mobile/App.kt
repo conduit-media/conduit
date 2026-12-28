@@ -2327,6 +2327,7 @@ private fun BoxScope.PlaybackSessionHost(
             url = request.url,
             loadId = session.sessionId,
             controlsEnabled = playbackTransition == null && miniMotion.fillsScreen,
+            compactControls = preferences.compactPlayerControls && tv == null,
             transportEnabled = !controller.partyGuest,
             active = playbackTransition == null || playbackTransition.loadingSessionId == session.sessionId,
             presentation = session.presentation,
@@ -2565,7 +2566,9 @@ private fun BoxScope.PlaybackSessionHost(
                 controlsVisible = controlsVisible,
                 compactUpNext = compactUpNext,
                 isTablet = isTablet,
-            ).dp
+            ).let { padding ->
+                if (preferences.compactPlayerControls) maxOf(padding, COMPACT_PLAYER_ACTION_BOTTOM_PADDING_DP) else padding
+            }.dp
             val skipOnRight = isIpad && preferences.skipButtonPosition == SkipButtonPosition.Right
             val skipBottomPadding = overlayBottomPadding + if (skipOnRight && upNextVisible) {
                 if (compactUpNext) 84.dp else 96.dp
