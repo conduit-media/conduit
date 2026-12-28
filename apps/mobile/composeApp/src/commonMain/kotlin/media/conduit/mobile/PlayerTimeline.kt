@@ -72,9 +72,9 @@ internal fun PlayerTimeline(
             Box(
                 Modifier.fillMaxWidth().height(44.dp).drawWithContent {
                     drawContent()
-                    if (dragged) {
+                    if (durationMs > 0) {
                         val tickWidth = 3.dp.toPx().coerceAtMost(size.width)
-                        val tickHeight = 17.dp.toPx()
+                        val tickHeight = (thickness + 8.dp).toPx()
                         val fraction = if (layoutDirection == LayoutDirection.Ltr) progress else 1f - progress
                         val left = (size.width * fraction - tickWidth / 2).coerceIn(0f, size.width - tickWidth)
                         drawRoundRect(
