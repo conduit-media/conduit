@@ -3,16 +3,22 @@ package media.conduit.mobile
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.TouchInjectionScope
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
@@ -105,6 +111,37 @@ class PlayerLevelSwipeTest {
         assertTrue("${device.media}", device.media < .3f)
         assertEquals(.5f, device.screen)
         assertFalse(minimized)
+    }
+
+    @Test
+    fun indicatorFollowsThePhysicalGestureSideAndThenHides() {
+        val levels = PlayerLevels(device)
+        compose.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                Box(Modifier.size(300.dp, 240.dp).testTag("player")) {
+                    PlayerLevelIndicator(levels)
+                }
+            }
+        }
+        val player = compose.onNodeWithTag("player").fetchSemanticsNode().boundsInRoot
+        val brightness = compose.onNodeWithContentDescription("Brightness 60%")
+        val volume = compose.onNodeWithContentDescription("Volume 40%")
+
+        compose.runOnIdle { levels.set(PlayerLevel.Brightness, .6f) }
+        compose.onNodeWithText("60", useUnmergedTree = true).assertIsDisplayed()
+        val left = brightness.fetchSemanticsNode().boundsInRoot
+        assertTrue(left.right < player.center.x)
+        assertEquals(player.center.y, left.center.y, 1f)
+
+        compose.runOnIdle { levels.set(PlayerLevel.Volume, .4f) }
+        brightness.assertDoesNotExist()
+        compose.onNodeWithText("40", useUnmergedTree = true).assertIsDisplayed()
+        val right = volume.fetchSemanticsNode().boundsInRoot
+        assertTrue(right.left > player.center.x)
+        assertEquals(player.center.y, right.center.y, 1f)
+
+        compose.mainClock.advanceTimeBy(1_000)
+        volume.assertDoesNotExist()
     }
 
     @Test
