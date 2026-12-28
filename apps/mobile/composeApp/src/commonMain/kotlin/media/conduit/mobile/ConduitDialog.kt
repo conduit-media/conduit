@@ -84,7 +84,7 @@ internal fun DialogFrame(
 ) {
     val window = LocalWindowInfo.current.containerSize
     val (width, height) = with(LocalDensity.current) { window.width.toDp() to window.height.toDp() }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    val frame: @Composable () -> Unit = {
         // Sized rather than padded, because a press on padding would count as inside.
         val bounds = if (fullscreen) Modifier.fillMaxSize()
         else Modifier.width(minOf(width - 48.dp, maxWidth)).heightIn(max = height - 48.dp)
@@ -97,7 +97,15 @@ internal fun DialogFrame(
             content = content,
         )
     }
+    if (fullscreen) {
+        FullscreenPlayerDialog(onDismiss, frame)
+    } else {
+        Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false), content = frame)
+    }
 }
+
+@Composable
+internal expect fun FullscreenPlayerDialog(onDismiss: () -> Unit, content: @Composable () -> Unit)
 
 /** Buttons that share the width, or go below each other when the text is large. */
 @Composable

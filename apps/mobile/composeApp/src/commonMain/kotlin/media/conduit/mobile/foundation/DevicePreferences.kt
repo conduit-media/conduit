@@ -42,9 +42,6 @@ enum class ResumeBehavior(val label: String) {
     Restart("Start over"),
 }
 
-internal val PlaybackInfoTransparencyRange = 0..70
-private const val DefaultPlaybackInfoTransparency = 20
-
 data class DevicePreferences(
     val amoledBlack: Boolean = false,
     val accentColor: AccentColor = AccentColor.Amber,
@@ -77,7 +74,7 @@ data class DevicePreferences(
     val askIfStillWatching: Boolean = false,
     val compactPlayerControls: Boolean = false,
     val translucentTrackPanels: Boolean = false,
-    val playbackInfoTransparency: Int = DefaultPlaybackInfoTransparency,
+    val translucentPlaybackInfo: Boolean = false,
     val skipSegments: Boolean = true,
     val skipButtonPosition: SkipButtonPosition = SkipButtonPosition.Left,
     /** Only takes effect in builds that include the P2P engine; store builds exclude it. */
@@ -143,8 +140,7 @@ class DevicePreferencesRepository(private val store: SettingsStore, private val 
         askIfStillWatching = bool("ask-still-watching", false),
         compactPlayerControls = bool("compact-player-controls", false),
         translucentTrackPanels = bool("translucent-track-panels", false),
-        playbackInfoTransparency = number("playback-info-transparency", DefaultPlaybackInfoTransparency)
-            .coerceIn(PlaybackInfoTransparencyRange),
+        translucentPlaybackInfo = bool("translucent-playback-info", false),
         skipSegments = bool("skip-segments", true),
         skipButtonPosition = store.get(prefix + "skip-button-position")
             ?.let { runCatching { SkipButtonPosition.valueOf(it) }.getOrNull() }
@@ -196,7 +192,7 @@ class DevicePreferencesRepository(private val store: SettingsStore, private val 
         store.put(prefix + "ask-still-watching", value.askIfStillWatching.toString())
         store.put(prefix + "compact-player-controls", value.compactPlayerControls.toString())
         store.put(prefix + "translucent-track-panels", value.translucentTrackPanels.toString())
-        store.put(prefix + "playback-info-transparency", value.playbackInfoTransparency.coerceIn(PlaybackInfoTransparencyRange).toString())
+        store.put(prefix + "translucent-playback-info", value.translucentPlaybackInfo.toString())
         store.put(prefix + "skip-segments", value.skipSegments.toString())
         store.put(prefix + "skip-button-position", value.skipButtonPosition.name)
         store.put(prefix + "p2p-allowed", value.p2pEnabled.toString())

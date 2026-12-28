@@ -66,10 +66,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
@@ -2030,6 +2032,13 @@ private fun BoxScope.PlaybackSessionHost(
     }
     var playerOverlayVisible by remember(request.identity, request.url) { mutableStateOf(false) }
     var temporarySpeedActive by remember(request.identity, request.url) { mutableStateOf(false) }
+    var speedNotice by remember(session.sessionId) { mutableStateOf<Float?>(null) }
+    LaunchedEffect(speedNotice) {
+        if (speedNotice != null) {
+            delay(1_600)
+            speedNotice = null
+        }
+    }
     var playbackHasStarted by remember(session.sessionId, request.identity, request.url) { mutableStateOf(false) }
     var consumedQueueItemKey by remember(session.sessionId) { mutableStateOf<String?>(null) }
     var startupRecoveryRequested by remember(session.sessionId) { mutableStateOf(false) }
@@ -2403,6 +2412,7 @@ private fun BoxScope.PlaybackSessionHost(
             onControlsVisibilityChanged = { if (tv == null) controlsVisible = it },
             onOverlayVisibilityChanged = { playerOverlayVisible = it },
             onTemporarySpeedChanged = { temporarySpeedActive = it },
+            onSpeedSelected = { speedNotice = it },
             onSystemPipChanged = controller::systemPipChanged,
             onSystemPipAvailabilityChanged = controller::systemPipAvailabilityChanged,
             interactiveResize = miniMotion.resizing,
@@ -2461,7 +2471,7 @@ private fun BoxScope.PlaybackSessionHost(
             if (streamInfoOpen) {
                 PlayerStreamInfoDialog(
                     request, session.playback, snapshot,
-                    transparency = preferences.playbackInfoTransparency,
+                    translucent = preferences.translucentPlaybackInfo,
                     onShowDetails = onShowDetails.takeIf { request.mediaItem != null }?.let { showDetails ->
                         {
                             streamInfoVisible = false
@@ -2557,13 +2567,16 @@ private fun BoxScope.PlaybackSessionHost(
             if (pipHandoffVisible) {
                 PipHandoffIndicator(Modifier.matchParentSize())
             }
-            if (!streamInfoOpen && temporarySpeedActive) {
+            val speedLabel = if (temporarySpeedActive) "» 2×" else speedNotice?.let { "Speed ${it.trimSpeed()}×" }
+            if (!appPlayerPanelOpen && !playerOverlayVisible && speedLabel != null) {
                 Text(
-                    "» 2×",
+                    speedLabel,
                     color = Color.White,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp)
+                    modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding()
+                        .padding(top = if (temporarySpeedActive) 12.dp else 72.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite }
                         .background(Color.Black.copy(.72f), RoundedCornerShape(12.dp))
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                 )

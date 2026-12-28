@@ -30,7 +30,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import media.conduit.mobile.account.ProfileSnapshot
 import media.conduit.mobile.downloads.isDownload
-import media.conduit.mobile.foundation.PlaybackInfoTransparencyRange
 import kotlin.math.roundToInt
 
 @Composable
@@ -38,7 +37,7 @@ internal fun PlayerStreamInfoDialog(
     request: PlaybackRequest,
     playback: PlaybackState,
     snapshot: ProfileSnapshot?,
-    transparency: Int,
+    translucent: Boolean,
     onShowDetails: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
@@ -129,7 +128,7 @@ internal fun PlayerStreamInfoDialog(
         onDismiss = onDismiss,
         fullscreen = true,
         containerColor = MaterialTheme.colorScheme.background.copy(
-            alpha = 1f - transparency.coerceIn(PlaybackInfoTransparencyRange) / 100f,
+            alpha = if (translucent) .45f else 1f,
         ),
     ) {
         Column(

@@ -139,6 +139,7 @@ actual fun NativePlayer(
     onControlsVisibilityChanged: (Boolean) -> Unit,
     onOverlayVisibilityChanged: (Boolean) -> Unit,
     onTemporarySpeedChanged: (Boolean) -> Unit,
+    onSpeedSelected: (Float) -> Unit,
     onSystemPipChanged: (Boolean) -> Unit,
     onSystemPipAvailabilityChanged: (Boolean) -> Unit,
     interactiveResize: Boolean,
@@ -597,6 +598,13 @@ actual fun NativePlayer(
                         val haptics = LocalHapticFeedback.current
                         val speeds = listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f)
                         val showLabel = !compactControls
+                        val selectPlaybackSpeed: (Float) -> Unit = { speed ->
+                            if (transportEnabled) {
+                                bridge.setPlaybackSpeed(speed)
+                                playbackSpeed = speed
+                                onSpeedSelected(speed)
+                            }
+                        }
                         val speedControl: @Composable () -> Unit = {
                             Box {
                                 IosPlayerBottomAction(
@@ -610,9 +618,7 @@ actual fun NativePlayer(
                                     },
                                 ) {
                                     val index = speeds.indexOfFirst { it == playbackSpeed }.takeIf { it >= 0 } ?: 2
-                                    val next = speeds[(index + 1) % speeds.size]
-                                    if (transportEnabled) bridge.setPlaybackSpeed(next)
-                                    playbackSpeed = next
+                                    selectPlaybackSpeed(speeds[(index + 1) % speeds.size])
                                     controlsVisible = true
                                 }
                                 DropdownMenu(
@@ -637,8 +643,7 @@ actual fun NativePlayer(
                                             text = { Text("${speed.trimSpeed()}×", color = if (selected) Color.White else Color.White.copy(alpha = .78f), fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal) },
                                             trailingIcon = if (selected) {{ Icon(Icons.Rounded.Check, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)) }} else null,
                                             onClick = {
-                                                if (transportEnabled) bridge.setPlaybackSpeed(speed)
-                                                playbackSpeed = speed
+                                                selectPlaybackSpeed(speed)
                                                 speedMenuOpen = false
                                                 controlsVisible = true
                                             },
@@ -717,43 +722,52 @@ actual fun NativePlayer(
         }
 
         trackPanel?.let { panel ->
-            if (panel == 1) {
-                IosSubtitlePanel(
-                    tracks = subtitleTracks,
-                    preferredLanguage = preferredSubtitleLanguage,
-                    subtitleStyle = subtitleStyle,
-                    onSubtitleStyleChanged = onSubtitleStyleChanged,
-                    subtitleDelayMs = subtitleDelayMs,
-                    onSubtitleDelayChanged = onSubtitleDelayChanged,
-                    onSyncByEar = { trackPanel = null; syncByEarOpen = true },
-                    // Auto sync compares the selected add-on subtitle with the video's embedded subtitle timing.
-                    onAutoSync = {
-                        val selected = bridge.readSubtitleTracks().firstOrNull { it.selected && it.external }
-                        autoSyncSubtitle(url, requestHeaders, selected?.url)
-                    },
-                    onSelect = { trackId ->
-                        bridge.selectSubtitleTrack(trackId)
-                        val track = subtitleTracks.firstOrNull { it.id == trackId }
-                        onTrackChoice(subtitleChoice(track != null, track?.language, track?.label))
-                        subtitleTracks = subtitleTracks.map { track ->
-                            track.copy(selected = track.id == trackId)
-                        }
-                    },
-                    onDismiss = { trackPanel = null },
-                )
-            } else {
-                IosPlayerTrackPanel(
-                    title = "Audio tracks",
-                    tracks = audioTracks,
-                    selectedId = audioTracks.firstOrNull { it.selected }?.id,
-                    allowOff = false,
-                    onSelect = { trackId ->
-                        bridge.selectAudioTrack(trackId)
-                        audioTracks.firstOrNull { it.id == trackId }?.let { onTrackChoice(audioChoice(it.language, it.label)) }
-                        trackPanel = null
-                    },
-                    onDismiss = { trackPanel = null },
-                )
+            DialogFrame(
+                label = if (panel == 1) "Subtitles" else "Audio tracks",
+                onDismiss = { trackPanel = null },
+                fullscreen = true,
+                containerColor = Color.Transparent,
+            ) {
+                Box(Modifier.fillMaxSize()) {
+                    if (panel == 1) {
+                        IosSubtitlePanel(
+                            tracks = subtitleTracks,
+                            preferredLanguage = preferredSubtitleLanguage,
+                            subtitleStyle = subtitleStyle,
+                            onSubtitleStyleChanged = onSubtitleStyleChanged,
+                            subtitleDelayMs = subtitleDelayMs,
+                            onSubtitleDelayChanged = onSubtitleDelayChanged,
+                            onSyncByEar = { trackPanel = null; syncByEarOpen = true },
+                            // Auto sync compares the selected add-on subtitle with the video's embedded subtitle timing.
+                            onAutoSync = {
+                                val selected = bridge.readSubtitleTracks().firstOrNull { it.selected && it.external }
+                                autoSyncSubtitle(url, requestHeaders, selected?.url)
+                            },
+                            onSelect = { trackId ->
+                                bridge.selectSubtitleTrack(trackId)
+                                val track = subtitleTracks.firstOrNull { it.id == trackId }
+                                onTrackChoice(subtitleChoice(track != null, track?.language, track?.label))
+                                subtitleTracks = subtitleTracks.map { track ->
+                                    track.copy(selected = track.id == trackId)
+                                }
+                            },
+                            onDismiss = { trackPanel = null },
+                        )
+                    } else {
+                        IosPlayerTrackPanel(
+                            title = "Audio tracks",
+                            tracks = audioTracks,
+                            selectedId = audioTracks.firstOrNull { it.selected }?.id,
+                            allowOff = false,
+                            onSelect = { trackId ->
+                                bridge.selectAudioTrack(trackId)
+                                audioTracks.firstOrNull { it.id == trackId }?.let { onTrackChoice(audioChoice(it.language, it.label)) }
+                                trackPanel = null
+                            },
+                            onDismiss = { trackPanel = null },
+                        )
+                    }
+                }
             }
         }
 
@@ -997,7 +1011,7 @@ private fun BoxScope.IosSubtitlePanel(
             } else {
                 Modifier.fillMaxSize()
             },
-            color = Color(0xFA0D0C12),
+            color = Color(0xFF0D0C12),
             shape = if (expanded) RoundedCornerShape(24.dp) else RoundedCornerShape(0.dp),
             shadowElevation = if (expanded) 24.dp else 0.dp,
         ) {
@@ -1123,9 +1137,6 @@ private fun IosPlayerAudioTrackRow(display: AudioTrackDisplay, selected: Boolean
         }
     }
 }
-
-private fun Float.trimSpeed(): String =
-    if (this % 1f == 0f) toInt().toString() else toString().trimEnd('0').trimEnd('.')
 
 private fun formatPlayerTime(milliseconds: Long): String {
     val totalSeconds = (milliseconds / 1_000).coerceAtLeast(0)

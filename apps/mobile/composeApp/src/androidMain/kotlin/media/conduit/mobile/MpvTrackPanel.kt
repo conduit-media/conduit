@@ -281,7 +281,7 @@ private fun BoxScope.MpvSubtitlePanel(
             } else {
                 Modifier.fillMaxSize()
             },
-            color = Color(0xFF0D0C12).copy(alpha = if (translucent) .45f else .98f),
+            color = Color(0xFF0D0C12).copy(alpha = if (translucent) .45f else 1f),
             shape = if (expanded) RoundedCornerShape(24.dp) else RoundedCornerShape(0.dp),
             shadowElevation = if (expanded) 24.dp else 0.dp,
         ) {

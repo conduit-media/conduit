@@ -185,9 +185,13 @@ expect fun NativePlayer(
     onControlsVisibilityChanged: (Boolean) -> Unit = {},
     onOverlayVisibilityChanged: (Boolean) -> Unit = {},
     onTemporarySpeedChanged: (Boolean) -> Unit = {},
+    onSpeedSelected: (Float) -> Unit = {},
     onSystemPipChanged: (Boolean) -> Unit = {},
     onSystemPipAvailabilityChanged: (Boolean) -> Unit = {},
     interactiveResize: Boolean = false,
     modifier: Modifier = Modifier,
     onState: (PlaybackState) -> Unit,
 )
+
+internal fun Float.trimSpeed(): String =
+    if (this % 1f == 0f) toInt().toString() else toString()

@@ -209,6 +209,7 @@ actual fun NativePlayer(
     onControlsVisibilityChanged: (Boolean) -> Unit,
     onOverlayVisibilityChanged: (Boolean) -> Unit,
     onTemporarySpeedChanged: (Boolean) -> Unit,
+    onSpeedSelected: (Float) -> Unit,
     onSystemPipChanged: (Boolean) -> Unit,
     onSystemPipAvailabilityChanged: (Boolean) -> Unit,
     interactiveResize: Boolean,
@@ -940,11 +941,17 @@ actual fun NativePlayer(
         }
     }
     val playbackSpeeds = listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f)
+    val selectPlaybackSpeed: (Float) -> Unit = { speed ->
+        if (transportEnabled && (activeEngine == NativePlaybackEngine.Media3 || mpvView != null)) {
+            setPlaybackSpeed(speed)
+            playbackSpeed = speed
+            onSpeedSelected(speed)
+        }
+    }
     val cyclePlaybackSpeed = {
         val current = currentSpeed()
         val index = playbackSpeeds.indexOfFirst { it == current }.takeIf { it >= 0 } ?: 2
-        playbackSpeed = playbackSpeeds[(index + 1) % playbackSpeeds.size]
-        setPlaybackSpeed(playbackSpeed)
+        selectPlaybackSpeed(playbackSpeeds[(index + 1) % playbackSpeeds.size])
     }
     if (engineBridge != null) {
         SideEffect {
@@ -1138,8 +1145,7 @@ actual fun NativePlayer(
                                             text = { Text("$speed×", color = if (selected) Color.White else Color.White.copy(alpha = .78f), fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal) },
                                             trailingIcon = if (selected) {{ Icon(Icons.Rounded.Check, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)) }} else null,
                                             onClick = {
-                                                setPlaybackSpeed(speed)
-                                                playbackSpeed = speed
+                                                selectPlaybackSpeed(speed)
                                                 speedMenuOpen = false
                                                 controlsVisible = true
                                             },
@@ -1649,7 +1655,7 @@ private fun BoxScope.FullscreenSubtitlePanel(
             color = if (LocalTranslucentTrackPanels.current) {
                 Color(0xFF0D0C22).copy(alpha = .45f)
             } else {
-                Color(0xFA0D0C22)
+                Color(0xFF0D0C22)
             },
             shape = if (expanded) RoundedCornerShape(24.dp) else RoundedCornerShape(0.dp),
             shadowElevation = if (expanded) 24.dp else 0.dp,
