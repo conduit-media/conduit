@@ -84,10 +84,11 @@ internal fun PlayerTimeline(
                 Modifier.fillMaxWidth().height(CompactTimelineHeight).drawWithContent {
                     drawContent()
                     if (durationMs > 0) {
-                        val handleWidth = (8.dp + (thickness - RestingTrackHeight) * .4f).toPx().coerceAtMost(size.width)
-                        val handleHeight = (thickness + 8.dp).toPx()
+                        val trackExpansion = thickness - RestingTrackHeight
+                        val handleWidth = (20.dp + trackExpansion * .8f).toPx().coerceAtMost(size.width)
+                        val handleHeight = (11.dp + trackExpansion * .8f).toPx()
                         val fraction = if (layoutDirection == LayoutDirection.Ltr) progress else 1f - progress
-                        val left = (size.width * fraction - handleWidth / 2).coerceIn(0f, size.width - handleWidth)
+                        val left = size.width * fraction - handleWidth / 2
                         val top = (size.height - handleHeight) / 2
                         drawRoundRect(
                             brush = Brush.verticalGradient(
@@ -97,7 +98,7 @@ internal fun PlayerTimeline(
                             ),
                             topLeft = Offset(left, top),
                             size = Size(handleWidth, handleHeight),
-                            cornerRadius = CornerRadius(handleWidth / 2),
+                            cornerRadius = CornerRadius(minOf(handleWidth, handleHeight) / 2),
                         )
                     }
                 },
