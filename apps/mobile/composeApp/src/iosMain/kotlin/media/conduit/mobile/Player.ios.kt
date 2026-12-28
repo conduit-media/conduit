@@ -297,8 +297,21 @@ actual fun NativePlayer(
         bridge.setPreferredAudioLanguage(iosPreferredLanguageCode(preferredAudioLanguage))
     }
 
-    LaunchedEffect(bridge, subtitleStyle) {
-        bridge.setSubtitleStyle(subtitleStyle.sizePercent, subtitleStyle.offsetPercent, subtitleStyle.outline)
+    val showChrome = controlsEnabled && playbackReady && presentation != PlaybackPresentation.Mini
+    var playerHeight by remember { mutableIntStateOf(0) }
+    var bottomControlsHeight by remember { mutableIntStateOf(0) }
+    val subtitleGap = with(density) { 8.dp.roundToPx() }
+    val subtitleClearance = if (
+        showChrome && presentation == PlaybackPresentation.FullScreen && playerHeight > 0 && bottomControlsHeight > 0
+    ) {
+        (bottomControlsHeight + subtitleGap).toDouble() / playerHeight
+    } else {
+        0.0
+    }
+    LaunchedEffect(bridge, subtitleStyle, subtitleClearance) {
+        bridge.setSubtitleStyle(
+            subtitleStyle.sizePercent, subtitleStyle.offsetPercent, subtitleStyle.outline, subtitleClearance,
+        )
     }
 
     LaunchedEffect(controlsVisible) {
@@ -442,6 +455,7 @@ actual fun NativePlayer(
             modifier = Modifier
                 .fillMaxSize()
                 .onSizeChanged { size ->
+                    playerHeight = size.height
                     if (size.width > 1 && size.height > 1) {
                         bridge.syncVideoSurfaceLayout(
                             width = with(density) { size.width.toDp().value.toDouble() },
@@ -463,7 +477,11 @@ actual fun NativePlayer(
             interactive = false,
         )
 
-        if (controlsEnabled && playbackReady && presentation != PlaybackPresentation.Mini) FadingChrome(controlsVisible, Modifier.fillMaxSize(), FadeMillis) {
+        if (showChrome) FadingChrome(controlsVisible, Modifier.fillMaxSize(), FadeMillis) {
+            // Keep clearance until the bottom controls finish fading out.
+            DisposableEffect(Unit) {
+                onDispose { bottomControlsHeight = 0 }
+            }
             Box(
                 Modifier
                     .fillMaxSize()
@@ -511,6 +529,7 @@ actual fun NativePlayer(
                     Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
+                        .onSizeChanged { bottomControlsHeight = it.height }
                         .padding(horizontal = 18.dp, vertical = 14.dp),
                 ) {
                     PlayerTimeline(

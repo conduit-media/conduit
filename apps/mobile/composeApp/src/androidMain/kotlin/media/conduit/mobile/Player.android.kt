@@ -6,6 +6,7 @@ import media.conduit.mobile.tv.TvTrack
 import media.conduit.mobile.foundation.LocalScreenReader
 
 import android.app.Activity
+import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.SystemClock
@@ -43,6 +44,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -66,7 +68,6 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
-import androidx.media3.ui.SubtitleView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -866,13 +867,24 @@ actual fun NativePlayer(
             mpvView?.let { view -> withContext(Dispatchers.IO) { view.applyResizeMode(resizeMode) } }
         }
     }
+    val showMobileChrome = engineBridge == null && controlsEnabled && presentation == PlaybackPresentation.FullScreen
+    var playerHeight by remember { mutableIntStateOf(0) }
+    var bottomControlsHeight by remember { mutableIntStateOf(0) }
+    val subtitleGap = with(LocalDensity.current) { 8.dp.roundToPx() }
+    val subtitleClearance = if (showMobileChrome && playerHeight > 0 && bottomControlsHeight > 0) {
+        (bottomControlsHeight + subtitleGap).toFloat() / playerHeight
+    } else {
+        0f
+    }
     val shownSubtitleStyle = if (engineBridge?.controlsShown == true) {
         subtitleStyle.copy(offsetPercent = maxOf(subtitleStyle.offsetPercent, TvControlsSubtitleOffset))
     } else {
         subtitleStyle
     }
-    LaunchedEffect(mpvView, shownSubtitleStyle, activeEngine) {
-        if (activeEngine == NativePlaybackEngine.Libmpv) mpvView?.applySubtitleStyle(shownSubtitleStyle)
+    LaunchedEffect(mpvView, shownSubtitleStyle, activeEngine, subtitleClearance) {
+        if (activeEngine == NativePlaybackEngine.Libmpv) {
+            mpvView?.applySubtitleStyle(shownSubtitleStyle, subtitleClearance)
+        }
     }
     LaunchedEffect(controlsVisible, playing, speedMenuOpen, optionsExpanded, compactControls && dragging, screenReader) {
         if (!screenReader && controlsVisible && playing && !speedMenuOpen && !optionsExpanded && (!compactControls || !dragging)) {
@@ -925,7 +937,7 @@ actual fun NativePlayer(
         }
         BackHandler(enabled = trackPanel != null) { trackPanel = null }
     }
-    Box(modifier.background(Color.Black).pointerInput(player, activeEngine, resizeMode) { detectTransformGestures { _, _, zoom, _ ->
+    Box(modifier.background(Color.Black).onSizeChanged { playerHeight = it.height }.pointerInput(player, activeEngine, resizeMode) { detectTransformGestures { _, _, zoom, _ ->
         val next = when { zoom > 1.04f -> ANDROID_RESIZE_MODE_ZOOM; zoom < .96f -> AspectRatioFrameLayout.RESIZE_MODE_FIT; else -> resizeMode }
         if (next != resizeMode) resizeMode = next
     } }) {
@@ -955,14 +967,16 @@ actual fun NativePlayer(
             )
         } else {
             AndroidView(
-                factory = { PlayerView(it).apply { this.player = player; useController = false; setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER); keepScreenOn = true; (activity as? MainActivity)?.setConduitPipSourceView(this) } },
+                factory = { SubtitleAwarePlayerView(it).apply { this.player = player; useController = false; setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER); keepScreenOn = true; (activity as? MainActivity)?.setConduitPipSourceView(this) } },
                 update = {
                     it.player = player
                     it.resizeMode = if (resizeMode == ANDROID_RESIZE_MODE_ZOOM) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else resizeMode
                     val scale = if (resizeMode == ANDROID_RESIZE_MODE_ZOOM) 1.15f else 1f
                     it.scaleX = scale
                     it.scaleY = scale
-                    it.subtitleView?.applySubtitleStyle(shownSubtitleStyle, presentation == PlaybackPresentation.FullScreen)
+                    it.applySubtitleStyle(
+                        shownSubtitleStyle, presentation == PlaybackPresentation.FullScreen, subtitleClearance,
+                    )
                     (activity as? MainActivity)?.setConduitPipSourceView(it)
                 },
                 modifier = Modifier.fillMaxSize(),
@@ -993,7 +1007,11 @@ actual fun NativePlayer(
                     )
                 },
         )
-        if (engineBridge == null && controlsEnabled && presentation == PlaybackPresentation.FullScreen) FadingChrome(controlsVisible, Modifier.fillMaxSize(), FadeMillis) {
+        if (showMobileChrome) FadingChrome(controlsVisible, Modifier.fillMaxSize(), FadeMillis) {
+            // Keep clearance until the bottom controls finish fading out.
+            DisposableEffect(Unit) {
+                onDispose { bottomControlsHeight = 0 }
+            }
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (compactControls) .22f else .42f))) {
                 val portraitLayout = !landscape
                 val timelineAvailable = durationMs > 0
@@ -1013,7 +1031,12 @@ actual fun NativePlayer(
                         }
                     }
                 }
-                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = if (portraitLayout && !compactControls) 66.dp else 14.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                Column(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .onSizeChanged { bottomControlsHeight = it.height }
+                        .padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = if (portraitLayout && !compactControls) 66.dp else 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
+                ) {
                     PlayerTimeline(
                         compact = compactControls,
                         enabled = timelineAvailable && transportEnabled,
@@ -1330,19 +1353,46 @@ private const val TvControlsSubtitleOffset = 26
  * proportionally smaller.
  */
 @OptIn(UnstableApi::class)
-private fun SubtitleView.applySubtitleStyle(style: SubtitleStyle, fullScreen: Boolean) {
-    setFractionalTextSize((if (fullScreen) .06f else .039f) * style.scale)
-    setBottomPaddingFraction(.09f + style.offsetPercent / 100f)
-    setStyle(
-        CaptionStyleCompat(
-            android.graphics.Color.WHITE,
-            android.graphics.Color.TRANSPARENT,
-            android.graphics.Color.TRANSPARENT,
-            if (style.outline) CaptionStyleCompat.EDGE_TYPE_OUTLINE else CaptionStyleCompat.EDGE_TYPE_NONE,
-            android.graphics.Color.BLACK,
-            null,
-        ),
-    )
+private class SubtitleAwarePlayerView(context: Context) : PlayerView(context) {
+    private var subtitlePadding = .09f
+    private var controlsClearance = 0f
+
+    fun applySubtitleStyle(style: SubtitleStyle, fullScreen: Boolean, clearance: Float) {
+        subtitlePadding = .09f + style.offsetPercent / 100f
+        controlsClearance = clearance
+        subtitleView?.apply {
+            setFractionalTextSize((if (fullScreen) .06f else .039f) * style.scale)
+            setStyle(
+                CaptionStyleCompat(
+                    android.graphics.Color.WHITE,
+                    android.graphics.Color.TRANSPARENT,
+                    android.graphics.Color.TRANSPARENT,
+                    if (style.outline) CaptionStyleCompat.EDGE_TYPE_OUTLINE else CaptionStyleCompat.EDGE_TYPE_NONE,
+                    android.graphics.Color.BLACK,
+                    null,
+                ),
+            )
+        }
+        updateSubtitlePadding()
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        updateSubtitlePadding()
+    }
+
+    private fun updateSubtitlePadding() {
+        val subtitles = subtitleView ?: return
+        // The subtitle view follows the centered video frame, including any crop.
+        val subtitleHeight = subtitles.height * scaleY
+        val letterbox = (height - subtitleHeight) / 2
+        val clearanceInVideo = if (controlsClearance > 0f && subtitleHeight > 0f) {
+            (height * controlsClearance - letterbox) / subtitleHeight
+        } else {
+            0f
+        }
+        subtitles.setBottomPaddingFraction(maxOf(subtitlePadding, clearanceInVideo).coerceAtMost(1f))
+    }
 }
 
 private fun nextAndroidResizeMode(mode: Int): Int = when (mode) {
