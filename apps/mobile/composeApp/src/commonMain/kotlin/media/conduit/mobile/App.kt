@@ -2441,16 +2441,10 @@ private fun BoxScope.PlaybackSessionHost(
             ) {
                 Row(
                     modifier = Modifier
+                        .statusBarsPadding()
                         .padding(top = windowedIpadTopInset())
                         .fillMaxWidth()
-                        .then(
-                            if (compactInsets == null) Modifier.statusBarsPadding().padding(12.dp)
-                            else Modifier.padding(
-                                start = compactInsets.horizontal,
-                                end = compactInsets.horizontal,
-                                top = compactInsets.top,
-                            ),
-                        ),
+                        .padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (pipHandoffVisible) {
