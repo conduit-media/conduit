@@ -234,11 +234,12 @@ final class ConduitMPVPlayerBridge: NSObject, IosPlayerBridge {
     func setSubtitleDelay(delayMs: Int64) {
         ensurePlayerViewController().setSubtitleDelay(delayMs)
     }
-    func setSubtitleStyle(sizePercent: Int32, offsetPercent: Int32, outline: Bool) {
+    func setSubtitleStyle(sizePercent: Int32, offsetPercent: Int32, outline: Bool, controlsClearance: Double) {
         ensurePlayerViewController().setSubtitleStyle(
             sizePercent: Int(sizePercent),
             offsetPercent: Int(offsetPercent),
-            outline: outline
+            outline: outline,
+            controlsClearance: CGFloat(controlsClearance)
         )
     }
     func setResizeMode(mode: Int32) { playerViewController?.setResize(Int(mode)) }
@@ -504,6 +505,7 @@ final class ConduitMPVPlayerViewController: UIViewController {
     private var activeExternalSubtitleLoads = 0
     private var subtitleSizePercent = 100
     private var subtitleOffsetPercent = 0
+    private var subtitleControlsClearance: CGFloat = 0
     private var subtitleOutline = true
     private var defaultSubtitleOutlineSize: Double?
     fileprivate var hasLoadedFile = false
@@ -1007,12 +1009,13 @@ final class ConduitMPVPlayerViewController: UIViewController {
         }
     }
 
-    func setSubtitleStyle(sizePercent: Int, offsetPercent: Int, outline: Bool) {
+    func setSubtitleStyle(sizePercent: Int, offsetPercent: Int, outline: Bool, controlsClearance: CGFloat) {
         runOnMain { [weak self] in
             guard let self else { return }
             self.subtitleSizePercent = sizePercent
             self.subtitleOffsetPercent = offsetPercent
             self.subtitleOutline = outline
+            self.subtitleControlsClearance = controlsClearance
             self.applySubtitleStyle()
         }
     }
@@ -2164,27 +2167,29 @@ final class ConduitMPVPlayerViewController: UIViewController {
         guard mpv != nil else { return }
         var bottom: CGFloat = 100
         var visibleFraction: CGFloat = 1
-        if (resizeMode == 1 || resizeMode == 2),
-           videoWidth > 0,
+        var controlsTop = (1 - subtitleControlsClearance) * 100
+        if videoWidth > 0,
            videoHeight > 0,
            videoSurfaceSize.width > 1,
            videoSurfaceSize.height > 1 {
-            let baseScale = max(
-                videoSurfaceSize.width / CGFloat(videoWidth),
-                videoSurfaceSize.height / CGFloat(videoHeight),
-            )
+            let widthScale = videoSurfaceSize.width / CGFloat(videoWidth)
+            let heightScale = videoSurfaceSize.height / CGFloat(videoHeight)
+            let cropsVideo = resizeMode == 1 || resizeMode == 2
+            let baseScale = cropsVideo ? max(widthScale, heightScale) : min(widthScale, heightScale)
             let zoomScale = resizeMode == 2 ? CGFloat(pow(2.0, 0.15)) : 1
-            let displayedHeight = CGFloat(videoHeight) * baseScale * zoomScale
-            let croppedTop = max(0, (displayedHeight - videoSurfaceSize.height) / 2)
-            bottom = min(
-                100,
-                max(0, (videoSurfaceSize.height + croppedTop) / displayedHeight * 100),
-            )
+            let displayedHeight = resizeMode == 3
+                ? videoSurfaceSize.height
+                : CGFloat(videoHeight) * baseScale * zoomScale
+            let pictureTop = (videoSurfaceSize.height - displayedHeight) / 2
+            bottom = min(100, (videoSurfaceSize.height - pictureTop) / displayedHeight * 100)
             visibleFraction = min(1, videoSurfaceSize.height / displayedHeight)
+            // The controls are measured against the surface. Translate their
+            // top edge into the picture, accounting for letterboxing or crop.
+            controlsTop = (videoSurfaceSize.height * (1 - subtitleControlsClearance) - pictureTop)
+                / displayedHeight * 100
         }
-        // The user's offset is a share of the visible picture, so scale it
-        // down when a crop mode makes MPV's video rectangle taller than that.
-        let position = max(0, bottom - CGFloat(subtitleOffsetPercent) * visibleFraction)
+        let preferredPosition = bottom - CGFloat(subtitleOffsetPercent) * visibleFraction
+        let position = max(0, min(preferredPosition, controlsTop))
         setStringProperty("sub-pos", String(format: "%.3f", Double(position)))
     }
 

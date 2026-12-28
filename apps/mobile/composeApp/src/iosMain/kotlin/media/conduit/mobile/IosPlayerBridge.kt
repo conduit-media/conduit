@@ -36,8 +36,11 @@ interface IosPlayerBridge {
     fun setSubtitlePreferences(primary: String, secondary: String?, resolved: Boolean, forcedOnly: Boolean)
     /** Positive values show subtitles later. */
     fun setSubtitleDelay(delayMs: Long)
-    /** [offsetPercent] raises subtitles from the bottom by that share of the picture height. */
-    fun setSubtitleStyle(sizePercent: Int, offsetPercent: Int, outline: Boolean)
+    /**
+     * [offsetPercent] is relative to the picture. [controlsClearance] reserves
+     * a fraction of the entire player height above its bottom edge.
+     */
+    fun setSubtitleStyle(sizePercent: Int, offsetPercent: Int, outline: Boolean, controlsClearance: Double)
     fun setResizeMode(mode: Int) // 0 = fit, 1 = fill, 2 = zoom
     fun retryVideoOutput()
     fun syncVideoSurfaceLayout(width: Double, height: Double)

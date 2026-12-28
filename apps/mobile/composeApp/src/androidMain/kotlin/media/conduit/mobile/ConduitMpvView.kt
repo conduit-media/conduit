@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import media.conduit.mobile.account.SubtitleItem
 import media.conduit.mobile.foundation.SubtitleStyle
+import kotlin.math.ceil
 
 internal data class MpvPlaybackSnapshot(
     val loading: Boolean,
@@ -109,6 +110,7 @@ internal class ConduitMpvView(
     @Volatile private var lastLoadSignature: String? = null
     private var lastResizeMode: Int? = null
     private var lastSubtitleStyle: SubtitleStyle? = null
+    private var lastSubtitlePosition = MpvDefaultSubtitlePosition
     private var defaultSubtitleOutlineSize: Double? = null
     private val nativeLock = Any()
     private val nativeDispatcher = Dispatchers.IO.limitedParallelism(1)
@@ -476,15 +478,18 @@ internal class ConduitMpvView(
         enqueueNative { mpv.setPropertyDouble("sub-delay", delayMs / 1000.0) }
     }
 
-    /** Applies the user's subtitle size, position, and outline to the running player. */
-    fun applySubtitleStyle(style: SubtitleStyle) {
-        if (lastSubtitleStyle == style) return
+    /** Applies subtitle preferences and any temporary clearance for the mobile controls. */
+    fun applySubtitleStyle(style: SubtitleStyle, controlsClearance: Float) {
+        val requiredOffset = ceil(controlsClearance * 100f).toInt()
+        val position = minOf(MpvDefaultSubtitlePosition - style.offsetPercent, 100 - requiredOffset).coerceAtLeast(0)
+        if (lastSubtitleStyle == style && lastSubtitlePosition == position) return
         lastSubtitleStyle = style
+        lastSubtitlePosition = position
         enqueueNative {
             val outlineSize = defaultSubtitleOutlineSize
                 ?: (mpv.getPropertyDouble("sub-outline-size") ?: 3.0).also { defaultSubtitleOutlineSize = it }
             mpv.setPropertyDouble("sub-scale", style.scale.toDouble())
-            mpv.setPropertyInt("sub-pos", MpvDefaultSubtitlePosition - style.offsetPercent)
+            mpv.setPropertyInt("sub-pos", position)
             mpv.setPropertyDouble("sub-outline-size", if (style.outline) outlineSize else 0.0)
         }
     }
