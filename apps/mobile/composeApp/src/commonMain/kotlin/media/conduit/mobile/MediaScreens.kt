@@ -3731,6 +3731,7 @@ internal fun PlayerStreamDrawer(
                 }
                 resumeFrom?.let { position ->
                     Surface(
+                        modifier = Modifier.padding(bottom = 8.dp),
                         shape = RoundedCornerShape(50),
                         color = MaterialTheme.colorScheme.surfaceContainer,
                         contentColor = Color.White,
@@ -3746,7 +3747,7 @@ internal fun PlayerStreamDrawer(
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth().weight(1f),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(top = 8.dp, bottom = 12.dp),
+                    contentPadding = PaddingValues(top = if (resumeFrom == null) 8.dp else 0.dp, bottom = 12.dp),
                 ) {
                     if (error != null && streams.isNotEmpty()) {
                         item(key = "error") {
