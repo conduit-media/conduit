@@ -47,6 +47,11 @@ pub struct AddonsPage {
 impl EventEmitter<AddonsEvent> for AddonsPage {}
 
 impl AddonsPage {
+    pub fn scroll_to_top(&self, cx: &mut Context<Self>) {
+        self.scroll.set_offset(Default::default());
+        cx.notify();
+    }
+
     pub fn new(
         api: Api,
         profile: Arc<Profile>,

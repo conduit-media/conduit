@@ -68,6 +68,7 @@ import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
@@ -1567,7 +1568,18 @@ private fun AppShell(
                 requestSearchFocus = focusSearchOnOpen,
                 onSearchFocusConsumed = { focusSearchOnOpen = false },
                 onSelectProfile = { dispatch(AppAction.SelectProfile(it)) },
-                onOpenHome = { navigateMain(AppDestination.Home) },
+                onScrollToTop = {
+                    when (state.destination) {
+                        AppDestination.Home -> homeListState.requestScrollToItem(0)
+                        AppDestination.Search -> if (browseQuery.isBlank()) {
+                            discoverGridState.requestScrollToItem(0)
+                        } else {
+                            searchListState.requestScrollToItem(0)
+                        }
+                        AppDestination.Library -> libraryGridState.requestScrollToItem(0)
+                        else -> Unit
+                    }
+                },
                 onAddProfile = { openProfile(ProfileLaunchTarget.Manage) },
                 onOpenAddons = { openProfile(ProfileLaunchTarget.Addons) },
                 onOpenSettings = { openProfile(ProfileLaunchTarget.Settings) },
@@ -3028,7 +3040,7 @@ private fun MainTopBar(
     requestSearchFocus: Boolean,
     onSearchFocusConsumed: () -> Unit,
     onSelectProfile: (String) -> Unit,
-    onOpenHome: () -> Unit,
+    onScrollToTop: () -> Unit,
     onAddProfile: () -> Unit,
     onOpenAddons: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -3060,11 +3072,11 @@ private fun MainTopBar(
         horizontalArrangement = Arrangement.spacedBy(HeaderGap),
     ) {
             Surface(
-                onClick = onOpenHome,
+                onClick = onScrollToTop,
                 color = Color.Transparent,
                 contentColor = Color.White,
                 shape = CircleShape,
-                modifier = Modifier.size(HeaderButtonSize),
+                modifier = Modifier.size(HeaderButtonSize).semantics { contentDescription = "Scroll to top" },
             ) {
                 Box(Modifier.padding(4.dp), contentAlignment = Alignment.Center) {
                     ConduitMark(Modifier.fillMaxSize(), tile = false)

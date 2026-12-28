@@ -56,6 +56,11 @@ pub enum LibraryEvent {
 impl EventEmitter<LibraryEvent> for LibraryPage {}
 
 impl LibraryPage {
+    pub fn scroll_to_top(&self, cx: &mut Context<Self>) {
+        self.scroll.set_offset(Default::default());
+        cx.notify();
+    }
+
     pub fn new(library: Entity<Library>, posters: Entity<Posters>, cx: &mut Context<Self>) -> Self {
         cx.observe(&library, |this, _, cx| this.arrange(cx))
             .detach();

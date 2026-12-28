@@ -57,6 +57,11 @@ struct Section {
 }
 
 impl Search {
+    pub fn scroll_to_top(&self, cx: &mut Context<Self>) {
+        self.scroll.set_offset(Default::default());
+        cx.notify();
+    }
+
     pub fn new(addons: Arc<[Addon]>, posters: Entity<Posters>, cx: &mut Context<Self>) -> Self {
         let field =
             cx.new(|cx| TextField::new("Search", "Search or paste a link", Kind::Search, cx));

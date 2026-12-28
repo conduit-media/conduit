@@ -757,6 +757,14 @@ function AuthenticatedApp({
   const [queueOpen, setQueueOpen] = useState(false)
   const closeQueue = useCallback(() => setQueueOpen(false), [])
   const scrollViewportRef = useRef<HTMLDivElement>(null)
+  const scrollPageToTop = () => {
+    const viewport = scrollViewportRef.current
+    if (!viewport) return
+    viewport.scrollTop = 0
+    for (const pane of viewport.querySelectorAll<HTMLElement>("[data-page-scroll]")) {
+      pane.scrollTop = 0
+    }
+  }
 
   const profiles = useMemo(
     () => bootstrap.data?.households.flatMap((household) => household.profiles) ?? [],
@@ -966,10 +974,15 @@ function AuthenticatedApp({
     <div className="flex h-screen flex-col overflow-hidden">
       <header className="app-chrome z-20 shrink-0 border-b border-white/10 bg-zinc-950/70 pl-[14px] pr-3 shadow-lg shadow-black/20 backdrop-blur-2xl sm:pl-[22px] sm:pr-6 lg:pr-6 xl:pr-6 2xl:pr-8">
         <div className="flex h-16 items-center gap-3">
-          <div className="flex shrink-0 items-center gap-2 font-display text-lg font-semibold">
+          <button
+            type="button"
+            aria-label="Scroll to top"
+            className="flex shrink-0 cursor-pointer items-center gap-2 rounded-lg font-display text-lg font-semibold focus-visible:outline-2 focus-visible:outline-amber-400"
+            onClick={scrollPageToTop}
+          >
             <ConduitMark className="size-8" />
             <span className="hidden sm:inline">conduit</span>
-          </div>
+          </button>
           <div className="relative mx-auto w-full max-w-xl">
             <Search
               className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400"

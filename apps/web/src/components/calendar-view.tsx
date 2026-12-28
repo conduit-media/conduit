@@ -189,7 +189,7 @@ export function CalendarView({
             <div className="mb-3 shrink-0 xl:hidden">
               <ReleaseRailHeader releaseCount={releases.length} />
             </div>
-            <div className="max-h-[calc(100vh-10rem)] space-y-2 overflow-y-auto pr-1 xl:min-h-0 xl:flex-1 xl:max-h-none">
+            <div data-page-scroll className="max-h-[calc(100vh-10rem)] space-y-2 overflow-y-auto pr-1 xl:min-h-0 xl:flex-1 xl:max-h-none">
               {releases.length ? (
                 releases.map((release) => (
                   <button

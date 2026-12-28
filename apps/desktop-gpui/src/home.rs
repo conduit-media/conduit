@@ -75,6 +75,11 @@ impl Row {
 impl EventEmitter<BrowseTarget> for Home {}
 
 impl Home {
+    pub fn scroll_to_top(&self, cx: &mut Context<Self>) {
+        self.list.scroll_to(Default::default());
+        cx.notify();
+    }
+
     pub fn new(
         profile: &Profile,
         library: Entity<Library>,

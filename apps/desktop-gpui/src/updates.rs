@@ -91,6 +91,11 @@ pub struct Updates {
 }
 
 impl Updates {
+    pub fn scroll_to_top(&self, cx: &mut Context<Self>) {
+        self.scroll.set_offset(Default::default());
+        cx.notify();
+    }
+
     pub fn new(
         app: Entity<AppUpdate>,
         api: Api,
