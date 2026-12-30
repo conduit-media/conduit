@@ -1,22 +1,22 @@
 import { mkdtemp, mkdir, readFile, copyFile, writeFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql"
 import { hashPassword } from "better-auth/crypto"
 import { migrate } from "drizzle-orm/node-postgres/migrator"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import { buildApp } from "./app.js"
 import type { Config } from "./config.js"
 import { createDatabase } from "./db/index.js"
+import { createTestDatabase } from "./test/database.js"
 
 describe("authentication upgrades", () => {
-  let container: StartedPostgreSqlContainer
+  let databaseUrl: string
   let database: ReturnType<typeof createDatabase>
   let baselineFolder: string
 
   beforeAll(async () => {
-    container = await new PostgreSqlContainer("postgres:16-alpine").start()
-    database = createDatabase(container.getConnectionUri())
+    databaseUrl = await createTestDatabase()
+    database = createDatabase(databaseUrl)
     baselineFolder = await mkdtemp(join(tmpdir(), "conduit-auth-upgrade-"))
     await mkdir(join(baselineFolder, "meta"))
     const journal = JSON.parse(await readFile("./drizzle/meta/_journal.json", "utf8")) as {
@@ -39,13 +39,12 @@ describe("authentication upgrades", () => {
 
   afterAll(async () => {
     await database?.pool.end()
-    await container?.stop()
     if (baselineFolder) await rm(baselineFolder, { recursive: true, force: true })
   })
 
   function config(): Config {
     return {
-      databaseUrl: container.getConnectionUri(),
+      databaseUrl,
       authSecret: "isolated-auth-test-secret-at-least-32-characters",
       authUrl: "http://localhost:3000",
       addonEncryptionKey: Buffer.alloc(32),

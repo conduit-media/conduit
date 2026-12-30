@@ -1,4 +1,3 @@
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql"
 import Fastify, { type FastifyInstance } from "fastify"
 import { eq } from "drizzle-orm"
 import { migrate } from "drizzle-orm/node-postgres/migrator"
@@ -9,6 +8,7 @@ import { households, profiles, watchProgress } from "./db/schema.js"
 import type { RouteContext } from "./route-modules/context.js"
 import { registerProgressRoutes } from "./route-modules/progress-routes.js"
 import { registerProgressSyncRoutes } from "./route-modules/progress-sync-routes.js"
+import { createTestDatabase } from "./test/database.js"
 
 vi.mock("./route-modules/helpers.js", () => ({
   canAccessProfile: async () => true,
@@ -36,13 +36,13 @@ const profileId = "00000000-0000-4000-8000-000000000001"
 const householdId = "00000000-0000-4000-8000-000000000002"
 
 describe("incremental progress protocol", () => {
-  let container: StartedPostgreSqlContainer
+  let databaseUrl: string
   let database: ReturnType<typeof createDatabase>
   let app: FastifyInstance
 
   beforeAll(async () => {
-    container = await new PostgreSqlContainer("postgres:16-alpine").start()
-    database = createDatabase(container.getConnectionUri())
+    databaseUrl = await createTestDatabase()
+    database = createDatabase(databaseUrl)
     await migrate(database.db, { migrationsFolder: "./drizzle" })
     await database.db.insert(households).values({ id: householdId, name: "Test" })
     await database.db.insert(profiles).values({ id: profileId, householdId, name: "Test" })
@@ -54,7 +54,6 @@ describe("incremental progress protocol", () => {
   afterAll(async () => {
     await app?.close()
     await database?.pool.end()
-    await container?.stop()
   })
 
   it("is idempotent, preserves snapshot boundaries, paginates deltas, and resolves aliases", async () => {

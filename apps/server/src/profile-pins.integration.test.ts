@@ -1,7 +1,6 @@
 import { randomBytes } from "node:crypto"
 import { Writable } from "node:stream"
 import sensible from "@fastify/sensible"
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql"
 import { hashPassword } from "better-auth/crypto"
 import { eq, sql } from "drizzle-orm"
 import { migrate } from "drizzle-orm/node-postgres/migrator"
@@ -24,6 +23,7 @@ import { registerCollectionRoutes } from "./route-modules/collection-routes.js"
 import type { RouteContext } from "./route-modules/context.js"
 import { registerPinRoutes } from "./route-modules/pin-routes.js"
 import { registerProfileRoutes } from "./route-modules/profile-routes.js"
+import { createTestDatabase } from "./test/database.js"
 
 const session = vi.hoisted(() => ({ userId: "parent", createdAt: new Date(0) }))
 
@@ -39,7 +39,7 @@ vi.mock("./route-modules/helpers.js", async (importOriginal) => ({
 
 const PASSWORD = "correct horse battery"
 
-let container: StartedPostgreSqlContainer
+let databaseUrl: string
 let database: ReturnType<typeof createDatabase>
 let app: FastifyInstance
 let logs = ""
@@ -48,8 +48,8 @@ let adult: string
 let kids: string
 
 beforeAll(async () => {
-  container = await new PostgreSqlContainer("postgres:16-alpine").start()
-  database = createDatabase(container.getConnectionUri())
+  databaseUrl = await createTestDatabase()
+  database = createDatabase(databaseUrl)
   await migrate(database.db, { migrationsFolder: "./drizzle" })
   const stream = new Writable({
     write(chunk, _encoding, done) {
@@ -73,7 +73,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await app?.close()
   await database?.pool.end()
-  await container?.stop()
 })
 
 beforeEach(async () => {
@@ -217,7 +216,8 @@ describe("profile PINs", () => {
     const seen = logs + responses.map((response) => response.body).join()
     expect(seen).not.toMatch(/pinHash|parentalPinHash/)
     expect(seen).not.toContain(stored!.pinHash)
-    expect(seen).not.toMatch(/\b(8642|86421|9753)\b/)
+    // Random IDs and timings can contain the same digits after a dash or a dot.
+    expect(seen).not.toMatch(/(?<![\w.-])(8642|86421|9753)(?![\w-])/)
   })
 
   it("keeps the hash out of the error when saving fails", async () => {

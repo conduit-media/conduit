@@ -3,7 +3,6 @@ import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import sensible from "@fastify/sensible"
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql"
 import { asc, eq, sql } from "drizzle-orm"
 import { migrate } from "drizzle-orm/node-postgres/migrator"
 import Fastify, { type FastifyInstance } from "fastify"
@@ -18,6 +17,7 @@ import { registerAddonRoutes } from "./route-modules/addon-routes.js"
 import { registerBootstrapRoutes } from "./route-modules/bootstrap-routes.js"
 import type { RouteContext } from "./route-modules/context.js"
 import { registerProfileRoutes } from "./route-modules/profile-routes.js"
+import { createTestDatabase } from "./test/database.js"
 
 // Only the session is faked. Household access runs for real.
 vi.mock("./route-modules/helpers.js", async (importOriginal) => ({
@@ -27,15 +27,11 @@ vi.mock("./route-modules/helpers.js", async (importOriginal) => ({
 
 const addonEncryptionKey = randomBytes(32)
 
-let container: StartedPostgreSqlContainer
+let databaseUrl: string
 
 beforeAll(async () => {
-  container = await new PostgreSqlContainer("postgres:16-alpine").start()
+  databaseUrl = await createTestDatabase()
 }, 120_000)
-
-afterAll(async () => {
-  await container?.stop()
-})
 
 describe("sharing add-ons between profiles", () => {
   let database: ReturnType<typeof createDatabase>
@@ -46,7 +42,7 @@ describe("sharing add-ons between profiles", () => {
   let kids: string
 
   beforeAll(async () => {
-    database = createDatabase(container.getConnectionUri())
+    database = createDatabase(databaseUrl)
     await migrate(database.db, { migrationsFolder: "./drizzle" })
     app = Fastify()
     await app.register(sensible)
@@ -353,10 +349,10 @@ describe("sharing add-ons between profiles", () => {
 
 describe("migration 0024", () => {
   it("turns primary links into profile links", async () => {
-    const admin = createDatabase(container.getConnectionUri())
+    const admin = createDatabase(databaseUrl)
     await admin.db.execute(sql`CREATE DATABASE upgrade`)
     await admin.pool.end()
-    const url = new URL(container.getConnectionUri())
+    const url = new URL(databaseUrl)
     url.pathname = "/upgrade"
     const { db, pool } = createDatabase(url.toString())
     const before = await mkdtemp(join(tmpdir(), "conduit-migrations-"))

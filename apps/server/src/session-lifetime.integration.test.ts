@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto"
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql"
 import { eq } from "drizzle-orm"
 import { migrate } from "drizzle-orm/node-postgres/migrator"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
@@ -8,23 +7,24 @@ import { createDatabase } from "./db/index.js"
 import { desktopAuthRequests, sessions, users } from "./db/schema.js"
 import { hashDesktopCode, pkceChallenge } from "./desktop-auth.js"
 import { TV_AUTH_CALLBACK } from "./tv-auth.js"
+import { createTestDatabase } from "./test/database.js"
 
 const DAY = 24 * 60 * 60 * 1000
 const authSecret = "session-lifetime-integration-secret-32-characters"
 
 describe("session lifetime", () => {
-  let container: StartedPostgreSqlContainer
+  let databaseUrl: string
   let database: ReturnType<typeof createDatabase>
   let app: Awaited<ReturnType<typeof buildApp>>
 
   beforeAll(async () => {
-    container = await new PostgreSqlContainer("postgres:16-alpine").start()
-    database = createDatabase(container.getConnectionUri())
+    databaseUrl = await createTestDatabase()
+    database = createDatabase(databaseUrl)
     await migrate(database.db, { migrationsFolder: "./drizzle" })
     await database.db.insert(users).values({ id: "viewer", email: "viewer@test.invalid", name: "Viewer", role: "owner" })
     app = await buildApp(
       {
-        databaseUrl: container.getConnectionUri(),
+        databaseUrl,
         authSecret,
         authUrl: "http://localhost:3000",
         webOrigin: "http://localhost:5173",
@@ -39,7 +39,6 @@ describe("session lifetime", () => {
   afterAll(async () => {
     await app?.close()
     await database?.pool.end()
-    await container?.stop()
   })
 
   const bootstrap = (token: string) =>

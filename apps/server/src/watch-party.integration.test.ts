@@ -1,14 +1,14 @@
 import { randomUUID } from "node:crypto"
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql"
 import { migrate } from "drizzle-orm/node-postgres/migrator"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import WebSocket from "ws"
 import { buildApp } from "./app.js"
 import { createDatabase } from "./db/index.js"
 import { householdMembers, households, profiles, sessions, users } from "./db/schema.js"
+import { createTestDatabase } from "./test/database.js"
 
 describe("watch party access and concurrent membership", () => {
-  let container: StartedPostgreSqlContainer
+  let databaseUrl: string
   let database: ReturnType<typeof createDatabase>
   let app: Awaited<ReturnType<typeof buildApp>>
   let origin: string
@@ -19,8 +19,8 @@ describe("watch party access and concurrent membership", () => {
   const sockets: WebSocket[] = []
 
   beforeAll(async () => {
-    container = await new PostgreSqlContainer("postgres:16-alpine").start()
-    database = createDatabase(container.getConnectionUri())
+    databaseUrl = await createTestDatabase()
+    database = createDatabase(databaseUrl)
     await migrate(database.db, { migrationsFolder: "./drizzle" })
     await database.db.insert(users).values([
       { id: "host", email: "host@test.invalid", name: "Host", role: "owner" },
@@ -52,7 +52,7 @@ describe("watch party access and concurrent membership", () => {
       ])
     app = await buildApp(
       {
-        databaseUrl: container.getConnectionUri(),
+        databaseUrl,
         authSecret: "watch-party-integration-secret-at-least-32-characters",
         authUrl: "http://localhost:3000",
         webOrigin: "http://localhost:5173",
@@ -69,7 +69,6 @@ describe("watch party access and concurrent membership", () => {
     sockets.forEach((socket) => socket.terminate())
     await app?.close()
     await database?.pool.end()
-    await container?.stop()
   })
 
   async function create(profileId: string, mode = "private") {
