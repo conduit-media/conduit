@@ -6,6 +6,18 @@ source "$repo_root/apps/mobile/scripts/p2p-build.sh"
 out="$repo_root/apps/mobile/native/android/$conduit_p2p_mode"
 export CARGO_TARGET_DIR="$repo_root/target/mobile/$conduit_p2p_mode"
 
+# A device or emulator uses one of these. Set CONDUIT_ANDROID_ABIS to build only that one.
+all_abis=(arm64-v8a armeabi-v7a x86_64)
+read -ra abis <<< "${CONDUIT_ANDROID_ABIS:-${all_abis[*]}}"
+targets=()
+for abi in "${abis[@]}"; do
+  [[ " ${all_abis[*]} " == *" $abi "* ]] || {
+    echo "CONDUIT_ANDROID_ABIS must list any of: ${all_abis[*]}" >&2
+    exit 1
+  }
+  targets+=(--target "$abi")
+done
+
 command -v cargo >/dev/null
 command -v cargo-ndk >/dev/null || {
   echo "cargo-ndk is required: cargo install cargo-ndk --version 3.5.4 --locked" >&2
@@ -23,8 +35,11 @@ mkdir -p "$out"
 cargo ndk \
   --manifest-path "$repo_root/packages/mobile-bridge/Cargo.toml" \
   --platform 26 \
-  --target arm64-v8a \
-  --target armeabi-v7a \
-  --target x86_64 \
+  "${targets[@]}" \
   --output-dir "$out" \
   build --release --locked --no-default-features "${conduit_p2p_features[@]}"
+
+# Gradle packages every folder here, so drop libraries left by an earlier, wider build.
+for abi in "${all_abis[@]}"; do
+  [[ " ${abis[*]} " == *" $abi "* ]] || rm -rf "${out:?}/$abi"
+done

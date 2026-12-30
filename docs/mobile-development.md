@@ -141,8 +141,23 @@ cd apps/mobile
 adb shell am start -n media.conduit.mobile/.MainActivity
 ```
 
-Android supports API 26 and newer. The debug build includes ARM64, 32-bit
-ARM, and x86_64 native libraries. Keep SDK paths in `local.properties`; do not
+With Nix, `nix develop .#android` provides JDK 17, Rust with the Android targets,
+and `cargo-ndk`, so you only install Android Studio, the SDK, and the NDK.
+
+The Rust libraries are built for three processor types. When you test on one
+device, build only the type it uses, which takes about a third of the time. Most
+emulators on a PC use `x86_64`, and phones and Apple silicon emulators use
+`arm64-v8a`:
+
+```sh
+CONDUIT_ANDROID_ABIS=x86_64 apps/mobile/scripts/build-rust-android.sh
+```
+
+The app then runs only on that type. Without the variable, the script builds all
+three, as CI and releases do.
+
+Android supports API 26 and newer. By default, the debug build includes
+ARM64, 32-bit ARM, and x86_64 native libraries. Keep SDK paths in `local.properties`; do not
 commit them.
 
 For an emulator connected to a development server on the host, use
