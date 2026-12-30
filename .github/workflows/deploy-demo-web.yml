@@ -3,6 +3,18 @@ name: Deploy demo web
 on:
   push:
     branches: [main]
+    # Everything the web app is built from.
+    paths:
+      - "apps/web/**"
+      - "packages/core/**"
+      - "packages/updates/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "vite.config.ts"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/deploy-demo-web.yml"
   workflow_dispatch:
 
 permissions:
