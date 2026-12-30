@@ -35,14 +35,53 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  p2p-changes:
+    name: P2P changes
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      affected: ${{ steps.p2p.outputs.affected }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      # Rust, and what makes the build without P2P differ from the one with it.
+      # The two builds share everything else, which the P2P one still compiles.
+      - uses: ./.github/actions/affected
+        id: p2p
+        with:
+          workflow: mobile-ios.yml
+          paths: |
+            .github/actions/affected
+            .github/workflows/mobile-ios.yml
+            Cargo.toml
+            Cargo.lock
+            packages/core
+            packages/mobile-bridge
+            packages/p2p
+            vendor
+            apps/mobile/*.gradle.kts
+            apps/mobile/iosApp/project.yml
+            apps/mobile/iosApp/ConduitMobileSpike/PlatformBridge.swift
+            apps/mobile/scripts/build-rust-ios.sh
+            :(icase)apps/mobile/*p2p*
+
   test:
     # The full suite runs with P2P on. The build without it only has to compile.
     name: Test iOS simulator build (P2P ${{ matrix.p2p }})
+    needs: p2p-changes
+    # Pull requests skip the job above, and if it fails both builds run.
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
-        # GitHub is short on Macs, so pull requests skip the build without P2P and main runs it.
-        p2p: ${{ fromJSON(github.event_name == 'pull_request' && '["1"]' || '["0", "1"]') }}
+        # GitHub is short on Macs, so only main runs the build without P2P, and only when needed.
+        p2p: >-
+          ${{ fromJSON((github.event_name == 'pull_request' || needs.p2p-changes.outputs.affected == 'false')
+          && '["1"]' || '["0", "1"]') }}
     env:
       CONDUIT_P2P: ${{ matrix.p2p }}
       CONDUIT_IOS_TARGETS: aarch64-apple-ios-sim

@@ -529,5 +529,6 @@ The example prints an emulator-accessible source URL. Supply it as the
 `p2pFixture` instrumentation argument to `media.conduit.mobile.P2pPlaybackTest`.
 That test exercises both Android players, seeks, pause/resume, policy shutdown,
 and cache cleanup. Android and iOS CI compile both build modes, but iOS pull
-requests only build with P2P on; the other mode runs after merging to `main`.
+requests only build with P2P on; the other mode runs after merging to `main`, and
+only when Rust or P2P files changed since iOS CI last passed there.
 iOS playback still needs verification on macOS and physical devices.

@@ -1,0 +1,52 @@
+name: Check for changes
+description: Tells whether a pull request, or main since the workflow last passed there, changes any of the given paths. Needs a checkout with fetch-depth 2.
+
+inputs:
+  workflow:
+    description: File name of the workflow whose last passing run on main to compare with
+    required: true
+  paths:
+    description: Git pathspecs, one per line
+    required: true
+
+outputs:
+  affected:
+    description: "'false' only when none of the paths have changed"
+    value: ${{ steps.diff.outputs.affected }}
+
+runs:
+  using: composite
+  steps:
+    - id: diff
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        WORKFLOW: ${{ inputs.workflow }}
+        PATHS: ${{ inputs.paths }}
+      # Any error counts as a change.
+      run: |
+        base=
+        case "$GITHUB_EVENT_NAME" in
+          # A pull request is checked out as a merge, whose first parent is its base.
+          pull_request) base=HEAD^1 ;;
+          # Comparing with the previous commit is not enough: a newer push cancels
+          # the run of an older one, so that commit may never have been checked.
+          push)
+            passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$WORKFLOW/runs?branch=main&event=push&status=success&per_page=1" \
+              --jq '.workflow_runs[0].head_sha // empty')" || passed=
+            if [ -n "$passed" ] && git fetch --quiet --depth=1 origin "$passed"; then
+              base="$passed"
+            fi
+            ;;
+        esac
+        paths=()
+        while IFS= read -r path; do
+          [ -z "$path" ] || paths+=("$path")
+        done <<< "$PATHS"
+        affected=true
+        # Without any paths, git would compare everything.
+        if [ -n "$base" ] && git diff --quiet "$base" HEAD -- "${paths[@]}"; then
+          affected=false
+          echo "None of the files that $GITHUB_JOB looks for have changed." >> "$GITHUB_STEP_SUMMARY"
+        fi
+        echo "affected=$affected" >> "$GITHUB_OUTPUT"
