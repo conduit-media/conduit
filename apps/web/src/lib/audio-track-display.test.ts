@@ -19,6 +19,8 @@ describe("audio track display", () => {
     ).toEqual({
       primary: "Dolby Digital (5.1(side), 48 kHz, 640 kbps, AC-3)",
       secondary: "Hungarian",
+      title: "Dolby Digital",
+      format: "5.1(side), 48 kHz, 640 kbps, AC-3",
     })
   })
 
@@ -36,6 +38,8 @@ describe("audio track display", () => {
     ).toEqual({
       primary: "English (7.1, TrueHD)",
       secondary: "English",
+      title: "English",
+      format: "7.1, TrueHD",
     })
   })
 
@@ -52,6 +56,8 @@ describe("audio track display", () => {
     ).toEqual({
       primary: "English (Stereo)",
       secondary: "English",
+      title: "English",
+      format: "Stereo",
     })
   })
 })

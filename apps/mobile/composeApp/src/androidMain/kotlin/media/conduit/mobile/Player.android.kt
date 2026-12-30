@@ -2,7 +2,6 @@ package media.conduit.mobile
 
 import media.conduit.mobile.tv.TvAudioDrawer
 import media.conduit.mobile.tv.TvSubtitleDrawer
-import media.conduit.mobile.tv.TvTrack
 import media.conduit.mobile.foundation.LocalScreenReader
 
 import android.app.Activity
@@ -24,8 +23,6 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -1036,7 +1033,7 @@ actual fun NativePlayer(
                     )
                 },
         )
-        if (showMobileChrome) FadingChrome(controlsVisible || playerPanelOpen, Modifier.fillMaxSize().dimBehindPlayerPanel(playerPanelOpen), FadeMillis) {
+        if (showMobileChrome) FadingChrome(controlsVisible && !playerPanelOpen, Modifier.fillMaxSize(), FadeMillis) {
             // Keep clearance until the bottom controls finish fading out.
             DisposableEffect(Unit) {
                 onDispose { bottomControlsHeight = 0 }
@@ -1190,7 +1187,7 @@ actual fun NativePlayer(
                                 if (hasEpisodes) add(episodes)
                                 add(speedControl)
                                 if (isTablet) add(resizeControl)
-                                add { PlayerBottomAction(Icons.Rounded.Info, "Stream info", false, onClick = onStreamInfo) }
+                                add { PlayerBottomAction(Icons.Rounded.Info, "Playback info", false, onClick = onStreamInfo) }
                                 if (onOpenExternally != null) {
                                     add { PlayerBottomAction(Icons.Rounded.OpenInNew, "Open in external player", false, onClick = onOpenExternally) }
                                 }
@@ -1260,6 +1257,7 @@ actual fun NativePlayer(
                                         onTrackChoice(subtitleChoice(enabled, language, label))
                                     },
                                     onAudioSelected = { track -> onTrackChoice(audioChoice(track.language, track.label)) },
+                                    subtitlesLoading = !subtitlesResolved,
                                     onDismiss = { trackPanel = null },
                                 )
                             }
@@ -1287,6 +1285,7 @@ actual fun NativePlayer(
                                     onTrackChoice(subtitleChoice(enabled, language, null))
                                 },
                                 onAudioSelected = { format -> onTrackChoice(audioChoice(format.language, format.label)) },
+                                subtitlesLoading = !subtitlesResolved,
                                 onDismiss = { trackPanel = null },
                             )
                         }
@@ -1294,18 +1293,12 @@ actual fun NativePlayer(
                 }
             }
             if (engineBridge == null) {
-                DialogFrame(
-                    label = if (type == C.TRACK_TYPE_AUDIO) "Audio tracks" else "Subtitles",
-                    onDismiss = { trackPanel = null },
-                    fullscreen = true,
-                    containerColor = Color.Transparent,
-                    content = trackPicker,
-                )
+                PlayerPanel(if (type == C.TRACK_TYPE_AUDIO) "Audio tracks" else "Subtitles", onDismiss = { trackPanel = null }) { trackPicker() }
             } else {
                 trackPicker()
             }
         }
-        if (syncByEarOpen) {
+        if (syncByEarOpen && !playerPanelOpen) {
             BackHandler { syncByEarOpen = false }
             SubtitleSyncByEarCard(
                 delayMs = subtitleDelayMs,
@@ -1524,11 +1517,11 @@ private fun BoxScope.PlayerTrackPanel(
     onBeforeSelection: () -> Unit,
     onSubtitleSelectionChanged: (String?, String?, Boolean) -> Unit,
     onAudioSelected: (Format) -> Unit,
+    subtitlesLoading: Boolean,
     onDismiss: () -> Unit,
 ) {
     val groups = tracks.groups.filter { it.type == type }
     val options = groups.flatMap { group -> (0 until group.length).map { index -> PlayerTrackOption(group, index) } }
-    val selectedOption = options.firstOrNull { it.group.isTrackSelected(it.index) }
     fun select(option: PlayerTrackOption, close: Boolean) {
         onBeforeSelection()
         if (type == C.TRACK_TYPE_TEXT) onSubtitleSelectionChanged(option.trackId, option.languageKey, true)
@@ -1540,33 +1533,34 @@ private fun BoxScope.PlayerTrackPanel(
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverridesOfType(type).setTrackTypeDisabled(type, true).build()
         onSubtitleSelectionChanged(null, null, false)
     }
-    if (LocalPlayerEngineBridge.current != null) {
-        if (type == C.TRACK_TYPE_AUDIO) {
-            TvAudioDrawer(
-                options.mapIndexed { index, option ->
-                    val display = androidAudioTrackDisplay(option.group.getTrackFormat(option.index), index)
-                    TvTrack(option.key, option.languageKey, option.languageName, display.primary, display.secondary, option.selected, option.supported) { select(option, false) }
-                },
-                onDismiss,
-            )
-        } else {
-            TvSubtitleDrawer(
-                options.map { option ->
-                    TvTrack(option.key, option.languageKey, option.languageName, option.variantName, null, option.selected, option.supported) { select(option, false) }
-                },
-                preferredLanguage = preferredSubtitleLanguage,
-                onOff = ::turnSubtitlesOff,
-            ) {
+    val onTv = LocalPlayerEngineBridge.current != null
+    if (type == C.TRACK_TYPE_TEXT) {
+        val subtitles = options.map { option ->
+            PlayerTrack(option.key, option.languageKey, option.languageName, option.variantName, null, option.selected, option.supported, option.external) { select(option, false) }
+        }
+        if (onTv) {
+            TvSubtitleDrawer(subtitles, preferredSubtitleLanguage, onOff = ::turnSubtitlesOff) {
                 SubtitleStyleControls(
                     subtitleStyle, onSubtitleStyleChanged, Modifier.verticalScroll(rememberScrollState()), contentColor = Color.White,
                     delayMs = subtitleDelayMs, onDelayChange = onSubtitleDelayChanged, onSyncByEar = onSyncByEar, onAutoSync = onAutoSync,
                 )
             }
+        } else {
+            PlayerSubtitlePanel(
+                subtitles, preferredSubtitleLanguage, subtitlesLoading, ::turnSubtitlesOff, subtitleStyle, onSubtitleStyleChanged,
+                subtitleDelayMs, onSubtitleDelayChanged, onSyncByEar, onAutoSync, onDismiss,
+            )
         }
         return
     }
-    if (type == C.TRACK_TYPE_TEXT) {
-        FullscreenSubtitlePanel(player, options, selectedOption, subtitleStyle, onSubtitleStyleChanged, subtitleDelayMs, onSubtitleDelayChanged, onSyncByEar, onAutoSync, onBeforeSelection, onSubtitleSelectionChanged, onDismiss)
+    if (onTv) {
+        TvAudioDrawer(
+            options.mapIndexed { index, option ->
+                val display = androidAudioTrackDisplay(option.group.getTrackFormat(option.index), index)
+                PlayerTrack(option.key, option.languageKey, option.languageName, display.primary, display.secondary, option.selected, option.supported) { select(option, false) }
+            },
+            onDismiss,
+        )
         return
     }
     PlayerAudioSheet(
@@ -1580,57 +1574,6 @@ private fun BoxScope.PlayerTrackPanel(
         },
         onDismiss = onDismiss,
     )
-}
-
-@Composable
-private fun BoxScope.FullscreenSubtitlePanel(
-    player: ExoPlayer,
-    options: List<PlayerTrackOption>,
-    selected: PlayerTrackOption?,
-    subtitleStyle: SubtitleStyle,
-    onSubtitleStyleChanged: (SubtitleStyle) -> Unit,
-    subtitleDelayMs: Long,
-    onSubtitleDelayChanged: (Long) -> Unit,
-    onSyncByEar: () -> Unit,
-    onAutoSync: suspend () -> SubtitleAutoSyncResult,
-    onBeforeSelection: () -> Unit,
-    onSubtitleSelectionChanged: (String?, String?, Boolean) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var language by remember(selected?.languageKey) { mutableStateOf(selected?.languageKey ?: options.firstOrNull { it.supported }?.languageKey) }
-    var selectedTrackKey by remember(selected?.key) { mutableStateOf(selected?.key) }
-    LaunchedEffect(selected?.key) { selectedTrackKey = selected?.key }
-    fun choose(option: PlayerTrackOption) { onBeforeSelection(); onSubtitleSelectionChanged(option.trackId, option.languageKey, true); language = option.languageKey; selectedTrackKey = option.key; player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).clearOverridesOfType(C.TRACK_TYPE_TEXT).addOverride(TrackSelectionOverride(option.group.mediaTrackGroup, option.index)).build() }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val translucent = LocalTranslucentTrackPanels.current
-        val expanded = !translucent && maxWidth >= 700.dp && maxHeight >= 500.dp
-        if (expanded) Box(Modifier.fillMaxSize().background(Color.Black.copy(.52f)).onTap(onDismiss))
-        Surface(
-            modifier = if (expanded) {
-                Modifier.align(Alignment.Center).fillMaxWidth(.9f).fillMaxHeight(.8f)
-                    .widthIn(max = 1_100.dp).heightIn(max = 760.dp).onTap(onDismiss)
-            } else Modifier.fillMaxSize(),
-            color = if (translucent) {
-                Color(0xFF0D0C22).copy(alpha = .45f)
-            } else {
-                OpaquePlayerPanelColor
-            },
-            shape = if (expanded) RoundedCornerShape(24.dp) else RoundedCornerShape(0.dp),
-            shadowElevation = if (expanded) 24.dp else 0.dp,
-        ) {
-          Column(Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Subtitles", Modifier.weight(1f).padding(start = 18.dp), color = Color.White, style = MaterialTheme.typography.titleLarge)
-                IconButton(onClick = onDismiss, modifier = Modifier.focusRing(CircleShape, Color.White)) { Icon(Icons.Rounded.Close, "Close", tint = Color.White, modifier = Modifier.size(30.dp)) }
-            }
-            Row(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 18.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(30.dp)) {
-                Column(Modifier.weight(1f)) { Text("Languages", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold); Spacer(Modifier.height(18.dp)); LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) { item { PlayerTrackRow("Disabled", selectedTrackKey == null) { selectedTrackKey = null; onSubtitleSelectionChanged(null, null, false); player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build() } }; options.distinctBy(PlayerTrackOption::languageKey).forEach { option -> item(option.languageKey) { PlayerTrackRow(option.languageName, selectedTrackKey != null && language == option.languageKey, option.supported) { val best = options.firstOrNull { it.languageKey == option.languageKey && it.supported } ?: option; choose(best) } } } } }
-                Column(Modifier.weight(1f)) { Text("Variants", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold); Spacer(Modifier.height(18.dp)); LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) { options.filter { it.languageKey == language }.forEach { option -> item(option.key) { PlayerTrackRow(option.variantName, option.key == selectedTrackKey, option.supported) { choose(option) } } } } }
-                Column(Modifier.weight(1f)) { Text("Subtitle settings", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold); Spacer(Modifier.height(18.dp)); SubtitleStyleControls(subtitleStyle, onSubtitleStyleChanged, Modifier.verticalScroll(rememberScrollState()), contentColor = Color.White, delayMs = subtitleDelayMs, onDelayChange = onSubtitleDelayChanged, onSyncByEar = onSyncByEar, onAutoSync = onAutoSync) }
-            }
-          }
-        }
-    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -1663,19 +1606,14 @@ private data class PlayerTrackOption(val group: Tracks.Group, val index: Int) {
     private val labelLanguage get() = format.label?.substringBefore('(')?.substringBefore('[')?.trim()?.lowercase()
     val languageKey get() = format.language?.takeIf { it.isNotBlank() }?.substringBefore('-') ?: when (labelLanguage) { "english" -> "en"; "spanish", "español" -> "es"; "german", "deutsch" -> "de"; "arabic", "العربية" -> "ar"; "japanese", "日本語" -> "ja"; "indonesian", "bahasa indonesia" -> "id"; "french", "français" -> "fr"; "italian", "italiano" -> "it"; "portuguese", "português" -> "pt"; else -> labelLanguage ?: "und" }
     val languageName get() = languageKey.takeUnless { it == "und" }?.let { java.util.Locale.forLanguageTag(it).displayLanguage.replaceFirstChar(Char::uppercase) } ?: format.label ?: "Unknown language"
+    /** Add-on subtitles are labelled "Language · Add-on" when they are loaded. */
+    val external get() = '·' in format.label.orEmpty()
     val variantName get(): String {
         val label = format.label?.trim().orEmpty()
-        if ('·' in label) return label.substringAfter('·').trim().ifBlank { "Add-on subtitle" }
+        if (external) return label.substringAfter('·').trim().ifBlank { "Add-on subtitle" }
         val normalizedLabel = label.substringBefore('(').trim().lowercase()
         val languageOnly = normalizedLabel in setOf("english", "spanish", "español", "german", "deutsch", "arabic", "japanese", "turkish", "zh", "chinese", "indonesian", "french", "italian", "portuguese")
         return if (label.isBlank() || languageOnly) "Embedded" else "$label · Embedded"
-    }
-}
-
-@Composable
-private fun PlayerTrackRow(label: String, selected: Boolean, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Surface(onClick = onClick, enabled = enabled, modifier = modifier.focusRing(RoundedCornerShape(14.dp), Color.White).initialFocus(selected), color = if (selected) MaterialTheme.colorScheme.primary.copy(.18f) else Color.White.copy(.06f), shape = RoundedCornerShape(14.dp), border = if (selected) androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null) {
-        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) { Text(label, color = Color.White.copy(if (enabled) 1f else .38f), modifier = Modifier.weight(1f)); if (selected) Icon(Icons.Rounded.CheckCircle, null, tint = MaterialTheme.colorScheme.primary) else if (!enabled) Icon(Icons.Rounded.Block, null, tint = Color.White.copy(.35f)) }
     }
 }
 

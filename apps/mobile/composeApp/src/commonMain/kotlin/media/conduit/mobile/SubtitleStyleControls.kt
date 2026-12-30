@@ -54,8 +54,8 @@ private val SubtitlePreviewHeight = 96.dp
 
 /**
  * Size, position, and outline controls shared by the Playback settings screen
- * and the in-player subtitle panels. The preview stands in for the video,
- * which the settings screen does not have and the phone panel covers. Players
+ * and the in-player subtitle panels. The preview stands in for the video, so
+ * [showPreview] is off where real captions stay in view. Players
  * pass [delayMs] to add the per-title delay control, [onSyncByEar] to offer
  * [SubtitleSyncByEarCard] beside it, and [onAutoSync] to offer auto sync
  * against embedded subtitles, whose delay this applies.
@@ -66,13 +66,14 @@ fun SubtitleStyleControls(
     onChange: (SubtitleStyle) -> Unit,
     modifier: Modifier = Modifier,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
+    showPreview: Boolean = true,
     delayMs: Long? = null,
     onDelayChange: (Long) -> Unit = {},
     onSyncByEar: (() -> Unit)? = null,
     onAutoSync: (suspend () -> SubtitleAutoSyncResult)? = null,
 ) {
     Column(modifier) {
-        SubtitleStylePreview(style)
+        if (showPreview) SubtitleStylePreview(style)
         SubtitleStepper(
             label = "Size",
             value = "${style.sizePercent}%",

@@ -10,16 +10,11 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.VideoLibrary
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.OpenInNew
@@ -497,7 +492,7 @@ actual fun NativePlayer(
             interactive = false,
         )
 
-        if (showChrome) FadingChrome(controlsVisible || playerPanelOpen, Modifier.fillMaxSize().dimBehindPlayerPanel(playerPanelOpen), FadeMillis) {
+        if (showChrome) FadingChrome(controlsVisible && !playerPanelOpen, Modifier.fillMaxSize(), FadeMillis) {
             // Keep clearance until the bottom controls finish fading out.
             DisposableEffect(Unit) {
                 onDispose { bottomControlsHeight = 0 }
@@ -696,7 +691,7 @@ actual fun NativePlayer(
                                 if (hasEpisodes) add(episodes)
                                 add(speedControl)
                                 if (isIpad) add(resizeControl)
-                                add { IosPlayerBottomAction(Icons.Rounded.Info, "Stream info", false, onClick = onStreamInfo) }
+                                add { IosPlayerBottomAction(Icons.Rounded.Info, "Playback info", false, onClick = onStreamInfo) }
                                 if (onOpenExternally != null) {
                                     add { IosPlayerBottomAction(Icons.Rounded.OpenInNew, "Open in external player", false, onClick = onOpenExternally) }
                                 }
@@ -722,54 +717,52 @@ actual fun NativePlayer(
         }
 
         trackPanel?.let { panel ->
-            DialogFrame(
-                label = if (panel == 1) "Subtitles" else "Audio tracks",
-                onDismiss = { trackPanel = null },
-                fullscreen = true,
-                containerColor = Color.Transparent,
-            ) {
-                Box(Modifier.fillMaxSize()) {
-                    if (panel == 1) {
-                        IosSubtitlePanel(
-                            tracks = subtitleTracks,
-                            preferredLanguage = preferredSubtitleLanguage,
-                            subtitleStyle = subtitleStyle,
-                            onSubtitleStyleChanged = onSubtitleStyleChanged,
-                            subtitleDelayMs = subtitleDelayMs,
-                            onSubtitleDelayChanged = onSubtitleDelayChanged,
-                            onSyncByEar = { trackPanel = null; syncByEarOpen = true },
-                            // Auto sync compares the selected add-on subtitle with the video's embedded subtitle timing.
-                            onAutoSync = {
-                                val selected = bridge.readSubtitleTracks().firstOrNull { it.selected && it.external }
-                                autoSyncSubtitle(url, requestHeaders, selected?.url)
-                            },
-                            onSelect = { trackId ->
-                                bridge.selectSubtitleTrack(trackId)
-                                val track = subtitleTracks.firstOrNull { it.id == trackId }
-                                onTrackChoice(subtitleChoice(track != null, track?.language, track?.label))
-                                subtitleTracks = subtitleTracks.map { track ->
-                                    track.copy(selected = track.id == trackId)
-                                }
-                            },
-                            onDismiss = { trackPanel = null },
-                        )
-                    } else {
-                        IosPlayerTrackPanel(
-                            tracks = audioTracks,
-                            selectedId = audioTracks.firstOrNull { it.selected }?.id,
-                            onSelect = { trackId ->
-                                bridge.selectAudioTrack(trackId)
-                                audioTracks.firstOrNull { it.id == trackId }?.let { onTrackChoice(audioChoice(it.language, it.label)) }
-                                trackPanel = null
-                            },
-                            onDismiss = { trackPanel = null },
-                        )
+            PlayerPanel(if (panel == 1) "Subtitles" else "Audio tracks", onDismiss = { trackPanel = null }) {
+                if (panel == 1) {
+                    fun select(trackId: Int) {
+                        bridge.selectSubtitleTrack(trackId)
+                        val track = subtitleTracks.firstOrNull { it.id == trackId }
+                        onTrackChoice(subtitleChoice(track != null, track?.language, track?.label))
+                        subtitleTracks = subtitleTracks.map { it.copy(selected = it.id == trackId) }
                     }
+                    PlayerSubtitlePanel(
+                        tracks = subtitleTracks.map { track ->
+                            PlayerTrack(
+                                track.id.toString(), track.languageKey, track.languageName, track.variantName,
+                                selected = track.selected, external = track.external,
+                            ) { select(track.id) }
+                        },
+                        preferredLanguage = iosPreferredLanguageCode(preferredSubtitleLanguage),
+                        loading = !subtitlesResolved,
+                        onOff = { select(-1) },
+                        style = subtitleStyle,
+                        onStyleChange = onSubtitleStyleChanged,
+                        delayMs = subtitleDelayMs,
+                        onDelayChange = onSubtitleDelayChanged,
+                        onSyncByEar = { trackPanel = null; syncByEarOpen = true },
+                        // Auto sync compares the selected add-on subtitle with the video's embedded subtitle timing.
+                        onAutoSync = {
+                            val selected = bridge.readSubtitleTracks().firstOrNull { it.selected && it.external }
+                            autoSyncSubtitle(url, requestHeaders, selected?.url)
+                        },
+                        onDismiss = { trackPanel = null },
+                    )
+                } else {
+                    PlayerAudioSheet(
+                        tracks = audioTracks.map { track ->
+                            AudioSheetTrack(track.audioDisplay(), track.selected, enabled = true) {
+                                bridge.selectAudioTrack(track.id)
+                                onTrackChoice(audioChoice(track.language, track.label))
+                                trackPanel = null
+                            }
+                        },
+                        onDismiss = { trackPanel = null },
+                    )
                 }
             }
         }
 
-        if (syncByEarOpen) {
+        if (syncByEarOpen && !playerPanelOpen) {
             SubtitleSyncByEarCard(
                 delayMs = subtitleDelayMs,
                 onDelayChange = onSubtitleDelayChanged,
@@ -879,26 +872,6 @@ private fun IosPlayerBottomAction(
     }
 }
 
-@Composable
-private fun BoxScope.IosPlayerTrackPanel(
-    tracks: List<IosTrack>,
-    selectedId: Int?,
-    onSelect: (Int) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    PlayerAudioSheet(
-        tracks = tracks.map { track ->
-            AudioSheetTrack(
-                display = track.audioDisplay(),
-                selected = track.id == selectedId,
-                enabled = true,
-                onSelect = { onSelect(track.id) },
-            )
-        },
-        onDismiss = onDismiss,
-    )
-}
-
 private fun IosTrack.audioDisplay(): AudioTrackDisplay = audioTrackDisplay(
     AudioTrackDisplayInfo(
         title = label,
@@ -912,133 +885,6 @@ private fun IosTrack.audioDisplay(): AudioTrackDisplay = audioTrackDisplay(
     ),
     fallback = "Audio $id",
 )
-
-@Composable
-private fun BoxScope.IosSubtitlePanel(
-    tracks: List<IosTrack>,
-    preferredLanguage: String,
-    subtitleStyle: SubtitleStyle,
-    onSubtitleStyleChanged: (SubtitleStyle) -> Unit,
-    subtitleDelayMs: Long,
-    onSubtitleDelayChanged: (Long) -> Unit,
-    onSyncByEar: () -> Unit,
-    onAutoSync: suspend () -> SubtitleAutoSyncResult,
-    onSelect: (Int) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val orderedTracks = remember(tracks) {
-        tracks.sortedWith(compareBy<IosTrack> { it.external }.thenBy { it.variantName.lowercase() })
-    }
-    val preferredKey = remember(preferredLanguage) { iosPreferredLanguageCode(preferredLanguage).ifBlank { "und" } }
-    val languageGroups = remember(orderedTracks, preferredKey) {
-        orderedTracks
-            .groupBy { it.languageKey }
-            .toList()
-            .sortedWith(
-                compareBy<Pair<String, List<IosTrack>>> { if (it.first == preferredKey) 0 else 1 }
-                    .thenBy { if (it.first == "und") 1 else 0 }
-                    .thenBy { it.second.first().languageName },
-            )
-    }
-    val reportedSelectedId = tracks.firstOrNull { it.selected }?.id
-    var selectedTrackId by remember(reportedSelectedId) { mutableStateOf(reportedSelectedId) }
-    var language by remember(reportedSelectedId, languageGroups) {
-        mutableStateOf(
-            tracks.firstOrNull { it.id == reportedSelectedId }?.languageKey
-                ?: languageGroups.firstOrNull()?.first,
-        )
-    }
-    LaunchedEffect(reportedSelectedId) {
-        selectedTrackId = reportedSelectedId
-        tracks.firstOrNull { it.id == reportedSelectedId }?.let { language = it.languageKey }
-    }
-
-    fun choose(track: IosTrack) {
-        language = track.languageKey
-        selectedTrackId = track.id
-        onSelect(track.id)
-    }
-
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val translucent = LocalTranslucentTrackPanels.current
-        val expanded = !translucent && maxWidth >= 700.dp && maxHeight >= 500.dp
-        if (expanded) {
-            Box(
-                Modifier.fillMaxSize().background(Color.Black.copy(alpha = .52f))
-                    .clickable(onClick = onDismiss),
-            )
-        }
-        Surface(
-            modifier = if (expanded) {
-                Modifier.align(Alignment.Center).fillMaxWidth(.9f).fillMaxHeight(.8f)
-                    .widthIn(max = 1_100.dp).heightIn(max = 760.dp)
-                    .onTap(onDismiss)
-            } else {
-                Modifier.fillMaxSize()
-            },
-            color = if (translucent) OpaquePlayerPanelColor.copy(alpha = .45f) else OpaquePlayerPanelColor,
-            shape = if (expanded) RoundedCornerShape(24.dp) else RoundedCornerShape(0.dp),
-            shadowElevation = if (expanded) 24.dp else 0.dp,
-        ) {
-          Column(Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Subtitles", Modifier.weight(1f).padding(start = 18.dp), color = Color.White, style = MaterialTheme.typography.titleLarge)
-                IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, "Close", tint = Color.White, modifier = Modifier.size(30.dp)) }
-            }
-            Row(
-                Modifier.fillMaxWidth().weight(1f).padding(horizontal = 18.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(30.dp),
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Languages", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(18.dp))
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item {
-                            IosPlayerTrackRow("Disabled", selectedTrackId == null) {
-                                selectedTrackId = null
-                                onSelect(-1)
-                            }
-                        }
-                        languageGroups.forEach { (code, variants) ->
-                            item(code) {
-                                IosPlayerTrackRow(
-                                    variants.first().languageName,
-                                    selectedTrackId != null && language == code,
-                                ) { choose(variants.first()) }
-                            }
-                        }
-                    }
-                }
-                Column(Modifier.weight(1f)) {
-                    Text("Variants", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(18.dp))
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        orderedTracks.filter { it.languageKey == language }.forEach { track ->
-                            item(track.id) {
-                                IosPlayerTrackRow(track.variantName, selectedTrackId == track.id) { choose(track) }
-                            }
-                        }
-                    }
-                }
-                Column(Modifier.weight(1f)) {
-                    Text("Subtitle settings", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(18.dp))
-                    SubtitleStyleControls(
-                        style = subtitleStyle,
-                        onChange = onSubtitleStyleChanged,
-                        modifier = Modifier.verticalScroll(rememberScrollState()),
-                        contentColor = Color.White,
-                        delayMs = subtitleDelayMs,
-                        onDelayChange = onSubtitleDelayChanged,
-                        onSyncByEar = onSyncByEar,
-                        onAutoSync = onAutoSync,
-                    )
-                }
-            }
-          }
-        }
-    }
-}
 
 private val IosTrack.languageKey: String
     get() = iosSubtitleLanguageKey(language, label)
@@ -1064,23 +910,6 @@ private fun iosSubtitleLanguageKey(language: String, label: String): String =
 /** Language a stored preference asks for on this device; blank when it names none. */
 private fun iosPreferredLanguageCode(preference: String): String =
     preferredLanguageCode(preference, NSLocale.currentLocale.languageCode).orEmpty()
-
-@Composable
-private fun IosPlayerTrackRow(label: String, selected: Boolean, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = .18f) else Color.White.copy(alpha = .05f),
-        shape = RoundedCornerShape(12.dp),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(label, color = Color.White, modifier = Modifier.weight(1f))
-            if (selected) Icon(Icons.Rounded.Check, "Selected", tint = MaterialTheme.colorScheme.primary)
-        }
-    }
-}
 
 private fun formatPlayerTime(milliseconds: Long): String {
     val totalSeconds = (milliseconds / 1_000).coerceAtLeast(0)

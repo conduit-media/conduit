@@ -111,8 +111,12 @@ pub struct AudioTrackInfo {
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct AudioTrackDisplay {
+    /// The title with its format in parentheses, for one-line labels.
     pub primary: String,
+    /// The language.
     pub secondary: String,
+    pub title: String,
+    pub format: String,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -189,17 +193,20 @@ pub fn audio_track_display(info: &AudioTrackInfo, fallback: &str) -> AudioTrackD
             technical.push(value);
         }
     }
+    let format = technical.join(", ");
     AudioTrackDisplay {
-        primary: if technical.is_empty() {
+        primary: if format.is_empty() {
             base.to_owned()
         } else {
-            format!("{base} ({})", technical.join(", "))
+            format!("{base} ({format})")
         },
         secondary: if language.is_empty() {
             "Unknown language".into()
         } else {
             language.to_owned()
         },
+        title: base.to_owned(),
+        format,
     }
 }
 
@@ -580,6 +587,7 @@ fn audio_codec_name(codec: Option<&str>) -> Option<String> {
             "dts-hd" | "dts-hd-ma" => "DTS-HD",
             "dts" => "DTS",
             "aac" | "mp4a-latm" => "AAC",
+            value if value.starts_with("mp4a.40") => "AAC",
             "opus" => "Opus",
             "vorbis" => "Vorbis",
             "flac" => "FLAC",
@@ -676,5 +684,25 @@ mod tests {
             "Dolby Digital (5.1(side), 48 kHz, 640 kbps, AC-3)"
         );
         assert_eq!(display.secondary, "Hungarian");
+        assert_eq!(display.title, "Dolby Digital");
+        assert_eq!(display.format, "5.1(side), 48 kHz, 640 kbps, AC-3");
+    }
+
+    #[test]
+    fn keeps_parentheses_in_an_audio_title_out_of_the_format() {
+        let display = audio_track_display(
+            &AudioTrackInfo {
+                title: "English (Commentary)".into(),
+                language_name: "English".into(),
+                codec: Some("mp4a.40.2".into()),
+                channels: None,
+                channel_count: Some(2),
+                sample_rate: None,
+                bitrate: None,
+            },
+            "Audio 1",
+        );
+        assert_eq!(display.title, "English (Commentary)");
+        assert_eq!(display.format, "Stereo, AAC");
     }
 }
