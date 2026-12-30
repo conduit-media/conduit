@@ -2361,6 +2361,7 @@ private fun BoxScope.PlaybackSessionHost(
         // race on the Next path.
         CompositionLocalProvider(
             LocalPlayerEngineBridge provides engineBridge.takeIf { tv != null },
+            LocalTranslucentPlayerPanels provides preferences.translucentPlayerPanels,
             LocalAppPlayerPanelOpen provides appPlayerPanelOpen,
         ) {
         NativePlayer(
@@ -2467,16 +2468,18 @@ private fun BoxScope.PlaybackSessionHost(
         } else if ((fullScreen && miniMotion.fillsScreen) || pipHandoffVisible) {
             val compactInsets = compactPlayerLandscapeInsets(preferences.compactPlayerControls && !pipHandoffVisible)
             if (streamInfoOpen) {
-                PlayerStreamInfoDialog(
-                    request, session.playback, snapshot,
-                    onShowDetails = onShowDetails.takeIf { request.mediaItem != null }?.let { showDetails ->
-                        {
-                            streamInfoVisible = false
-                            showDetails()
-                        }
-                    },
-                    onDismiss = { streamInfoVisible = false },
-                )
+                CompositionLocalProvider(LocalTranslucentPlayerPanels provides preferences.translucentPlayerPanels) {
+                    PlayerStreamInfoDialog(
+                        request, session.playback, snapshot,
+                        onShowDetails = onShowDetails.takeIf { request.mediaItem != null }?.let { showDetails ->
+                            {
+                                streamInfoVisible = false
+                                showDetails()
+                            }
+                        },
+                        onDismiss = { streamInfoVisible = false },
+                    )
+                }
             }
             if (playbackTransition != null || (initialPlaybackLoad && !presentPlaybackError)) {
                 PlayerOpeningOverlay(

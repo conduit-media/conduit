@@ -4586,6 +4586,7 @@ internal fun PlaybackSettingsScreen(platform: PlatformInfo, preferences: DeviceP
             SettingsToggle("Auto-pick streams for Next", "Choose sources for Next and queued items", preferences.autoSelectNextStreams) { update(preferences.copy(autoSelectNextStreams = it)) }
         }
         SettingsGroup("Controls") {
+            SettingsToggle("Translucent player panels", "Show the video behind Audio, Subtitles, and Playback info", preferences.translucentPlayerPanels) { update(preferences.copy(translucentPlayerPanels = it)) }
             SettingsToggle("Compact player controls", "Keep track controls in an expandable strip", preferences.compactPlayerControls) { update(preferences.copy(compactPlayerControls = it)) }
             SettingsToggle("Skip intro and credits", "Show skip buttons when timestamps exist", preferences.skipSegments) { update(preferences.copy(skipSegments = it)) }
             if (isIpad) {

@@ -133,7 +133,8 @@ internal fun PlayerSubtitlePanel(
                     onChange = onStyleChange,
                     modifier = Modifier.swallowTaps().verticalScroll(rememberScrollState()),
                     contentColor = Color.White,
-                    showPreview = false,
+                    // A solid panel covers the real captions.
+                    showPreview = !LocalTranslucentPlayerPanels.current,
                     delayMs = delayMs,
                     onDelayChange = onDelayChange,
                     onSyncByEar = onSyncByEar,
