@@ -32,6 +32,7 @@ internal data class MpvPlaybackSnapshot(
     val trackRevision: Int,
     val playbackSpeed: Float,
     val bufferedPositionMs: Long = 0,
+    val streamDetails: PlaybackStreamDetails? = null,
 )
 
 internal data class MpvTrack(
@@ -483,15 +484,18 @@ internal class ConduitMpvView(
     fun applySubtitleStyle(style: SubtitleStyle, controlsClearance: Float) {
         val requiredOffset = ceil(controlsClearance * 100f).toInt()
         val position = minOf(MpvDefaultSubtitlePosition - style.offsetPercent, 100 - requiredOffset).coerceAtLeast(0)
-        if (lastSubtitleStyle == style && lastSubtitlePosition == position) return
+        val styleChanged = lastSubtitleStyle != style
+        if (!styleChanged && lastSubtitlePosition == position) return
         lastSubtitleStyle = style
         lastSubtitlePosition = position
         enqueueNative {
-            val outlineSize = defaultSubtitleOutlineSize
-                ?: (mpv.getPropertyDouble("sub-outline-size") ?: 3.0).also { defaultSubtitleOutlineSize = it }
-            mpv.setPropertyDouble("sub-scale", style.scale.toDouble())
+            if (styleChanged) {
+                val outlineSize = defaultSubtitleOutlineSize
+                    ?: (mpv.getPropertyDouble("sub-outline-size") ?: 3.0).also { defaultSubtitleOutlineSize = it }
+                mpv.setPropertyDouble("sub-scale", style.scale.toDouble())
+                mpv.setPropertyDouble("sub-outline-size", if (style.outline) outlineSize else 0.0)
+            }
             mpv.setPropertyInt("sub-pos", position)
-            mpv.setPropertyDouble("sub-outline-size", if (style.outline) outlineSize else 0.0)
         }
     }
 
@@ -719,7 +723,7 @@ internal class ConduitMpvView(
     fun snapshot(): MpvPlaybackSnapshot = cachedSnapshot
 
     /** Schedules a non-blocking state refresh and returns the latest cached snapshot. */
-    fun refreshSnapshot(): MpvPlaybackSnapshot {
+    fun refreshSnapshot(includeStreamDetails: Boolean = false): MpvPlaybackSnapshot {
         val shouldQueueRefresh = synchronized(nativeLock) {
             if (destroyed || !mpv.isInitialized || snapshotRefreshQueued) {
                 false
@@ -733,7 +737,7 @@ internal class ConduitMpvView(
                 synchronized(nativeLock) {
                     try {
                         if (destroyed || !mpv.isInitialized) return@synchronized
-                        refreshSnapshotNative()
+                        refreshSnapshotNative(includeStreamDetails)
                     } finally {
                         snapshotRefreshQueued = false
                     }
@@ -743,7 +747,7 @@ internal class ConduitMpvView(
         return cachedSnapshot
     }
 
-    private fun refreshSnapshotNative() {
+    private fun refreshSnapshotNative(includeStreamDetails: Boolean) {
         val snapshot = runCatching {
             if (trackCacheRefreshRequested) refreshTrackCacheNative()
             applyPendingSubtitleSelectionNative()
@@ -794,6 +798,19 @@ internal class ConduitMpvView(
                 trackRevision = trackRevision,
                 playbackSpeed = speed,
                 bufferedPositionMs = mpv.getPropertyDouble("demuxer-cache-time").toMillis(),
+                streamDetails = if (includeStreamDetails && loaded) {
+                    val audio = cachedTracks["audio"]?.firstOrNull(MpvTrack::selected)
+                    val subtitle = cachedTracks["sub"]?.firstOrNull(MpvTrack::selected)
+                    PlaybackStreamDetails(
+                        videoCodec = mpv.getPropertyString("video-codec"),
+                        frameRate = mpv.getPropertyDouble("container-fps"),
+                        videoBitrate = mpv.getPropertyDouble("video-bitrate")?.toLong(),
+                        audio = audio?.let { playbackTrackName(it.label, it.language) },
+                        audioCodec = mpv.getPropertyString("audio-codec-name"),
+                        audioChannels = mpv.getPropertyInt("audio-params/channel-count"),
+                        subtitle = subtitle?.let { playbackTrackName(it.label, it.language) },
+                    )
+                } else null,
             )
         }.getOrElse {
             cachedSnapshot.copy(

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -42,6 +43,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+
+internal val OpaquePlayerPanelColor = Color(0xFF0D0C12)
 
 /** A small window over the page: a title, a [message] or [content], and up to two buttons of the same size. */
 @Composable
@@ -77,22 +80,34 @@ internal fun DialogFrame(
     label: String,
     onDismiss: () -> Unit,
     maxWidth: Dp = 400.dp,
+    fullscreen: Boolean = false,
+    containerColor: Color = MaterialTheme.colorScheme.background,
     content: @Composable () -> Unit,
 ) {
     val window = LocalWindowInfo.current.containerSize
     val (width, height) = with(LocalDensity.current) { window.width.toDp() to window.height.toDp() }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    val frame: @Composable () -> Unit = {
         // Sized rather than padded, because a press on padding would count as inside.
+        val bounds = if (fullscreen) Modifier.fillMaxSize().onTap(onDismiss)
+        else Modifier.width(minOf(width - 48.dp, maxWidth)).heightIn(max = height - 48.dp)
         Surface(
-            Modifier.dismissKeyboardOnOutsideTouch().width(minOf(width - 48.dp, maxWidth)).heightIn(max = height - 48.dp).semantics { paneTitle = label },
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.background,
+            bounds.dismissKeyboardOnOutsideTouch().semantics { paneTitle = label },
+            shape = RoundedCornerShape(if (fullscreen) 0.dp else 16.dp),
+            color = containerColor,
             contentColor = MaterialTheme.colorScheme.onSurface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            border = if (fullscreen) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             content = content,
         )
     }
+    if (fullscreen) {
+        FullscreenPlayerDialog(onDismiss, frame)
+    } else {
+        Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false), content = frame)
+    }
 }
+
+@Composable
+internal expect fun FullscreenPlayerDialog(onDismiss: () -> Unit, content: @Composable () -> Unit)
 
 /** Buttons that share the width, or go below each other when the text is large. */
 @Composable

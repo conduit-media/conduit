@@ -138,4 +138,15 @@ data class PlaybackState(
     val engine: NativePlaybackEngine = NativePlaybackEngine.Media3,
     val fallbackReason: String? = null,
     val bufferedPositionMs: Long = 0,
+    @kotlinx.serialization.Transient val streamDetails: PlaybackStreamDetails? = null,
+)
+
+data class PlaybackStreamDetails(
+    val videoCodec: String? = null,
+    val frameRate: Double? = null,
+    val videoBitrate: Long? = null,
+    val audio: String? = null,
+    val audioCodec: String? = null,
+    val audioChannels: Int? = null,
+    val subtitle: String? = null,
 )

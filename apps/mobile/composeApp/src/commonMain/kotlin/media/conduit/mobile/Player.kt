@@ -4,6 +4,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.Modifier
 import kotlinx.coroutines.Job
@@ -180,13 +181,21 @@ expect fun NativePlayer(
     onEpisodes: () -> Unit = {},
     onSources: () -> Unit = {},
     onStreamInfo: () -> Unit = {},
+    streamInfoOpen: Boolean = false,
     onOpenExternally: (() -> Unit)? = null,
     onControlsVisibilityChanged: (Boolean) -> Unit = {},
     onOverlayVisibilityChanged: (Boolean) -> Unit = {},
     onTemporarySpeedChanged: (Boolean) -> Unit = {},
+    onSpeedSelected: (Float) -> Unit = {},
     onSystemPipChanged: (Boolean) -> Unit = {},
     onSystemPipAvailabilityChanged: (Boolean) -> Unit = {},
     interactiveResize: Boolean = false,
     modifier: Modifier = Modifier,
     onState: (PlaybackState) -> Unit,
 )
+
+internal fun Float.trimSpeed(): String =
+    if (this % 1f == 0f) toInt().toString() else toString()
+
+internal fun Modifier.dimBehindPlayerPanel(panelOpen: Boolean): Modifier =
+    if (panelOpen) graphicsLayer(alpha = .20f) else this
