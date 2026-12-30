@@ -1954,7 +1954,6 @@ private fun DestinationContent(
     }
 }
 
-internal val LocalTranslucentTrackPanels = staticCompositionLocalOf { false }
 internal val LocalAppPlayerPanelOpen = staticCompositionLocalOf { false }
 
 @Composable
@@ -2362,7 +2361,7 @@ private fun BoxScope.PlaybackSessionHost(
         // race on the Next path.
         CompositionLocalProvider(
             LocalPlayerEngineBridge provides engineBridge.takeIf { tv != null },
-            LocalTranslucentTrackPanels provides preferences.translucentTrackPanels,
+            LocalTranslucentPlayerPanels provides preferences.translucentPlayerPanels,
             LocalAppPlayerPanelOpen provides appPlayerPanelOpen,
         ) {
         NativePlayer(
@@ -2469,17 +2468,18 @@ private fun BoxScope.PlaybackSessionHost(
         } else if ((fullScreen && miniMotion.fillsScreen) || pipHandoffVisible) {
             val compactInsets = compactPlayerLandscapeInsets(preferences.compactPlayerControls && !pipHandoffVisible)
             if (streamInfoOpen) {
-                PlayerStreamInfoDialog(
-                    request, session.playback, snapshot,
-                    translucent = preferences.translucentPlaybackInfo,
-                    onShowDetails = onShowDetails.takeIf { request.mediaItem != null }?.let { showDetails ->
-                        {
-                            streamInfoVisible = false
-                            showDetails()
-                        }
-                    },
-                    onDismiss = { streamInfoVisible = false },
-                )
+                CompositionLocalProvider(LocalTranslucentPlayerPanels provides preferences.translucentPlayerPanels) {
+                    PlayerStreamInfoDialog(
+                        request, session.playback, snapshot,
+                        onShowDetails = onShowDetails.takeIf { request.mediaItem != null }?.let { showDetails ->
+                            {
+                                streamInfoVisible = false
+                                showDetails()
+                            }
+                        },
+                        onDismiss = { streamInfoVisible = false },
+                    )
+                }
             }
             if (playbackTransition != null || (initialPlaybackLoad && !presentPlaybackError)) {
                 PlayerOpeningOverlay(
@@ -2494,8 +2494,8 @@ private fun BoxScope.PlaybackSessionHost(
                 PlayerBufferingOverlay(Modifier.matchParentSize())
             }
             FadingChrome(
-                playbackTransition != null || controlsVisible || appPlayerPanelOpen || playerOverlayVisible || pipHandoffVisible,
-                Modifier.align(Alignment.TopStart).dimBehindPlayerPanel(appPlayerPanelOpen || playerOverlayVisible),
+                playbackTransition != null || (controlsVisible && !appPlayerPanelOpen && !playerOverlayVisible) || pipHandoffVisible,
+                Modifier.align(Alignment.TopStart),
                 FadeMillis,
             ) {
                 Row(
@@ -2528,6 +2528,8 @@ private fun BoxScope.PlaybackSessionHost(
                                 title = media.name,
                                 episode = playerEpisodeLabel(request),
                                 wide = compactInsets != null,
+                                // The compact row already has an info button, for the stream.
+                                showIcon = !preferences.compactPlayerControls,
                                 onClick = onShowDetails,
                             )
                         } else {
@@ -2639,7 +2641,7 @@ private fun BoxScope.PlaybackSessionHost(
             } else {
                 0.dp
             }
-            if (!streamInfoOpen && upNextVisible) {
+            if (!streamInfoOpen && !playerOverlayVisible && upNextVisible) {
                 Surface(
                     Modifier
                         .align(Alignment.BottomEnd)
@@ -2996,7 +2998,7 @@ private fun BoxScope.PlayerQueueToast(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun PlayerDetailsButton(title: String, episode: String?, wide: Boolean, onClick: () -> Unit) {
+private fun PlayerDetailsButton(title: String, episode: String?, wide: Boolean, showIcon: Boolean, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .then(if (wide) Modifier else Modifier.widthIn(max = 248.dp))
@@ -3026,7 +3028,7 @@ private fun PlayerDetailsButton(title: String, episode: String?, wide: Boolean, 
                 )
             }
         }
-        Icon(Icons.Outlined.Info, null, Modifier.size(18.dp), tint = Color.White)
+        if (showIcon) Icon(Icons.Outlined.Info, null, Modifier.size(18.dp), tint = Color.White)
     }
 }
 

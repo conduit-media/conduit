@@ -27,6 +27,17 @@ class DevicePreferencesTest {
     }
 
     @Test
+    fun playerPanelsAreTranslucentUnlessTurnedOff() {
+        val store = MemorySettingsStore()
+        // The old per-panel setting was saved as off without anyone choosing it.
+        store.put("preferences.v1.translucent-track-panels", "false")
+        val repository = DevicePreferencesRepository(store)
+        assertTrue(repository.load().translucentPlayerPanels)
+        repository.save(repository.load().copy(translucentPlayerPanels = false))
+        assertFalse(repository.load().translucentPlayerPanels)
+    }
+
+    @Test
     fun audioMixingIsOptInAndPersistsOnThisDevice() {
         val store = MemorySettingsStore()
         val repository = DevicePreferencesRepository(store)

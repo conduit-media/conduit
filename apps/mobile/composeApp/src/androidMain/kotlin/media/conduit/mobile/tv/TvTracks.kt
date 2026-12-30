@@ -40,20 +40,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import media.conduit.mobile.LocalInitialFocus
+import media.conduit.mobile.PlayerTrack
+import media.conduit.mobile.firstPlayable
 import media.conduit.mobile.initialFocus
 import media.conduit.mobile.requestFocusWhenReady
-
-/** One audio or subtitle track, from whichever engine is playing. */
-internal class TvTrack(
-    val key: String,
-    val languageKey: String,
-    val languageName: String,
-    val name: String,
-    val detail: String? = null,
-    val selected: Boolean,
-    val supported: Boolean = true,
-    val onSelect: () -> Unit,
-)
+import media.conduit.mobile.subtitleLanguages
 
 /** The right-side drawer every player panel uses, so the video stays in view. */
 @Composable
@@ -77,7 +68,7 @@ private fun TvDrawerTitle(text: String) {
 }
 
 @Composable
-internal fun BoxScope.TvAudioDrawer(tracks: List<TvTrack>, onDismiss: () -> Unit) = TvDrawer {
+internal fun BoxScope.TvAudioDrawer(tracks: List<PlayerTrack>, onDismiss: () -> Unit) = TvDrawer {
     TvDrawerTitle("Audio")
     if (tracks.isEmpty()) Text("Loading audio tracks…", color = TvColors.Muted, modifier = Modifier.padding(8.dp))
     TvTrackList(tracks) { track -> track.onSelect(); onDismiss() }
@@ -85,7 +76,7 @@ internal fun BoxScope.TvAudioDrawer(tracks: List<TvTrack>, onDismiss: () -> Unit
 
 /** Languages across the top, that language's subtitles below, and [style] on its own page. */
 @Composable
-internal fun BoxScope.TvSubtitleDrawer(tracks: List<TvTrack>, preferredLanguage: String?, onOff: () -> Unit, style: @Composable () -> Unit) {
+internal fun BoxScope.TvSubtitleDrawer(tracks: List<PlayerTrack>, preferredLanguage: String?, onOff: () -> Unit, style: @Composable () -> Unit) {
     var styleOpen by remember { mutableStateOf(false) }
     val pageStart = LocalInitialFocus.current
     var pageChanged by remember { mutableStateOf(false) }
@@ -99,12 +90,8 @@ internal fun BoxScope.TvSubtitleDrawer(tracks: List<TvTrack>, preferredLanguage:
             return@TvDrawer
         }
         TvDrawerTitle("Subtitles")
-        val languages = remember(tracks) {
-            tracks.groupBy(TvTrack::languageKey).toList().sortedWith(
-                compareBy({ it.first != preferredLanguage }, { it.first == "und" }, { it.second.first().languageName }),
-            )
-        }
-        val selected = tracks.firstOrNull(TvTrack::selected)
+        val languages = remember(tracks) { subtitleLanguages(tracks, preferredLanguage) }
+        val selected = tracks.firstOrNull(PlayerTrack::selected)
         val shown = languages.firstOrNull { it.first == selected?.languageKey }?.second.orEmpty()
         val open = remember { FocusRequester() }
         // Up from the list goes to the open language, not to whichever one is nearest.
@@ -121,7 +108,7 @@ internal fun BoxScope.TvSubtitleDrawer(tracks: List<TvTrack>, preferredLanguage:
                 TvChip(
                     "${choices.first().languageName}  ${choices.size}",
                     selected = key == selected?.languageKey,
-                    onClick = { (choices.firstOrNull(TvTrack::supported) ?: choices.first()).onSelect() },
+                    onClick = { choices.firstPlayable().onSelect() },
                     modifier = if (key == selected?.languageKey) Modifier.focusRequester(open) else Modifier,
                 )
             }
@@ -138,24 +125,24 @@ internal fun BoxScope.TvSubtitleDrawer(tracks: List<TvTrack>, preferredLanguage:
 }
 
 /** An add-on often returns several files for a language under one name, so those are numbered to tell them apart. */
-internal fun numberRepeatedNames(tracks: List<TvTrack>): List<TvTrack> {
-    val counts = tracks.groupingBy(TvTrack::name).eachCount()
+internal fun numberRepeatedNames(tracks: List<PlayerTrack>): List<PlayerTrack> {
+    val counts = tracks.groupingBy(PlayerTrack::name).eachCount()
     val seen = mutableMapOf<String, Int>()
     return tracks.map { track ->
         if (counts.getValue(track.name) == 1) return@map track
         val number = seen.merge(track.name, 1, Int::plus)
-        with(track) { TvTrack(key, languageKey, languageName, "$name  ·  $number", detail, selected, supported, onSelect) }
+        track.copy(name = "${track.name}  ·  $number")
     }
 }
 
 @Composable
-private fun TvTrackList(tracks: List<TvTrack>, onSelect: (TvTrack) -> Unit) {
+private fun TvTrackList(tracks: List<PlayerTrack>, onSelect: (PlayerTrack) -> Unit) {
     LazyColumn(
-        state = rememberLazyListState(tracks.indexOfFirst(TvTrack::selected).coerceAtLeast(0)),
+        state = rememberLazyListState(tracks.indexOfFirst(PlayerTrack::selected).coerceAtLeast(0)),
         verticalArrangement = Arrangement.spacedBy(4.dp),
         contentPadding = PaddingValues(bottom = 8.dp),
     ) {
-        items(tracks, key = TvTrack::key) { track ->
+        items(tracks, key = PlayerTrack::key) { track ->
             TvFocusable(
                 onClick = { onSelect(track) },
                 enabled = track.supported,

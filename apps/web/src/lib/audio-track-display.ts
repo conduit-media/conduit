@@ -5,6 +5,8 @@ import { trackLanguageName } from "./track-display"
 export interface AudioTrackDisplay {
   primary: string
   secondary: string
+  title: string
+  format: string
 }
 
 /** What a track list knows about an audio track; mpv fills it all, browsers and the web engine less. */

@@ -54,8 +54,8 @@ private val SubtitlePreviewHeight = 96.dp
 
 /**
  * Size, position, and outline controls shared by the Playback settings screen
- * and the in-player subtitle panels. The preview stands in for the video,
- * which the settings screen does not have and the phone panel covers. Players
+ * and the in-player subtitle panels. The preview stands in for real captions,
+ * which are missing, dimmed, or between lines wherever these show. Players
  * pass [delayMs] to add the per-title delay control, [onSyncByEar] to offer
  * [SubtitleSyncByEarCard] beside it, and [onAutoSync] to offer auto sync
  * against embedded subtitles, whose delay this applies.

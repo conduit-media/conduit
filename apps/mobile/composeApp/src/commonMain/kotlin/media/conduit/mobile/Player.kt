@@ -4,7 +4,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.Modifier
 import kotlinx.coroutines.Job
@@ -196,6 +195,3 @@ expect fun NativePlayer(
 
 internal fun Float.trimSpeed(): String =
     if (this % 1f == 0f) toInt().toString() else toString()
-
-internal fun Modifier.dimBehindPlayerPanel(panelOpen: Boolean): Modifier =
-    if (panelOpen) graphicsLayer(alpha = .20f) else this

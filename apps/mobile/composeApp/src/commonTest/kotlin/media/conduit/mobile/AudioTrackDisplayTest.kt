@@ -10,6 +10,8 @@ class AudioTrackDisplayTest {
             AudioTrackDisplay(
                 primary = "Dolby Digital (5.1(side), 48 kHz, 640 kbps, AC-3)",
                 secondary = "Hungarian",
+                title = "Dolby Digital",
+                format = "5.1(side), 48 kHz, 640 kbps, AC-3",
             ),
             audioTrackDisplay(
                 AudioTrackDisplayInfo(
@@ -30,7 +32,7 @@ class AudioTrackDisplayTest {
     @Test
     fun appendsCodecToLanguageOnlyTitle() {
         assertEquals(
-            AudioTrackDisplay(primary = "English (7.1, TrueHD)", secondary = "English"),
+            AudioTrackDisplay(primary = "English (7.1, TrueHD)", secondary = "English", title = "English", format = "7.1, TrueHD"),
             audioTrackDisplay(
                 AudioTrackDisplayInfo(
                     title = "English",
@@ -50,6 +52,8 @@ class AudioTrackDisplayTest {
             AudioTrackDisplay(
                 primary = "Tamil (Stereo, 48 kHz, 320 kbps, AC-3)",
                 secondary = "Tamil",
+                title = "Tamil",
+                format = "Stereo, 48 kHz, 320 kbps, AC-3",
             ),
             audioTrackDisplay(
                 AudioTrackDisplayInfo(
