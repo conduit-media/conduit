@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto"
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql"
 import { eq } from "drizzle-orm"
 import { migrate } from "drizzle-orm/node-postgres/migrator"
 import Fastify, { type FastifyInstance } from "fastify"
@@ -18,6 +17,7 @@ import {
 import type { RouteContext } from "./route-modules/context.js"
 import { registerCollectionRoutes } from "./route-modules/collection-routes.js"
 import { registerProfileRoutes } from "./route-modules/profile-routes.js"
+import { createTestDatabase } from "./test/database.js"
 
 vi.mock("./route-modules/helpers.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./route-modules/helpers.js")>()),
@@ -30,13 +30,13 @@ const householdId = "00000000-0000-4000-8000-000000000012"
 const addonEncryptionKey = randomBytes(32)
 
 describe("profile routes", () => {
-  let container: StartedPostgreSqlContainer
+  let databaseUrl: string
   let database: ReturnType<typeof createDatabase>
   let app: FastifyInstance
 
   beforeAll(async () => {
-    container = await new PostgreSqlContainer("postgres:16-alpine").start()
-    database = createDatabase(container.getConnectionUri())
+    databaseUrl = await createTestDatabase()
+    database = createDatabase(databaseUrl)
     await migrate(database.db, { migrationsFolder: "./drizzle" })
     await database.db.insert(households).values({ id: householdId, name: "Test" })
     await database.db.insert(profiles).values({ id: profileId, householdId, name: "Main" })
@@ -54,7 +54,6 @@ describe("profile routes", () => {
   afterAll(async () => {
     await app?.close()
     await database?.pool.end()
-    await container?.stop()
   })
 
   it("additive import fills gaps without overwriting newer local data", async () => {

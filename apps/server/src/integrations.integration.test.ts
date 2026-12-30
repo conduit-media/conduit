@@ -1,4 +1,3 @@
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql"
 import { and, eq } from "drizzle-orm"
 import { migrate } from "drizzle-orm/node-postgres/migrator"
 import Fastify, { type FastifyInstance } from "fastify"
@@ -20,6 +19,7 @@ import { IntegrationSync } from "./integrations/service.js"
 import type { RouteContext } from "./route-modules/context.js"
 import { registerIntegrationRoutes } from "./route-modules/integration-routes.js"
 import { registerProgressSyncRoutes } from "./route-modules/progress-sync-routes.js"
+import { createTestDatabase } from "./test/database.js"
 
 vi.mock("./route-modules/helpers.js", async (original) => ({
   ...(await original<typeof import("./route-modules/helpers.js")>()),
@@ -67,15 +67,15 @@ function fakeProvider() {
 }
 
 describe("tracking service sync", () => {
-  let container: StartedPostgreSqlContainer
+  let databaseUrl: string
   let database: ReturnType<typeof createDatabase>
   let provider: ReturnType<typeof fakeProvider>
   let sync: IntegrationSync
   let app: FastifyInstance
 
   beforeAll(async () => {
-    container = await new PostgreSqlContainer("postgres:16-alpine").start()
-    database = createDatabase(container.getConnectionUri())
+    databaseUrl = await createTestDatabase()
+    database = createDatabase(databaseUrl)
     await migrate(database.db, { migrationsFolder: "./drizzle" })
     await database.db.insert(households).values({ id: householdId, name: "Test" })
     await database.db.insert(profiles).values({ id: profileId, householdId, name: "Test" })
@@ -112,7 +112,6 @@ describe("tracking service sync", () => {
     await app?.close()
     sync?.stop()
     await database?.pool.end()
-    await container?.stop()
   })
 
   async function connect(credentials: Credentials = { token: "access" }) {

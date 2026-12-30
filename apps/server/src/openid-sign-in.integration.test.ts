@@ -1,6 +1,5 @@
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql"
 import { migrate } from "drizzle-orm/node-postgres/migrator"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { buildApp } from "./app.js"
@@ -8,9 +7,10 @@ import { encryptSecret } from "./crypto.js"
 import { createDatabase } from "./db/index.js"
 import { desktopAuthRequests, instanceSettings } from "./db/schema.js"
 import { TV_AUTH_CALLBACK } from "./tv-auth.js"
+import { createTestDatabase } from "./test/database.js"
 
 describe("custom OpenID sign-in", () => {
-  let container: StartedPostgreSqlContainer
+  let databaseUrl: string
   let database: ReturnType<typeof createDatabase>
   let app: Awaited<ReturnType<typeof buildApp>>
   let provider: Server
@@ -32,8 +32,8 @@ describe("custom OpenID sign-in", () => {
     await new Promise<void>((resolve) => provider.listen(0, "127.0.0.1", resolve))
     issuer = `http://127.0.0.1:${(provider.address() as AddressInfo).port}`
 
-    container = await new PostgreSqlContainer("postgres:16-alpine").start()
-    database = createDatabase(container.getConnectionUri())
+    databaseUrl = await createTestDatabase()
+    database = createDatabase(databaseUrl)
     await migrate(database.db, { migrationsFolder: "./drizzle" })
     const addonEncryptionKey = Buffer.alloc(32)
     await database.db.update(instanceSettings).set({
@@ -45,7 +45,7 @@ describe("custom OpenID sign-in", () => {
     })
     app = await buildApp(
       {
-        databaseUrl: container.getConnectionUri(),
+        databaseUrl,
         authSecret: "openid-sign-in-integration-secret-32-characters",
         authUrl: "http://localhost:3000",
         webOrigin: "http://localhost:5173",
@@ -61,7 +61,6 @@ describe("custom OpenID sign-in", () => {
   afterAll(async () => {
     await app?.close()
     await database?.pool.end()
-    await container?.stop()
     provider?.close()
   })
 

@@ -161,10 +161,10 @@ pnpm --filter @conduit/server build
 pnpm --filter @conduit/web build
 ```
 
-Run the relevant subset for a focused change. Server integration tests use
-Testcontainers to start their own disposable PostgreSQL containers, so Docker
-must be running and your user must be able to access it. They do not use your
-development database. Web tests require the generated `packages/core/pkg`
+Run the relevant subset for a focused change. Server integration tests
+(`*.integration.test.ts`) use Testcontainers to start one disposable PostgreSQL
+container, so Docker must be running and your user must be able to access it. They
+do not use your development database, and the other server tests need no Docker. Web tests require the generated `packages/core/pkg`
 output from `pnpm core:build`.
 
 Root task commands use a POSIX shell, so use Nix or a suitable Linux/WSL

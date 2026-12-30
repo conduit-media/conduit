@@ -1,4 +1,3 @@
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql"
 import { migrate } from "drizzle-orm/node-postgres/migrator"
 import Fastify from "fastify"
 import { gzipSync } from "node:zlib"
@@ -10,6 +9,7 @@ import type { RouteContext } from "./route-modules/context.js"
 import { registerMetadataRoutes } from "./route-modules/metadata-routes.js"
 import { findLists, listTitles } from "./tmdb-lists.js"
 import { Tmdb, type MediaKey } from "./tmdb.js"
+import { createTestDatabase } from "./test/database.js"
 
 vi.mock("./route-modules/helpers.js", () => ({ requireUser: async () => ({ id: "owner" }) }))
 
@@ -50,14 +50,14 @@ function releases(countries: Record<string, Array<[type: number, certification: 
 }
 
 describe("TMDB", () => {
-  let container: StartedPostgreSqlContainer
+  let databaseUrl: string
   let database: ReturnType<typeof createDatabase>
   let fake: FakeTmdb
   let tmdb: Tmdb
 
   beforeAll(async () => {
-    container = await new PostgreSqlContainer("postgres:16-alpine").start()
-    database = createDatabase(container.getConnectionUri())
+    databaseUrl = await createTestDatabase()
+    database = createDatabase(databaseUrl)
     await migrate(database.db, { migrationsFolder: "./drizzle" })
   }, 120_000)
 
@@ -70,7 +70,6 @@ describe("TMDB", () => {
 
   afterAll(async () => {
     await database?.pool.end()
-    await container?.stop()
   })
 
   const expire = (daysAgo: number) =>
