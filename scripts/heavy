@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Runs a command once no other checkout on this machine is running a heavy one.
+#   scripts/heavy ./gradlew :composeApp:assembleDebug
+set -euo pipefail
+[[ $# -gt 0 ]] || { echo "usage: scripts/heavy COMMAND [ARGUMENT...]" >&2; exit 2; }
+
+# A command that already holds the lock must not wait for itself. macOS has no flock.
+if [[ -n "${CONDUIT_HEAVY:-}" ]] || ! command -v flock >/dev/null; then
+  exec "$@"
+fi
+
+lock="${XDG_RUNTIME_DIR:-/tmp}/conduit-heavy.lock"
+flock --nonblock "$lock" true || echo "Waiting for another heavy command to finish..." >&2
+# --close keeps a Gradle daemon started by the command from holding the lock.
+exec flock --close "$lock" env CONDUIT_HEAVY=1 "$@"
