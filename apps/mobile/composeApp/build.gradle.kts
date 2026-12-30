@@ -182,5 +182,9 @@ val buildHostRustBridge by tasks.registering(Exec::class) {
 
 tasks.withType<Test>().configureEach {
     dependsOn(buildHostRustBridge)
+    // Without this, Gradle would reuse old test results after a change in Rust.
+    inputs.files(fileTree(rustHostDirectory.resolve("debug")) { include("libconduit_mobile.*") })
+        .withPropertyName("rustBridge")
+        .withPathSensitivity(PathSensitivity.NAME_ONLY)
     jvmArgs("-Djava.library.path=${rustHostDirectory.resolve("debug").absolutePath}")
 }
