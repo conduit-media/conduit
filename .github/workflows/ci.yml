@@ -59,8 +59,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
-      - uses: ./.github/actions/desktop-affected
+      - uses: ./.github/actions/affected
         id: desktop
+        with:
+          workflow: ci.yml
+          paths: |
+            .github/actions
+            .github/workflows/ci.yml
+            Cargo.toml
+            apps/desktop-gpui
+            apps/desktop/icons
+            apps/desktop/scripts
+            packages/core
 
   # Has its own workspace, so the checks above do not cover it.
   # When nothing affects it, the steps are skipped instead of the job, because the
