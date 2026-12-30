@@ -30,14 +30,14 @@
     "@conduit/updates": "workspace:*"
   },
   "devDependencies": {
-    "@testcontainers/postgresql": "12.2.3",
+    "@testcontainers/postgresql": "12.2.4",
     "@types/node": "26.6.12",
     "@types/pg": "8.23.1",
     "@types/ws": "8.18.2",
     "drizzle-kit": "0.31.11",
     "tsx": "4.23.16",
     "typescript": "7.1.2",
-    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4001",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000",
     "vitest": "5.1.2"
   },
   "files": [
