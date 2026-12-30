@@ -9,7 +9,7 @@ overrides:
   vite: npm:@voidzero-dev/vite-plus-core@8.4.5000
   "fast-uri@>=3.0.0 <3.1.9": 3.1.9
   "fast-uri@>=4.0.0 <4.2.3": 4.2.3
-  "@grpc/grpc-js@>=1.14.0 <1.14.5": 1.14.5
+  "@grpc/grpc-js@>=1.14.0 <1.14.6": 1.14.7
   "nanoid@<3.3.17": 3.3.17
   "esbuild@<0.25.0": 0.25.12
   "source-map-js@<1.2.2": 1.2.2
