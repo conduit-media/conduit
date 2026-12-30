@@ -30,7 +30,7 @@
     "@conduit/updates": "workspace:*"
   },
   "devDependencies": {
-    "@testcontainers/postgresql": "12.2.3",
+    "@testcontainers/postgresql": "12.2.4",
     "@types/node": "26.6.12",
     "@types/pg": "8.23.1",
     "@types/ws": "8.18.2",
