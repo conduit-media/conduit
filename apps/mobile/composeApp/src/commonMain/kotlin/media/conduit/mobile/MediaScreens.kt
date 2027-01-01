@@ -468,6 +468,7 @@ internal sealed interface MobileBrowseTarget {
 
 @Composable
 internal fun SearchDiscoverScreen(
+    separateLive: Boolean = false,
     addons: List<InstalledAddonSummary>,
     collections: List<MediaCollection>?,
     api: ConduitApi,
@@ -482,7 +483,9 @@ internal fun SearchDiscoverScreen(
     gridState: androidx.compose.foundation.lazy.grid.LazyGridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState(),
     modifier: Modifier = Modifier,
 ) {
-    val catalogs = remember(addons, collections) { discoverCatalogs(addons.withCollections(collections)) }
+    val catalogs = remember(addons, collections, separateLive) {
+        discoverCatalogs(addons.withCollections(collections)).filterNot { separateLive && isLiveType(it.type) }
+    }
     val resolved = remember(catalogs, selection) { resolveDiscoverSelection(catalogs, selection) }
     val types = resolved.types
     val type = resolved.type
@@ -670,7 +673,7 @@ internal fun SearchDiscoverScreen(
 }
 
 @Composable
-private fun CompactFilterMenu(
+internal fun CompactFilterMenu(
     value: String,
     options: List<Pair<String, String>>,
     selectedKey: String? = null,
@@ -735,7 +738,7 @@ private fun CompactFilterMenu(
 private val GlassPillShape = RoundedCornerShape(20.dp)
 private val GlassMenuFill = Color(0xF2242428)
 
-private fun Modifier.glassPill(): Modifier = this
+internal fun Modifier.glassPill(): Modifier = this
     .shadow(10.dp, GlassPillShape)
     .clip(GlassPillShape)
     .background(GlassFill)
@@ -1041,7 +1044,7 @@ internal fun MediaDetailsScreen(
     }
     val detailsSeasonListState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val titles = LocalTitlePreloader.current
+    val titles = LocalTitlePreloader.current.takeIf { item.liveAddonId == null }
     val uriHandler = LocalUriHandler.current
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     var actionTarget by remember(item.id) { mutableStateOf<MediaActionTarget?>(null) }
@@ -1199,6 +1202,7 @@ internal fun MediaDetailsScreen(
     }
 
     suspend fun loadPlaybackProgressFor(videoId: String): ProgressSummary? {
+        if (isLiveType(item.type)) return null
         progressForVideoId(videoId)?.let { return it }
         val activeProfile = profile ?: return null
         return withTimeoutOrNull(TARGET_PROGRESS_TIMEOUT_MS) {
@@ -1366,7 +1370,7 @@ internal fun MediaDetailsScreen(
             streamsLoading = false
             val pickerVideo = video ?: meta?.videos?.firstOrNull { it.id == videoId }
                 ?: VideoItem(videoId, title = meta?.name ?: item.name)
-            openPlayerStreamPicker(pickerVideo, movie = item.type == "movie")
+            openPlayerStreamPicker(pickerVideo, movie = item.type == "movie" || isLiveType(item.type))
             return
         }
         val requestJob = scope.launch(start = CoroutineStart.LAZY) {
@@ -1445,7 +1449,9 @@ internal fun MediaDetailsScreen(
                             autoResumeStage = AutoResumeStage.Starting
                             playing = choice.stream
                         } else {
-                            streamsError = if (choices.isEmpty()) {
+                            streamsError = if (isLiveType(item.type) && choices.isNotEmpty()) {
+                                null
+                            } else if (choices.isEmpty()) {
                                 "No sources were returned. Choose another source below."
                             } else {
                                 "Saved source unavailable. Choose another source below."
@@ -1455,7 +1461,7 @@ internal fun MediaDetailsScreen(
                                 streamPageOpen = false
                                 openPlayerStreamPicker(
                                     pickerVideo,
-                                    movie = item.type == "movie",
+                                    movie = item.type == "movie" || isLiveType(item.type),
                                     resumePositionMs = playbackStartPosition(targetProgress),
                                     // Recovery searches every add-on, not only the remembered one.
                                     addonId = null,
@@ -1489,7 +1495,7 @@ internal fun MediaDetailsScreen(
                             streamPageOpen = false
                             openPlayerStreamPicker(
                                 pickerVideo,
-                                movie = item.type == "movie",
+                                movie = item.type == "movie" || isLiveType(item.type),
                                 resumePositionMs = playbackStartPosition(targetProgress),
                                 // Recovery searches every add-on, not only the remembered one.
                                 addonId = null,
@@ -1602,6 +1608,12 @@ internal fun MediaDetailsScreen(
             identity.mediaId == item.id && identity.videoId == targetVideoId
         } == true
         if (ownsTargetPlayback) return@LaunchedEffect
+        if (isLiveType(item.type) && openMode == MediaOpenMode.AutoResume) {
+            if (autoResumeAttemptedKey == "live:$targetVideoId") return@LaunchedEffect
+            autoResumeAttemptedKey = "live:$targetVideoId"
+            requestStreams(null, autoPlaySavedSource = true, streamBackToHome = true, videoIdOverride = targetVideoId)
+            return@LaunchedEffect
+        }
         if (openMode == MediaOpenMode.Queue) {
             if (preferences.autoSelectNextStreams) {
                 if (autoResumeAttemptedKey == "queue:$targetVideoId") return@LaunchedEffect
@@ -1789,7 +1801,7 @@ internal fun MediaDetailsScreen(
             openSources = {
                 openPlayerStreamPicker(
                     selectedVideo ?: VideoItem(playingVideoId, title = meta?.name ?: item.name),
-                    movie = item.type == "movie",
+                    movie = item.type == "movie" || isLiveType(item.type),
                 )
             },
             playQueueItem = onPlayQueueItem,
@@ -4495,13 +4507,15 @@ private fun HomeRowsSettingsScreen(
     var renaming by remember { mutableStateOf<HomeRow?>(null) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val dirty = homeRowSettings(rows, saved) != homeRowSettings(savedRows, saved)
+    var liveTv by remember(profile?.id, profile?.liveTv) { mutableStateOf(profile?.liveTv) }
+    val dirty = liveTv != profile?.liveTv || homeRowSettings(rows, saved) != homeRowSettings(savedRows, saved)
     fun move(index: Int, offset: Int) {
         rows = rows.toMutableList().apply { add(index + offset, removeAt(index)) }
     }
     val shown = rows.count { it.enabled }
 
     SettingsPage("Home rows", onBack, modifier) {
+        liveTv?.let { SettingsToggle("Show Live TV", "Move live catalogs into a separate tab", it) { value -> liveTv = value } }
         SettingsGroup("Home rows", divided = false) {
             // The buttons go below the count when the text is large.
             FlowRow(Modifier.fillMaxWidth().padding(vertical = 4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
@@ -4534,7 +4548,7 @@ private fun HomeRowsSettingsScreen(
                 scope.launch {
                     saving = true
                     error = null
-                    runCatching { api.updateHomeRows(endpoint.baseUrl, account.session.token, profileId, homeRowSettings(rows, saved)) }
+                    runCatching { api.updateHomeRows(endpoint.baseUrl, account.session.token, profileId, homeRowSettings(rows, saved), liveTv) }
                         .onSuccess { onProfilesChanged(null) }
                         .onFailure { error = it.message ?: "Unable to save home rows" }
                     saving = false
@@ -5280,7 +5294,7 @@ private fun AddonManagerScreen(
         if (!linked) {
             item { AddonSectionLabel("Add add-on") }
             item { Surface(color = SettingsGroupColor, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                ConduitField(manifestUrl, { manifestUrl = it }, "Manifest URL", Modifier.fillMaxWidth(), placeholder = "https://…/manifest.json", showLabel = false)
+                ConduitField(manifestUrl, { manifestUrl = it }, "Add-on or M3U playlist URL", Modifier.fillMaxWidth(), placeholder = "Add-on or M3U playlist URL", showLabel = false)
                 ConduitButton(
                     DialogAction(if (busy) "Verifying…" else "Install add-on", enabled = !busy && normalizeManifestUrl(manifestUrl).isNotBlank()) {
                         val url = normalizeManifestUrl(manifestUrl)

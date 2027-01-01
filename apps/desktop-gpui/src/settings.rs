@@ -66,6 +66,7 @@ pub enum SettingsEvent {
     Open(String),
     /// The open profile's rows on Home changed.
     HomeRows(Vec<HomeRowSetting>),
+    LiveTv(bool),
     /// The open profile's collections changed.
     Collections(Vec<Collection>),
     AddOns,
@@ -216,6 +217,8 @@ pub struct SettingsPage {
     dragging: Option<&'static str>,
     /// Hides the note that a change was saved.
     saved: Option<Task<()>>,
+    saving_live: bool,
+    live_error: Option<SharedString>,
     scroll: ScrollHandle,
     /// That of the sidebar.
     entries: ScrollHandle,
@@ -250,6 +253,8 @@ impl SettingsPage {
             search,
             dragging: None,
             saved: None,
+            saving_live: false,
+            live_error: None,
             scroll: ScrollHandle::new(),
             entries: ScrollHandle::new(),
         };
@@ -558,7 +563,50 @@ impl SettingsPage {
         .rounded(px(15.))
         .on_press(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::AddOns)))
         .child(icon("chevron-right", px(17.)).text_color(theme::zinc_500()));
-        let sources = titled("Sources", [addons]);
+        let live = self.profile.live_tv.map(|enabled| {
+            div()
+                .id("live-tv")
+                .p(px(20.))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(20.))
+                .cursor_pointer()
+                .child(labeled(
+                    "Show Live TV",
+                    "Move live catalogs into a separate tab.",
+                    4.,
+                ))
+                .child(theme::switch(enabled))
+                .on_press(cx.listener(move |this, _, _, cx| {
+                    if this.saving_live {
+                        return;
+                    }
+                    this.saving_live = true;
+                    let api = this.api.clone();
+                    let id = this.profile.id.clone();
+                    let page = cx.entity();
+                    cx.spawn(async move |_, cx| {
+                        let result = api
+                            .update_profile(&id, serde_json::json!({"liveTv":!enabled}))
+                            .await;
+                        page.update(cx, |this, cx| {
+                            this.saving_live = false;
+                            this.live_error = result
+                                .err()
+                                .map(|_| "Could not save Live TV settings.".into());
+                            if this.live_error.is_none() {
+                                Arc::make_mut(&mut this.profile).live_tv = Some(!enabled);
+                                cx.emit(SettingsEvent::LiveTv(!enabled));
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                }))
+        });
+        let sources = titled("Sources", live.into_iter().chain([addons]))
+            .children(self.live_error.as_ref().map(problem));
         let collections = collections.clone().map(|own| div().mb(px(GAP)).child(own));
         let rows = div().children(collections).child(rows.clone());
         columns(wide, sources, rows)

@@ -12,7 +12,7 @@ use crate::playback::{
 };
 use crate::ratings::is_allowed;
 use crate::subtitle_sync::{align_subtitle, subtitle_starts, subtitle_timeline, ByteRange};
-use crate::{AddonManifest, ExtraArg, ResourceRequest};
+use crate::{playlist, AddonManifest, ExtraArg, ResourceRequest};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -34,6 +34,18 @@ enum DomainAction {
         manifest_url: String,
         resource: String,
         media_type: String,
+        id: String,
+        #[serde(default)]
+        extras: Vec<ExtraArg>,
+    },
+    LoadPlaylist {
+        url: String,
+        text: String,
+    },
+    /// Null when the playlist has to be loaded first.
+    PlaylistResource {
+        url: String,
+        resource: String,
         id: String,
         #[serde(default)]
         extras: Vec<ExtraArg>,
@@ -190,6 +202,15 @@ pub fn evaluate_json(json: &str) -> String {
         .url(&manifest_url)
         .map(|url| value_response(url.to_string()))
         .unwrap_or_else(|error| error_response("invalid_resource_request", error)),
+        DomainAction::LoadPlaylist { url, text } => playlist::load(&url, &text)
+            .map(value_response)
+            .unwrap_or_else(|error| error_response("invalid_playlist", error)),
+        DomainAction::PlaylistResource {
+            url,
+            resource,
+            id,
+            extras,
+        } => value_response(playlist::resource(&url, &resource, &id, &extras)),
         DomainAction::PlaybackSource { addon_id, stream } => {
             value_response(playback_source(addon_id, &stream))
         }

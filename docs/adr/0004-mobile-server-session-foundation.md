@@ -21,9 +21,9 @@ exchange, and authenticated `/v1/bootstrap` contracts.
 Use a shared Ktor client with pinned 3.5.1 dependencies and native OkHttp and
 Darwin engines. A connection is persisted only after both health and
 authentication discovery succeed. Requests have bounded connection, socket,
-and total timeouts. Android permits cleartext only for `localhost`, `127.0.0.1`,
-and the emulator host alias `10.0.2.2`; every other configured origin requires
-HTTPS.
+and total timeouts. A server on another network
+requires HTTPS, which the app checks when it is entered. The platforms permit
+cleartext, because many live TV playlists and channels have nothing else.
 
 Bearer sessions are represented by a server origin, opaque token, and expiry.
 The session vault returns a token only for the exact selected origin. Changing

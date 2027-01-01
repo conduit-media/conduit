@@ -62,11 +62,11 @@ internal class HomeScreenCache(
         result.value?.let { save(SavedHome(it.catalogs, pictures)) }
     }
 
-    suspend fun load(api: ConduitApi, addons: List<InstalledAddonSummary>, homeRows: List<HomeRowSetting>) {
+    suspend fun load(api: ConduitApi, addons: List<InstalledAddonSummary>, homeRows: List<HomeRowSetting>, separateLive: Boolean = false) {
         loading.value = true
         catalogError.value = null
         try {
-            api.loadHomeCatalogs(addons, homeRows, result.value?.catalogs.orEmpty()).collect { result.value = it }
+            api.loadHomeCatalogs(addons, homeRows, result.value?.catalogs.orEmpty(), separateLive).collect { result.value = it }
             // A row that fails is left out quietly. Only a Home with no rows at all says so.
             val home = result.value
             if (home != null && home.failedRequests > 0 && home.catalogs.all { it.items.isEmpty() }) {
@@ -99,6 +99,7 @@ internal fun HomeScreen(
     cache: HomeScreenCache = remember { HomeScreenCache() },
     modifier: Modifier = Modifier,
     active: Boolean = true,
+    separateLive: Boolean = false,
 ) {
     val result by cache.result
     val loading by cache.loading
@@ -108,9 +109,9 @@ internal fun HomeScreen(
 
     var reloads by remember { mutableIntStateOf(0) }
     // A key change cancels the previous load, so an older, slower load never replaces newer rows.
-    LaunchedEffect(sync.snapshot?.profileId, sync.snapshot?.addons, homeRows, collections, reloads) {
+    LaunchedEffect(sync.snapshot?.profileId, sync.snapshot?.addons, homeRows, collections, reloads, separateLive) {
         val addons = sync.snapshot?.addons ?: return@LaunchedEffect
-        cache.load(api, addons.withCollections(collections), homeRows)
+        cache.load(api, addons.withCollections(collections), homeRows, separateLive)
     }
 
     val continueWatching = rememberVisibleContinueWatching(sync.snapshot, metadataCache, active, sync.offline, cache)

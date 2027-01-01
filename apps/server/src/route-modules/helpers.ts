@@ -16,7 +16,7 @@ import {
   libraryItems,
   watchProgress,
 } from "../db/schema.js"
-import { parseTrustedHttpUrl } from "../url-security.js"
+import { parseAddonUrl } from "../url-security.js"
 import type { SessionUser } from "./context.js"
 
 export async function requireUser(
@@ -152,6 +152,8 @@ export function toProfileSummary(profile: typeof profiles.$inferSelect, househol
     usesPrimaryAddons: profile.addonSourceProfileId !== null,
     avatarColor: profile.avatarColor,
     avatarUrl: profile.avatarUrl,
+    liveTv: profile.liveTv,
+    liveFavorites: profile.liveFavorites,
     homeRows: profile.homeRows,
     collections: profile.collections,
     ratingLimit: ratingLimit(profile),
@@ -181,7 +183,7 @@ function profileLock(profile: typeof profiles.$inferSelect, household: Household
 }
 
 export function normalizeManifestUrl(value: string): string {
-  const url = parseTrustedHttpUrl(value, "manifest URL")
+  const url = parseAddonUrl(value, "manifest URL")
   url.hash = ""
   return url.toString()
 }

@@ -32,6 +32,7 @@ mod input;
 mod languages;
 mod library;
 mod library_page;
+mod live;
 mod media_session;
 mod memory;
 mod menu;
@@ -93,6 +94,7 @@ use home::Home;
 use household::{HouseholdEvent, HouseholdSetup};
 use library::Library;
 use library_page::{LibraryEvent, LibraryPage};
+use live::{Live, LiveEvent};
 use party::{Media, Party, PartyEvent};
 use party_dialog::PartyDialog;
 use pin::{LockEvent, LockScreen};
@@ -169,6 +171,7 @@ enum Section {
     /// All of Continue Watching, which Home leads to.
     Continue(Entity<ContinuePage>),
     Discover,
+    Live(Entity<Live>),
     Library(Entity<LibraryPage>),
     Calendar(Entity<Calendar>),
     Addons(Entity<AddonsPage>),
@@ -177,9 +180,10 @@ enum Section {
 }
 
 /// The sidebar's entries: icon and label.
-const SECTIONS: [(&str, &str); 7] = [
+const SECTIONS: [(&str, &str); 8] = [
     ("house", "Home"),
     ("compass", "Discover"),
+    ("monitor-play", "Live TV"),
     ("library", "Library"),
     ("calendar-days", "Calendar"),
     ("puzzle", "Add-ons"),
@@ -187,10 +191,11 @@ const SECTIONS: [(&str, &str); 7] = [
     ("settings", "Settings"),
 ];
 /// Places in `SECTIONS` that other pages open.
+const LIVE: usize = 2;
 const DISCOVER: usize = 1;
-const ADDONS: usize = 4;
-const UPDATES: usize = 5;
-const SETTINGS: usize = 6;
+const ADDONS: usize = 5;
+const UPDATES: usize = 6;
+const SETTINGS: usize = 7;
 
 impl Section {
     /// Its place in `SECTIONS`.
@@ -198,8 +203,9 @@ impl Section {
         match self {
             Self::Home | Self::Continue(_) => 0,
             Self::Discover => DISCOVER,
-            Self::Library(_) => 2,
-            Self::Calendar(_) => 3,
+            Self::Live(_) => LIVE,
+            Self::Library(_) => 3,
+            Self::Calendar(_) => 4,
             Self::Addons(_) => ADDONS,
             Self::Updates => UPDATES,
             Self::Settings(_) => SETTINGS,
@@ -744,6 +750,13 @@ impl Conduit {
                 // They may be linked, or copied from another profile.
                 self.reload_addons(cx);
             }
+            SettingsEvent::LiveTv(enabled) => {
+                if let Page::Home(_, account) = &mut self.page {
+                    Arc::make_mut(&mut account.profile).live_tv = Some(*enabled);
+                    self.outdated = true;
+                    cx.notify();
+                }
+            }
             SettingsEvent::HomeRows(rows) => {
                 if let Page::Home(_, account) = &mut self.page {
                     Arc::make_mut(&mut account.profile).home_rows = rows.clone();
@@ -800,10 +813,44 @@ impl Conduit {
             return;
         };
         let (home, account) = (home.clone(), account.clone());
-        account.search.update(cx, |search, cx| search.close(cx));
+        let live = index == LIVE && account.profile.live_tv == Some(true);
+        account.search.update(cx, |search, cx| {
+            search.close(cx);
+            search.set_live(live, cx);
+        });
         self.section = match index {
+            LIVE if live => {
+                let Account {
+                    api,
+                    profile,
+                    library,
+                    search,
+                    ..
+                } = account;
+                let field = search.read(cx).field.clone();
+                let page = cx.new(|cx| Live::new(api, &profile, library, field, cx));
+                let id = profile.id.clone();
+                cx.subscribe_in(
+                    &page,
+                    window,
+                    move |this, _, event, window, cx| match event {
+                        LiveEvent::Open(open) => this.show_details((**open).clone(), window, cx),
+                        LiveEvent::Favorites(favorites) => {
+                            // A late answer may be for the previous profile.
+                            if let Page::Home(_, account) = &mut this.page
+                                && account.profile.id == id
+                            {
+                                let profile = Arc::make_mut(&mut account.profile);
+                                profile.live_favorites = favorites.clone();
+                            }
+                        }
+                    },
+                )
+                .detach();
+                Section::Live(page)
+            }
             DISCOVER => Section::Discover,
-            2 => {
+            3 => {
                 let Account {
                     library, posters, ..
                 } = account;
@@ -818,7 +865,7 @@ impl Conduit {
                 .detach();
                 Section::Library(page)
             }
-            3 => {
+            4 => {
                 let Account {
                     library, posters, ..
                 } = account;
@@ -888,6 +935,12 @@ impl Conduit {
             BrowseTarget::Search(query) => query.as_str(),
             _ => "",
         };
+        if let Section::Live(_) = self.section {
+            self.section = Section::Home;
+        }
+        account
+            .search
+            .update(cx, |search, cx| search.set_live(false, cx));
         let field = account.search.read(cx).field.clone();
         field.update(cx, |field, cx| field.set_text(query, cx));
         match target {
@@ -1196,6 +1249,7 @@ impl Conduit {
             },
             video_id: Some(item.video_id.clone()),
             start: Start::Automatic,
+            addon: None,
         };
         self.show_details(open, window, cx);
     }
@@ -1332,6 +1386,9 @@ impl Conduit {
         else {
             return gpui::Task::ready(());
         };
+        if discover::is_live(&checkpoints.watching.media_type) {
+            return gpui::Task::ready(());
+        }
         let Some(latest) = checkpoints.latest else {
             return gpui::Task::ready(());
         };
@@ -1412,6 +1469,7 @@ impl Conduit {
         match &self.section {
             Section::Home => home.update(cx, |page, cx| page.scroll_to_top(cx)),
             Section::Continue(page) => page.update(cx, |page, cx| page.scroll_to_top(cx)),
+            Section::Live(page) => page.update(cx, |page, cx| page.scroll_to_top(cx)),
             Section::Discover => account
                 .discover
                 .update(cx, |page, cx| page.scroll_to_top(cx)),
@@ -1587,21 +1645,27 @@ impl Conduit {
         };
         let update_count = account.updates.read(cx).count(cx);
         let shown = (!searching).then(|| self.section.index());
-        let sections = SECTIONS.iter().enumerate().map(|(index, (name, label))| {
-            let count = if index == UPDATES { update_count } else { 0 };
-            entry(name, label, shown == Some(index))
-                .children((count > 0).then(|| {
-                    div()
-                        .absolute()
-                        .top_0()
-                        .right_0()
-                        .text_size(px(10.))
-                        .line_height(px(15.))
-                        .text_color(theme::white())
-                        .child(count.to_string())
-                }))
-                .on_press(cx.listener(move |this, _, window, cx| this.navigate(index, window, cx)))
-        });
+        let sections = SECTIONS
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != LIVE || account.profile.live_tv == Some(true))
+            .map(|(index, (name, label))| {
+                let count = if index == UPDATES { update_count } else { 0 };
+                entry(name, label, shown == Some(index))
+                    .children((count > 0).then(|| {
+                        div()
+                            .absolute()
+                            .top_0()
+                            .right_0()
+                            .text_size(px(10.))
+                            .line_height(px(15.))
+                            .text_color(theme::white())
+                            .child(count.to_string())
+                    }))
+                    .on_press(
+                        cx.listener(move |this, _, window, cx| this.navigate(index, window, cx)),
+                    )
+            });
         let sidebar = div()
             .w(px(theme::SIDEBAR))
             .flex_none()
@@ -1626,6 +1690,7 @@ impl Conduit {
                     match &self.section {
                         Section::Home => page.child(home.clone()),
                         Section::Continue(titles) => page.child(titles.clone()),
+                        Section::Live(live) => page.child(live.clone()),
                         Section::Discover => page.child(account.discover.clone()),
                         Section::Library(library) => page.child(library.clone()),
                         Section::Calendar(calendar) => page.child(calendar.clone()),

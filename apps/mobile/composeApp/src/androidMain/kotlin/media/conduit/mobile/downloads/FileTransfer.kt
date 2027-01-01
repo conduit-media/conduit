@@ -3,7 +3,6 @@ package media.conduit.mobile.downloads
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
-import java.net.UnknownServiceException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
@@ -43,9 +42,6 @@ internal class FileTransfer(
                 file.delete()
                 transfer(download.copy(totalBytes = null, etag = null), file, onDetails, onBytes)
             } ?: TransferResult.Failed(DownloadProblem.NotAFile)
-        } catch (_: UnknownServiceException) {
-            // Redirected to an unencrypted link, which Android blocks.
-            TransferResult.Failed(DownloadProblem.NotAFile)
         } catch (cause: IOException) {
             // Cancelling closes the connection, which also ends up here.
             ensureActive()
@@ -104,6 +100,8 @@ internal class FileTransfer(
                 start = 0
                 total = body.contentLength().takeIf { it >= 0 }
             }
+            // Only a redirect to an unencrypted link is not followed.
+            in 300..399 -> return TransferResult.Failed(DownloadProblem.NotAFile)
             416 -> return if (saved > 0) null else TransferResult.Failed(DownloadProblem.NotAFile)
             else -> return DownloadProblem.refusal(response.code)?.let { TransferResult.Failed(it) } ?: TransferResult.Interrupted
         }

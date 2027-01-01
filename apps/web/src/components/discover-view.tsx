@@ -10,6 +10,7 @@ import {
   type CollectionCursor,
 } from "../lib/collections"
 import { loadCatalog, type CatalogItem } from "../lib/core"
+import { isLiveType } from "../lib/live-tv"
 import { genreFilterOptions } from "../lib/discover"
 import { catalogTitle, useAllowedTitles } from "../lib/ratings"
 import {
@@ -41,6 +42,7 @@ export interface DiscoverSelection {
 const MAX_EMPTY_PAGES = 3
 
 export function DiscoverView({
+  separateLive,
   profileId,
   addons,
   collections,
@@ -48,6 +50,7 @@ export function DiscoverView({
   onChange,
   onSelect,
 }: {
+  separateLive?: boolean
   profileId: string
   addons: InstalledAddon[]
   collections?: MediaCollection[]
@@ -61,12 +64,13 @@ export function DiscoverView({
         .filter((addon) => addon.enabled)
         .flatMap((addon) =>
           addon.manifest.catalogs
+            .filter((c) => !separateLive || !isLiveType(c.type))
             .filter((catalog) =>
               (catalog.extra ?? []).every((extra) => !extra.isRequired || extra.name === "genre"),
             )
             .map((catalog) => ({ addon, catalog })),
         ),
-    [addons, collections],
+    [addons, collections, separateLive],
   )
   const types = [...new Set(catalogs.map(({ catalog }) => catalog.type))]
   const type = types.includes(selection.type ?? "") ? selection.type! : (types[0] ?? "")

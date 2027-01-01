@@ -1,4 +1,4 @@
-import { parseTrustedHttpUrl } from "./url-security.js"
+import { parseAddonUrl } from "./url-security.js"
 import type { PlaybackSource } from "./playback-source.js"
 import { parseCollections } from "./collections.js"
 import type { MediaCollection } from "./db/schema.js"
@@ -137,7 +137,7 @@ export function validatePortableData(value: unknown): PortableProfileData {
     assertString(raw.manifestId, `${path}.manifestId`, 1, 500)
     if (raw.manifestUrl !== undefined) {
       assertString(raw.manifestUrl, `${path}.manifestUrl`, 1, 4096)
-      parseTrustedHttpUrl(raw.manifestUrl, `${path}.manifestUrl`)
+      parseAddonUrl(raw.manifestUrl, `${path}.manifestUrl`)
     }
     if (!isRecord(raw.manifest)) throw new Error(`${path}.manifest must be an object`)
     if (jsonSize(raw.manifest) > 256 * 1024) throw new Error(`${path}.manifest exceeds 256 KiB`)

@@ -30,7 +30,7 @@ The mobile client currently supports:
   playback speed, audio and subtitle selection, subtitle presentation options,
   touch gestures (including swipes for brightness and volume), episode
   navigation, background audio, and lock-screen media controls;
-- add-on installation, enable/disable, reorder, refresh, and removal;
+- add-on and M3U playlist installation, enable/disable, reorder, refresh, and removal;
 - profile JSON export and import with server preview, merge, and confirmed replacement;
 - device preferences for appearance, navigation, playback, subtitles, and
   diagnostics;
@@ -56,8 +56,8 @@ synchronizes account and profile data but does not proxy video.
 On phones and tablets, **Download** on a source saves the movie or
 episode for offline viewing, with its subtitles. Downloads are listed under
 Library and Settings. Only links to a single file can be saved: torrents and segmented
-streams (HLS, DASH) are marked as such, and so are unencrypted `http://` links,
-which the app's network rules block. Transfers continue in the background, wait
+streams (HLS, DASH) are marked as such, and so are unencrypted `http://` links.
+Live TV playlists and channels may use `http://`. Transfers continue in the background, wait
 for a connection, and pick up where they stopped when the source supports range
 requests. Files live in private app storage, are left out of backups, and belong
 to one profile of one account; signing out deletes them. Progress watched

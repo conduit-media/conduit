@@ -241,6 +241,8 @@ export const profiles = pgTable(
     usesPrimaryAddons: boolean("uses_primary_addons").notNull().default(false),
     avatarColor: text("avatar_color"),
     avatarUrl: text("avatar_url"),
+    liveTv: boolean("live_tv").notNull().default(false),
+    liveFavorites: jsonb("live_favorites").$type<Array<{ addonId: string; type: string; id: string; name: string }>>().notNull().default([]),
     homeRows: jsonb("home_rows").$type<HomeRowSetting[]>().notNull().default([]),
     collections: jsonb("collections").$type<MediaCollection[]>().notNull().default([]),
     /** The oldest age a title may be rated for. Null follows the kids setting. */

@@ -51,6 +51,7 @@ import {
   type IntegrationStatus,
 } from "../lib/integrations"
 import { withCollections } from "../lib/collections"
+import { useLiveSettings } from "./live-tv"
 import { arrangeHomeRows, homeRowSettings, type HomeRow } from "../lib/home-rows"
 import { playbackLanguages } from "../lib/languages"
 import { isAccent, readPreferences, writePreferences, type DevicePreferences } from "../lib/preferences"
@@ -917,9 +918,24 @@ function ContentSettings({
   tmdbListsEnabled: boolean
   onAddons: () => void
 }) {
+  const live = useLiveSettings(profile)
   return (
     <div className="grid gap-7 2xl:grid-cols-2">
       <Section title="Sources">
+        {profile.liveTv !== undefined && (
+          <>
+            <SettingToggle
+              label="Show Live TV"
+              description="Move live catalogs from Home and Discover to their own tab for this profile."
+              checked={profile.liveTv}
+              onChange={(value) => {
+                if (!live.isPending) live.mutate({ liveTv: value })
+              }}
+            />
+            {live.isError && <p role="alert">Unable to save Live TV settings.</p>}
+            <Divider />
+          </>
+        )}
         <button
           className="flex w-full items-center gap-4 p-5 text-left transition hover:bg-white/[.035]"
           onClick={onAddons}

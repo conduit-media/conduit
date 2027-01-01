@@ -204,6 +204,13 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
             avatarUrl: Type.Optional(
               Type.Union([Type.String({ maxLength: 2048, pattern: "^https?://" }), Type.Null()]),
             ),
+            liveTv: Type.Optional(Type.Boolean()),
+            liveFavorites: Type.Optional(Type.Array(Type.Object({
+              addonId: Type.String({ minLength: 1, maxLength: 128 }),
+              type: Type.String({ minLength: 1, maxLength: 64 }),
+              id: Type.String({ minLength: 1, maxLength: 1024 }),
+              name: Type.String({ minLength: 1, maxLength: 512 }),
+            }), { maxItems: 500 })),
             homeRows: Type.Optional(HomeRowsBody),
             ...PinProofFields,
           },
@@ -222,6 +229,8 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
           ratingLimit?: number | null
           avatarColor?: string | null
           avatarUrl?: string | null
+          liveTv?: boolean
+          liveFavorites?: typeof profiles.$inferSelect.liveFavorites
           homeRows?: HomeRowSetting[]
         }
       if (!(await canAccessProfile(db, user.id, profileId))) return reply.forbidden()
@@ -253,6 +262,8 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
             ...(body.ratingLimit !== undefined ? { ratingLimit: body.ratingLimit } : {}),
             ...(body.avatarColor !== undefined ? { avatarColor: body.avatarColor } : {}),
             ...(body.avatarUrl !== undefined ? { avatarUrl: body.avatarUrl } : {}),
+            ...(body.liveTv !== undefined ? { liveTv: body.liveTv } : {}),
+            ...(body.liveFavorites !== undefined ? { liveFavorites: body.liveFavorites } : {}),
             ...(body.homeRows !== undefined ? { homeRows: body.homeRows } : {}),
             updatedAt: new Date(),
           })

@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -1109,6 +1110,9 @@ private fun AppShell(
         HomeScreenCache(syncRepository.cachedHome(id)) { syncRepository.saveHome(id, it) }
     }
     var browseQuery by remember(activeProfile?.id) { mutableStateOf("") }
+    // The header's field searches channels on Live TV, and is empty again after leaving it.
+    val liveOpen = state.destination == AppDestination.LiveTv
+    var liveQuery by remember(activeProfile?.id, liveOpen) { mutableStateOf("") }
     var focusSearchOnOpen by remember(activeProfile?.id) { mutableStateOf(false) }
     var discoverSelection by remember(activeProfile?.id) { mutableStateOf(DiscoverSelection()) }
     val adaptiveNavigation = remember { AdaptiveNavigationState() }
@@ -1407,14 +1411,20 @@ private fun AppShell(
             PlaybackPresentation.Closed,
             PlaybackPresentation.Mini,
         )
+        val navigation = AppDestination.entries.filter { it.showInNavigation || (it == AppDestination.LiveTv && activeProfile?.liveTv == true) }
+        LaunchedEffect(state.destination, activeProfile?.liveTv) {
+            if (state.destination == AppDestination.LiveTv && activeProfile?.liveTv != true) dispatch(AppAction.Navigate(AppDestination.Home))
+        }
         val topChromeVisible = !initialLoading && playbackAllowsAppChrome && selectedMedia == null && state.destination in setOf(
             AppDestination.Home,
             AppDestination.Search,
+            AppDestination.LiveTv,
             AppDestination.Library,
         )
         val bottomChromeVisible = !initialLoading && playbackAllowsAppChrome && selectedMedia == null && state.destination in setOf(
             AppDestination.Home,
             AppDestination.Search,
+            AppDestination.LiveTv,
             AppDestination.Library,
             AppDestination.Profile,
             AppDestination.ContinueWatching,
@@ -1455,7 +1465,7 @@ private fun AppShell(
                                     initialVideoId = selectedVideoId,
                                     returnToHomeOnStreamBack = selectedMediaReturnsToOrigin,
                                     openMode = selectedMediaOpenMode,
-                                    addons = profileSync.snapshot?.addons.orEmpty(),
+                                    addons = profileSync.snapshot?.addons.orEmpty().forLiveSource(media),
                                     api = api,
                                     progressOutbox = progressOutbox,
                                     profile = activeProfile,
@@ -1507,7 +1517,7 @@ private fun AppShell(
                 if (expanded && selectedMedia == null) {
                     NavigationRail {
                         Spacer(Modifier.height(16.dp))
-                        AppDestination.entries.filter(AppDestination::showInNavigation).forEach { destination ->
+                        navigation.forEach { destination ->
                             val railSelected = state.destination == destination ||
                                 (state.destination in setOf(AppDestination.Calendar, AppDestination.Downloads) && destination == AppDestination.Library)
                             NavigationRailItem(
@@ -1542,7 +1552,7 @@ private fun AppShell(
                                 progressOutbox,
                                 onPlaybackProgressChanged,
                                 ::mutateProfile,
-                                browseQuery, { browseQuery = it }, discoverSelection, { discoverSelection = it }, openBrowse,
+                                browseQuery, { browseQuery = it }, liveQuery, discoverSelection, { discoverSelection = it }, openBrowse,
                                 { openProfile(ProfileLaunchTarget.History, returnToLibrary = true) },
                                 preferences, onPreferencesChanged, shareText, homeListState, searchListState, discoverGridState, libraryGridState, continueWatchingGridState, settingsListState,
                                 homeCache,
@@ -1561,10 +1571,11 @@ private fun AppShell(
             MainTopBar(
                 profiles = profiles,
                 activeProfile = activeProfile,
-                query = browseQuery,
+                query = if (liveOpen) liveQuery else browseQuery,
+                searchHint = if (liveOpen) "Search live TV" else "Search movies and shows",
                 onQueryChange = { value ->
-                    browseQuery = value
-                    if (state.destination != AppDestination.Search) {
+                    if (liveOpen) liveQuery = value else browseQuery = value
+                    if (!liveOpen && state.destination != AppDestination.Search) {
                         dispatch(AppAction.Navigate(AppDestination.Search))
                     }
                 },
@@ -1615,9 +1626,8 @@ private fun AppShell(
             val classic = ipadUsesClassicBar || preferences.navigationStyle == NavigationStyle.Classic
             val compact = !isIpad && (preferences.navigationStyle == NavigationStyle.Compact ||
                 (preferences.navigationStyle == NavigationStyle.Adaptive && adaptiveNavigation.scrolledDown))
-            val destinations = AppDestination.entries.filter(AppDestination::showInNavigation)
             PlatformBottomNavigation(
-                destinations = destinations,
+                destinations = navigation,
                 // A page with Back, such as watch history, keeps the tab it was opened from highlighted.
                 selected = screens?.current?.let { it.parent ?: it.page } ?: state.destination,
                 compact = compact,
@@ -1820,6 +1830,7 @@ private fun DestinationContent(
     onProfileMutation: suspend (ProfileMutation) -> Result<Unit>,
     browseQuery: String,
     onBrowseQueryChange: (String) -> Unit,
+    liveQuery: String,
     discoverSelection: DiscoverSelection,
     onDiscoverSelectionChange: (DiscoverSelection) -> Unit,
     onBrowse: (MobileBrowseTarget) -> Unit,
@@ -1864,11 +1875,17 @@ private fun DestinationContent(
                 AppDestination.Home -> HomeScreen(
                     profileSync, api, activeProfile?.homeRows.orEmpty(), activeProfile?.collections, onSelectMedia, onSelectContinueWatching, onSelectContinueWatchingDetails, onProfileMutation,
                     onOpenContinueWatching = { dispatch(AppAction.Navigate(AppDestination.ContinueWatching)) },
+                    separateLive = activeProfile?.liveTv == true,
                     onOpenDiscover = { onBrowse(MobileBrowseTarget.Discover(it)) },
                     onRetrySync = onProfileDataChanged,
                     listState = homeListState, cache = homeCache, modifier = tabModifier, active = active,
                 )
+                AppDestination.LiveTv -> if (activeProfile?.liveTv == true && (state.destination == destination || lastPage == destination)) {
+                    LiveTvScreen(activeProfile, profileSync.snapshot?.addons.orEmpty(), api, state.endpoint?.baseUrl, account.session.token,
+                        onProfilesChanged, onSelectLibraryEntry, tabModifier, query = liveQuery)
+                }
                 AppDestination.Search -> SearchDiscoverScreen(
+                    separateLive = activeProfile?.liveTv == true,
                     addons = profileSync.snapshot?.addons.orEmpty(), collections = activeProfile?.collections, api = api,
                     snapshot = profileSync.snapshot, query = browseQuery, onQueryChange = onBrowseQueryChange,
                     selection = discoverSelection, onSelectionChange = onDiscoverSelectionChange,
@@ -1927,7 +1944,7 @@ private fun DestinationContent(
                         initialVideoId = selectedVideoId,
                         returnToHomeOnStreamBack = selectedMediaReturnsToOrigin,
                         openMode = selectedMediaOpenMode,
-                        addons = profileSync.snapshot?.addons.orEmpty(),
+                        addons = profileSync.snapshot?.addons.orEmpty().forLiveSource(selectedMedia),
                         api = api,
                         progressOutbox = progressOutbox,
                         profile = activeProfile,
@@ -2366,6 +2383,7 @@ private fun BoxScope.PlaybackSessionHost(
         ) {
         NativePlayer(
             url = request.url,
+            live = isLiveType(request.identity.mediaType),
             loadId = session.sessionId,
             controlsEnabled = playbackTransition == null && miniMotion.fillsScreen,
             compactControls = compactControls,
@@ -3102,6 +3120,7 @@ private fun MainTopBar(
     profiles: List<ProfileSummary>,
     activeProfile: ProfileSummary?,
     query: String,
+    searchHint: String,
     onQueryChange: (String) -> Unit,
     requestSearchFocus: Boolean,
     onSearchFocusConsumed: () -> Unit,
@@ -3151,7 +3170,7 @@ private fun MainTopBar(
             PillSearchField(
                 value = query,
                 onValueChange = onQueryChange,
-                placeholder = "Search movies and shows",
+                placeholder = searchHint,
                 shortPlaceholder = "Search",
                 containerColor = Color.Transparent,
                 quietColor = MaterialTheme.colorScheme.onSurface,
@@ -3288,6 +3307,7 @@ private fun topProfileColor(hex: String): Color = runCatching {
 /** Filled for the selected tab, outlined otherwise, as in Material 3 navigation. */
 private fun AppDestination.icon(selected: Boolean): ImageVector = when (this) {
     AppDestination.Home -> if (selected) Icons.Rounded.Home else Icons.Outlined.Home
+    AppDestination.LiveTv -> Icons.Rounded.LiveTv
     AppDestination.Search -> if (selected) Icons.Rounded.Explore else Icons.Outlined.Explore
     AppDestination.Library -> if (selected) Icons.Rounded.VideoLibrary else Icons.Outlined.VideoLibrary
     AppDestination.Calendar -> if (selected) Icons.Rounded.CalendarMonth else Icons.Outlined.CalendarMonth

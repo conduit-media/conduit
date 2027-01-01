@@ -130,6 +130,7 @@ export function MediaDetails({
   onPlayQueued,
   streamSelectionReturnToHome = false,
   autoResumeOnOpen = true,
+  tuneLive = false,
   startQueued = false,
 }: {
   accountId?: string
@@ -152,6 +153,8 @@ export function MediaDetails({
   onPlayQueued: (item: QueueItem) => void
   streamSelectionReturnToHome?: boolean
   autoResumeOnOpen?: boolean
+  /** Open the sole playable stream immediately and return to the channel list on close. */
+  tuneLive?: boolean
   /** Opened from the queue: start the target video on an automatic source right away. */
   startQueued?: boolean
 }) {
@@ -249,6 +252,7 @@ export function MediaDetails({
     : []
   const progress = useQuery({
     queryKey: ["series-progress", profileId, item.type, item.id],
+    enabled: !tuneLive,
     refetchOnMount: "always",
     queryFn: () =>
       api<{ items: WatchProgress[] }>(
@@ -273,6 +277,7 @@ export function MediaDetails({
     : undefined
   const autoResumeEligible =
     autoResumeOnOpen &&
+    !tuneLive &&
     !startQueued &&
     autoSelectSavedStreams &&
     Boolean(savedPlaybackSource) &&
@@ -320,7 +325,8 @@ export function MediaDetails({
     queryKey: ["streams", item.type, activeVideoId, addonIds, effectiveStreamAddonId ?? "all"],
     enabled: item.type !== "series" || episodeMode,
     queryFn: () => resolveStreams(requestedStreamAddons, item.type, activeVideoId!),
-    staleTime: 5 * 60 * 1000,
+    staleTime: tuneLive ? 0 : 5 * 60 * 1000,
+    gcTime: tuneLive ? 0 : undefined,
   })
   useQuery({
     queryKey: ["streams", item.type, nextEpisode?.id, addonIds, "automatic"],
@@ -828,7 +834,16 @@ export function MediaDetails({
     return playAutomatically(video)
   }
 
-  const queuedNext = activeVideoId ? nextQueuedItem(queue.items, item.id, activeVideoId) : undefined
+  const tuned = useRef(false)
+  useEffect(() => {
+    if (!tuneLive || tuned.current || !streams.isSuccess || streams.isFetching) return
+    tuned.current = true
+    const single = selectSingleAutoStream(streams.data)
+    if (single) setPlaying(single)
+  }, [tuneLive, streams.isSuccess, streams.isFetching, streams.data])
+
+  const queuedNext =
+    activeVideoId && !tuneLive ? nextQueuedItem(queue.items, item.id, activeVideoId) : undefined
   const upNext: PlayerUpNext | undefined = queuedNext
     ? queuedUpNext(queuedNext)
     : nextEpisode && episodeUpNext(meta.name, nextEpisode)
@@ -916,7 +931,7 @@ export function MediaDetails({
                 <MediaSummary
                   meta={meta}
                   profileId={profileId}
-                  onBrowse={onBrowse ? browse : undefined}
+                  onBrowse={!tuneLive && onBrowse ? browse : undefined}
                 />
               )}
             </div>
@@ -1115,6 +1130,7 @@ export function MediaDetails({
             episodeTransition.current += 1
             cancelPendingAutoResume()
             setPlaying(undefined)
+            if (tuneLive) onClose()
           }}
           partySession={watchPartySession}
           onWatchParty={() => setWatchPartyOpen(true)}

@@ -36,7 +36,9 @@ internal class DownloadWorker(context: Context, parameters: WorkerParameters) : 
     private val files = AndroidDownloads.files(context)
     private val notifications = context.getSystemService(NotificationManager::class.java)
     private val client = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
+        .connectTimeout(20, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
+        // A secure link must not lead to an unencrypted one.
+        .followSslRedirects(false).build()
 
     override suspend fun doWork(): Result {
         try {

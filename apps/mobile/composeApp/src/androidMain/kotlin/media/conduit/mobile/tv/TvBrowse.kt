@@ -70,6 +70,7 @@ import media.conduit.mobile.account.CatalogPages
 import media.conduit.mobile.account.HomeCatalog
 import media.conduit.mobile.account.LibraryItemSummary
 import media.conduit.mobile.account.ProgressSummary
+import media.conduit.mobile.account.isLiveType
 import media.conduit.mobile.account.discoverCatalogs
 import media.conduit.mobile.account.titleKey
 import media.conduit.mobile.account.withCollections
@@ -214,7 +215,10 @@ internal fun TvDiscover(model: TvShellModel, memory: TvFocusMemory) {
     val addons = snapshot?.addons.orEmpty()
     val api = model.api
     val collections = model.activeProfile?.collections
-    val catalogs = remember(addons, collections) { discoverCatalogs(addons.withCollections(collections)) }
+    val separateLive = model.activeProfile?.liveTv == true
+    val catalogs = remember(addons, collections, separateLive) {
+        discoverCatalogs(addons.withCollections(collections)).filterNot { separateLive && isLiveType(it.type) }
+    }
     val resolved = remember(catalogs, model.discoverSelection) { resolveDiscoverSelection(catalogs, model.discoverSelection) }
     val selected = resolved.catalog
     val genre = resolved.genre

@@ -114,13 +114,14 @@ internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean,
         }
     }
 
+    val separateLive = model.activeProfile?.liveTv == true
     val homeRows = model.activeProfile?.homeRows.orEmpty()
     val collections = model.activeProfile?.collections
     var reloads by remember { mutableIntStateOf(0) }
     // A key change cancels the previous load, so an older, slower load never replaces newer rows.
-    LaunchedEffect(sync.snapshot?.profileId, sync.snapshot?.addons, homeRows, collections, reloads) {
+    LaunchedEffect(sync.snapshot?.profileId, sync.snapshot?.addons, homeRows, collections, reloads, separateLive) {
         val addons = sync.snapshot?.addons ?: return@LaunchedEffect
-        cache.load(model.api, addons.withCollections(collections), homeRows)
+        cache.load(model.api, addons.withCollections(collections), homeRows, separateLive)
     }
 
     val loadedContinueWatching =

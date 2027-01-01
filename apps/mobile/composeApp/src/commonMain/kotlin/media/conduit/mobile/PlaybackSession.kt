@@ -406,6 +406,7 @@ class PlaybackSessionController(
 
     fun persist() {
         val request = state.request ?: return
+        if (media.conduit.mobile.account.isLiveType(request.identity.mediaType)) return
         // A source that never reported a position has nothing to save over the last one that did.
         val playback = state.lastPlayback ?: return
         val callbacks = callbacks ?: return

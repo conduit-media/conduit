@@ -111,6 +111,7 @@ internal fun playbackUpNext(
     request: PlaybackRequest,
     queue: List<PlaybackQueueItem>,
 ): PlaybackUpNext? {
+    if (media.conduit.mobile.account.isLiveType(request.identity.mediaType)) return null
     val queued = nextQueuedItem(queue, request.identity.mediaId, request.identity.videoId)
     if (queued != null) {
         val episodeLabel = queued.season?.let { season -> "S${season}E${queued.episode ?: 0}" }

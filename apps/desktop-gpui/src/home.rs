@@ -234,6 +234,7 @@ impl Home {
             item: (**item).clone(),
             video_id: None,
             start: Start::Browse,
+            addon: None,
         };
         let details = theme::button("hero-details", "Details").on_press(cx.listener(
             move |this, _, _, cx| {
@@ -508,7 +509,11 @@ pub fn home_sources<'a>(addons: &'a [Addon], saved: &[HomeRowSetting]) -> Vec<Ho
 fn home_rows(profile: &Profile, addons: &[Addon]) -> Vec<Row> {
     let sources = home_sources(addons, &profile.home_rows).into_iter();
     sources
-        .filter(|source| source.row.enabled)
+        .filter(|source| {
+            source.row.enabled
+                && !(profile.live_tv == Some(true)
+                    && crate::discover::is_live(&source.catalog.media_type))
+        })
         .map(|source| Row {
             title: source.row.title.into(),
             addon: source.addon,

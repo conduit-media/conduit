@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.Context
 import android.net.Uri
 import android.os.Build
-import android.security.NetworkSecurityPolicy
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
@@ -45,7 +44,7 @@ internal class DownloadFiles(private val context: Context) : DownloadPlatform {
     override fun freeBytes(): Long = context.noBackupFilesDir.usableSpace
     override fun allows(url: String): Boolean {
         val target = url.toHttpUrlOrNull() ?: return false
-        return target.isHttps || NetworkSecurityPolicy.getInstance().isCleartextTrafficPermitted(target.host)
+        return target.isHttps || target.host in setOf("localhost", "127.0.0.1", "10.0.2.2")
     }
     override fun transferQueued() = DownloadWorker.start(context)
 }
