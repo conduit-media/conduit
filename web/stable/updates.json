@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "component": "web",
   "track": "stable",
-  "version": "0.1.8",
-  "commit": "d4dd035d53d43fff4fdf8251eafb43c59d8f86be",
-  "publishedAt": "2026-12-26T18:17:27Z",
-  "notesUrl": "https://github.com/davidvanderklay/conduit/releases/tag/web%2Fv0.1.8",
+  "version": "0.1.9",
+  "commit": "1d2bf4732f08e200ca6da6f93a464ed8cf8630d7",
+  "publishedAt": "2027-01-01T22:29:31Z",
+  "notesUrl": "https://github.com/davidvanderklay/conduit/releases/tag/web%2Fv0.1.9",
   "apiLevel": 1,
   "minimumApiLevel": 1
 }
