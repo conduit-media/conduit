@@ -125,13 +125,21 @@ func shouldStartPendingLoad(surfaceSize: CGSize) -> Bool {
     surfaceSize.width > 1 && surfaceSize.height > 1
 }
 
+/// Most a custom read-ahead may hold. Read-ahead and the 16 MiB kept behind the
+/// position together stay within an eighth of the device's memory. Matches
+/// mpvReadAheadBytes in PlaybackTuning.kt.
+func readAheadLimitMiB(deviceMemoryBytes: UInt64) -> Int {
+    min(512, max(64, Int(deviceMemoryBytes / 8 / 1_048_576) - 16))
+}
+
 /// Every replacement load gets an explicit timestamp. In particular,
 /// `start=0` prevents libmpv from retaining the previous episode's position.
 /// Tuning is file-local, so Automatic on the next load restores engine defaults.
 func playbackFileOptions(
     initialPositionMs: Int64,
     readAheadSeconds: Int = 0,
-    hardwareDecoding: Bool? = nil
+    hardwareDecoding: Bool? = nil,
+    deviceMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
 ) -> [String] {
     var options = [String(format: "start=%.3f", Double(max(0, initialPositionMs)) / 1000.0)]
     if readAheadSeconds > 0 {
@@ -139,7 +147,7 @@ func playbackFileOptions(
         options += [
             "cache-secs=\(seconds)",
             "demuxer-readahead-secs=\(seconds)",
-            "demuxer-max-bytes=64MiB",
+            "demuxer-max-bytes=\(readAheadLimitMiB(deviceMemoryBytes: deviceMemoryBytes))MiB",
             "demuxer-max-back-bytes=16MiB",
         ]
     }
