@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { API_URL } from "./auth"
+import { isLiveType } from "./live-tv"
 import { api, type PlaybackSource, type ProgressMetadata, type WatchProgress } from "./api"
 import { coreValue } from "./core"
 
@@ -73,6 +74,7 @@ export function usePlaybackProgress(
   const progressKey = ["progress", profileId, videoId, accountId] as const
   const progress = useQuery({
     queryKey: progressKey,
+    enabled: !isLiveType(metadata.mediaType),
     queryFn: () =>
       api<{ item: WatchProgress | null }>(progressPath(profileId, videoId)).then((result) =>
         withPendingProgress(result.item, readPendingCheckpoint(accountId, profileId, videoId)),
@@ -89,6 +91,7 @@ export function usePlaybackProgress(
 
   const save = useCallback(
     async (position: number, duration: number, force = false) => {
+      if (isLiveType(metadataRef.current.mediaType)) return
       latest.current = { position, duration }
       const now = Date.now()
       if (!force && now - lastSavedAt.current < SAVE_INTERVAL_MS) return

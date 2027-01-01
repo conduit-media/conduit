@@ -29,6 +29,8 @@ const SECTION_GAP: f32 = 48.;
 /// field has text.
 pub struct Search {
     pub field: Entity<TextField>,
+    /// The field searches Live TV instead, which has a page of its own.
+    live: bool,
     addons: Arc<[Addon]>,
     posters: Entity<Posters>,
     query: String,
@@ -69,6 +71,7 @@ impl Search {
         cx.observe(&posters, |_, _, cx| cx.notify()).detach();
         Self {
             field,
+            live: false,
             addons,
             posters,
             query: String::new(),
@@ -86,7 +89,20 @@ impl Search {
     }
 
     pub fn is_open(&self, cx: &App) -> bool {
-        !self.field.read(cx).text().is_empty()
+        !self.live && !self.field.read(cx).text().is_empty()
+    }
+
+    /// Hands the field to Live TV, or takes it back.
+    pub fn set_live(&mut self, live: bool, cx: &mut Context<Self>) {
+        self.live = live;
+        let placeholder = if live {
+            "Search live TV"
+        } else {
+            "Search or paste a link"
+        };
+        self.field.update(cx, |field, cx| {
+            field.set_label("Search", placeholder, cx);
+        });
     }
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
@@ -95,6 +111,9 @@ impl Search {
 
     fn typed(&mut self, cx: &mut Context<Self>) {
         cx.notify();
+        if self.live {
+            return;
+        }
         let query = self.field.read(cx).text().trim().to_owned();
         if query.is_empty() {
             self.start(query, cx);

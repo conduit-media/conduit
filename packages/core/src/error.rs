@@ -14,4 +14,8 @@ pub enum CoreError {
     EmptyManifestVersion,
     #[error("manifest URL must end in manifest.json")]
     InvalidManifestPath,
+    #[error("this link is a single stream, not a list of channels")]
+    PlaylistIsStream,
+    #[error("the playlist has no live channels")]
+    EmptyPlaylist,
 }

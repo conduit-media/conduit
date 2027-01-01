@@ -22,6 +22,7 @@ import { browserPlaybackError } from "../lib/playback-compatibility"
 import { playerHeading, type PlayerHeading } from "../lib/player-title"
 import { AUTO_SELECTION_STARTUP_TIMEOUT_MS } from "../lib/stream-selection"
 import { subtitlePositionForVideoScale, videoObjectFit, type VideoScale } from "../lib/video-scale"
+import { isLiveType } from "../lib/live-tv"
 import { usePlaybackProgress } from "../lib/progress"
 import { usePlayerMediaSession } from "../lib/media-session"
 import {
@@ -266,6 +267,7 @@ function WebPlayer({
     setSubtitleDelayMs(value)
     rememberTitlePlayback(profileId, progressMetadata.mediaId, { subtitleDelayMs: value })
   }
+  const live = isLiveType(type)
   const heading = playerHeading(progressMetadata)
   const shellRef = useRef<HTMLDivElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
@@ -1289,7 +1291,19 @@ function WebPlayer({
       <QueueNotice className="absolute left-6 top-16" />
       <PlayerFlash message={flashMessage} />
       <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/60 to-transparent px-4 pb-4 pt-16 opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
-        <input
+        {live ? (
+          <button type="button" className="mb-3 flex items-center gap-2 text-sm font-semibold text-white"
+            disabled={partySession?.role === "guest"}
+            onClick={() => {
+              const video = videoRef.current
+              if (!video?.seekable.length) return
+              const edge = hlsRef.current?.liveSyncPosition ?? video.seekable.end(video.seekable.length - 1)
+              video.currentTime = edge
+              play()
+            }}>
+            <span className="size-2 rounded-full bg-red-500" /> Go live
+          </button>
+        ) : <input
           className="web-player-seek mb-3 block w-full cursor-pointer"
           style={
             {
@@ -1313,7 +1327,7 @@ function WebPlayer({
             if (mediaRef.current) mediaRef.current.currentTime = position
             if (partySession?.role === "host") partySession.publishCommand("seek", position)
           }}
-        />
+        />}
         <div className="flex items-center gap-3">
           <Control label={playing ? "Pause" : "Play"} onClick={togglePlayback}>
             {playing ? <Pause size={21} /> : <Play size={21} />}
@@ -1346,11 +1360,11 @@ function WebPlayer({
               }
             }}
           />
-          <span className="text-xs tabular-nums text-zinc-300">
+          {!live && <span className="text-xs tabular-nums text-zinc-300">
             {duration > 0
               ? `${formatTime(currentTime)} / ${formatTime(duration)}`
               : "--:--:-- / --:--:--"}
-          </span>
+          </span>}
           <div className="flex-1" />
           <span className="hidden max-w-40 truncate text-xs text-zinc-400 md:block">
             {selectedSubtitleLabel === "Off" ? "" : selectedSubtitleLabel}

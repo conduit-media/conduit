@@ -631,6 +631,7 @@ private struct ConduitBottomTabBar: UIViewRepresentable {
         switch label {
         case "Home": "house"
         case "Discover": "safari"
+        case "Live TV": "tv"
         case "Library": "rectangle.stack"
         case "Settings": "gearshape"
         default: "circle"

@@ -130,6 +130,29 @@ describe("profile routes", () => {
     ])
   })
 
+  it("keeps live favorites per profile when its tab is disabled", async () => {
+    const [other] = await database.db
+      .insert(profiles)
+      .values({ householdId, name: "Live viewer" })
+      .returning()
+    expect(other?.liveTv).toBe(false)
+    const url = `/v1/profiles/${other!.id}`
+    const favorite = { addonId: "provider", type: "tv", id: "channel:1", name: "Local news" }
+    const result = await app.inject({
+      method: "PATCH",
+      url,
+      payload: {
+        liveTv: true,
+        liveFavorites: [{ ...favorite, url: "https://example.com/private" }],
+      },
+    })
+    expect(result.json().profile).toMatchObject({ liveTv: true, liveFavorites: [favorite] })
+    const off = await app.inject({ method: "PATCH", url, payload: { liveTv: false } })
+    expect(off.json().profile).toMatchObject({ liveTv: false, liveFavorites: [favorite] })
+    const [main] = await database.db.select().from(profiles).where(eq(profiles.id, profileId))
+    expect(main).toMatchObject({ liveTv: false, liveFavorites: [] })
+  })
+
   it("saves only known home row fields", async () => {
     const homeRows = [
       { key: "cinemeta:series:top", enabled: false, title: "Shows" },

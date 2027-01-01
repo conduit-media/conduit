@@ -39,6 +39,8 @@ pub struct OpenTitle {
     /// The episode to open, or the movie itself.
     pub video_id: Option<String>,
     pub start: Start,
+    /// The only add-on to ask for sources, for a live channel.
+    pub addon: Option<String>,
 }
 
 /// What a title does once it is open.
@@ -155,6 +157,7 @@ impl Posters {
             item: item.clone(),
             video_id: None,
             start: Start::Browse,
+            addon: None,
         };
         let title_lines = if place == Place::Home { 1 } else { 2 };
         let library = self.library.read(cx);

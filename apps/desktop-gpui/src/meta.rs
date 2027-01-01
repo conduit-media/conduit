@@ -53,6 +53,12 @@ pub struct Video {
 }
 
 impl Meta {
+    /// The logo to show as the title. A channel of a playlist has the same picture as its poster,
+    /// which is often a full square and not lettering.
+    pub fn title_logo(&self) -> Option<String> {
+        self.logo.clone().filter(|_| self.logo != self.poster)
+    }
+
     pub fn core_videos(&self) -> Vec<media::Video> {
         self.videos.iter().map(|video| video.core.clone()).collect()
     }

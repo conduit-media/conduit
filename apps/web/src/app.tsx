@@ -61,6 +61,8 @@ import {
   openInSystemBrowser,
   saveDesktopSessionToken,
 } from "./lib/desktop-auth"
+import { LiveTv } from "./components/live-tv"
+import { isLiveType } from "./lib/live-tv"
 import { DiscoverView, type DiscoverSelection } from "./components/discover-view"
 import { VirtualVerticalList } from "./components/virtual-vertical-list"
 import { FullscreenToggle } from "./components/fullscreen-toggle"
@@ -896,6 +898,7 @@ function AuthenticatedApp({
   }
 
   const activeProfile = profiles.find((profile) => profile.id === activeProfileId) ?? profiles[0]!
+  const shownSection = section === "live" && !activeProfile.liveTv ? "home" : section
   const activeHousehold = bootstrap.data!.households.find((household) =>
     household.profiles.some((profile) => profile.id === activeProfile.id),
   )!
@@ -991,8 +994,14 @@ function AuthenticatedApp({
             <input
               type="search"
               value={searchInput}
-              aria-label="Search or paste a link"
-              placeholder={compactSearchPlaceholder ? "Search" : "Search or paste a link"}
+              aria-label={shownSection === "live" ? "Search live TV" : "Search or paste a link"}
+              placeholder={
+                shownSection === "live"
+                  ? "Search live TV"
+                  : compactSearchPlaceholder
+                    ? "Search"
+                    : "Search or paste a link"
+              }
               className="h-10 w-full rounded-xl border border-zinc-800 bg-zinc-900/80 pl-10 pr-10 text-sm text-white outline-none placeholder:text-zinc-500 focus:border-amber-400/70 focus:ring-2 focus:ring-amber-400/15"
               onChange={(event) => setSearchInput(event.target.value)}
             />
@@ -1061,7 +1070,7 @@ function AuthenticatedApp({
       {updates.server.data && updates.server.data.apiLevel < API_LEVEL && <div role="alert" className="border-b border-warning-400/20 bg-warning-400/10 px-5 py-2 text-sm text-warning-100 md:ml-16">
         This server needs an update. <button className="ml-3 font-medium text-warning-300 hover:underline" onClick={() => navigate("updates")}>View details</button>
       </div>}
-      <AppSidebar active={searchInput ? undefined : section} onNavigate={navigate} updateCount={updates.count} />
+      <AppSidebar liveTv={activeProfile.liveTv} active={searchInput && shownSection !== "live" ? undefined : section} onNavigate={navigate} updateCount={updates.count} />
       <div
         ref={scrollViewportRef}
         id="app-scroll-viewport"
@@ -1077,7 +1086,7 @@ function AuthenticatedApp({
           hasParentalPin={activeHousehold.hasParentalPin}
           tmdbEnabled={bootstrap.data!.tmdbEnabled}
           tmdbListsEnabled={bootstrap.data!.tmdbListsEnabled}
-          section={section}
+          section={shownSection}
           onNavigate={navigate}
           onSelectProfile={selectProfile}
           onSignedOut={handleSignedOut}
@@ -1102,6 +1111,8 @@ function AuthenticatedApp({
               setSection("discover")
               return
             }
+            // The field searches channels there.
+            if (shownSection === "live") setSection("home")
             setSearchInput(target.value)
             setQuery(target.value)
           }}
@@ -1235,6 +1246,7 @@ function QueueButton({ profileId, onOpen }: { profileId: string; onOpen: () => v
 
 /** The title open in the details view and how it was opened. */
 interface MediaSelection {
+  liveAddonId?: string
   item: CatalogItem
   videoId?: string
   progress?: WatchProgress
@@ -1377,8 +1389,19 @@ function ProfileApp({
           onPlayQueued={playQueued}
         />
       )}
+      {section === "live" && addons.data && (
+        <LiveTv
+          key={profile.id}
+          profile={profile}
+          addons={addons.data.addons}
+          query={searchInput.trim() && query}
+          onSelect={(item, liveAddonId) => setSelection({ item, liveAddonId })}
+          onManage={() => onNavigate("addons")}
+        />
+      )}
       {!searchInput && section === "discover" && (
         <DiscoverView
+          separateLive={profile.liveTv}
           profileId={profile.id}
           addons={addons.data?.addons ?? []}
           collections={profile.collections}
@@ -1442,7 +1465,7 @@ function ProfileApp({
           onPageChange={setSettingsPage}
         />
       )}
-      {searchInput && (
+      {searchInput && section !== "live" && (
         <SearchView
           profileId={profile.id}
           addons={addons.data?.addons ?? []}
@@ -1456,7 +1479,12 @@ function ProfileApp({
             key={selection?.queued}
             accountId={accountId}
             item={watchPartyItem ?? selection!.item}
-            addons={addons.data.addons}
+            addons={
+              selection?.liveAddonId && !watchPartyItem
+                ? addons.data.addons.filter((addon) => addon.id === selection.liveAddonId)
+                : addons.data.addons
+            }
+            tuneLive={!!selection?.liveAddonId && !watchPartyItem}
             profileId={profile.id}
             initialVideoId={watchPartyLaunch?.media?.videoId ?? selection?.videoId}
             initialProgress={selection?.progress}
@@ -1549,9 +1577,9 @@ function MediaHome({
   const rows = useMemo(
     () =>
       arrangeHomeRows(withCollections(addons, profile.collections), profile.homeRows).filter(
-        (row) => row.enabled,
+        (row) => row.enabled && !(profile.liveTv && isLiveType(row.type)),
       ),
-    [addons, profile.collections, profile.homeRows],
+    [addons, profile.collections, profile.homeRows, profile.liveTv],
   )
   // Keyed by source, not order or title, so rearranging rows reuses the loaded catalogs.
   // Showing or hiding a row keeps the current shelves up while the set reloads.

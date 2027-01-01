@@ -88,7 +88,7 @@ interface DownloadPlatform {
     fun deleteFiles(id: String)
     fun deleteFilesExcept(ids: Set<String>)
     fun freeBytes(): Long
-    /** False for unencrypted links the system won't let the app open. */
+    /** False for unencrypted links, except to this device. */
     fun allows(url: String): Boolean = true
     /** Works through everything queued, one at a time. Safe to call when it already is. */
     fun transferQueued()

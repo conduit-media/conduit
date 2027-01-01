@@ -52,6 +52,7 @@ import {
   type TitlePlaybackChoices,
 } from "../lib/title-playback"
 import { mpvVideoScaleCommands, type VideoScale } from "../lib/video-scale"
+import { isLiveType } from "../lib/live-tv"
 import { usePlaybackProgress } from "../lib/progress"
 import { usePlayerMediaSession } from "../lib/media-session"
 import {
@@ -1554,7 +1555,11 @@ export function DesktopPlayer({
             />
           )}
 
-          <div className="flex items-center gap-3" data-native-overlay>
+          {isLiveType(type) ? (
+            <div className="flex items-center gap-2 text-sm font-semibold" data-native-overlay>
+              <span className="size-2 rounded-full bg-red-500" /> Live
+            </div>
+          ) : <div className="flex items-center gap-3" data-native-overlay>
             <span
               className={`player-time player-time-elapsed tabular-nums text-zinc-300 ${
                 expandedControls ? "text-base" : "text-sm"
@@ -1622,7 +1627,7 @@ export function DesktopPlayer({
                   : formatTime(snapshot.duration)
                 : "--:--:--"}
             </button>
-          </div>
+          </div>}
 
           <div
             className={`flex items-center ${

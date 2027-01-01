@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import media.conduit.mobile.LiveTvScreen
+import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Search
@@ -73,6 +75,7 @@ import media.conduit.mobile.rememberScreenTransition
 private enum class TvRailEntry(val label: String, val icon: ImageVector) {
     Home("Home", Icons.Rounded.Home),
     Search("Search", Icons.Rounded.Search),
+    LiveTv("Live TV", Icons.Rounded.LiveTv),
     Discover("Discover", Icons.Rounded.Explore),
     Library("Library", Icons.Rounded.VideoLibrary),
     Settings("Settings", Icons.Rounded.Settings),
@@ -84,6 +87,7 @@ private const val ExitConfirmMs = 3_000L
 /** Screens without their own rail entry highlight the entry they were opened from. */
 private fun AppDestination.railEntry(searching: Boolean): TvRailEntry = when (this) {
     AppDestination.Home, AppDestination.ContinueWatching -> TvRailEntry.Home
+    AppDestination.LiveTv -> TvRailEntry.LiveTv
     AppDestination.Search -> if (searching) TvRailEntry.Search else TvRailEntry.Discover
     AppDestination.Library, AppDestination.Calendar, AppDestination.Downloads -> TvRailEntry.Library
     AppDestination.Profile -> TvRailEntry.Settings
@@ -167,6 +171,12 @@ internal fun TvShell(model: TvShellModel) {
                 Box(Modifier.fillMaxSize().moveBetween(pages).focusRequester(contentFocus).focusGroup()) {
                     when (destination) {
                         AppDestination.Home, AppDestination.ContinueWatching -> TvHome(model, memory, active = !covered, focused = !covered && !railFocused)
+                        AppDestination.LiveTv -> model.activeProfile?.takeIf { it.liveTv == true }?.let { profile ->
+                            TvPage("Live TV") {
+                                LiveTvScreen(profile, model.sync.snapshot?.addons.orEmpty(), model.api, model.state.endpoint?.baseUrl,
+                                    model.account.session.token, model.onProfilesChanged, model.onResume, Modifier.fillMaxSize(), query = null)
+                            }
+                        }
                         AppDestination.Search -> if (searching) TvSearch(model, memory) else TvDiscover(model, memory)
                         AppDestination.Library, AppDestination.Calendar, AppDestination.Downloads -> TvLibrary(model, memory, active = !covered, onQueue = { queueOpen = true })
                         AppDestination.Profile -> TvSettings(model, memory, active = !covered)
@@ -175,7 +185,7 @@ internal fun TvShell(model: TvShellModel) {
                 if (railFocused) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .6f)))
                 TvRail(
                     selected = entry,
-                    entries = TvRailEntry.entries,
+                    entries = TvRailEntry.entries.filter { it != TvRailEntry.LiveTv || model.activeProfile?.liveTv == true },
                     profile = model.activeProfile,
                     expanded = railFocused,
                     onSelect = { chosen ->
@@ -185,6 +195,7 @@ internal fun TvShell(model: TvShellModel) {
                         model.dispatch(
                             AppAction.Navigate(
                                 when (chosen) {
+                                    TvRailEntry.LiveTv -> AppDestination.LiveTv
                                     TvRailEntry.Home -> AppDestination.Home
                                     TvRailEntry.Search, TvRailEntry.Discover -> AppDestination.Search
                                     TvRailEntry.Library -> AppDestination.Library

@@ -114,7 +114,7 @@ describe("AddonsView", () => {
       },
     ])
 
-    expect(host.querySelector('input[aria-label="Add-on manifest URL"]')).not.toBeNull()
+    expect(host.querySelector('input[aria-label="Add-on or playlist URL"]')).not.toBeNull()
     const reorder = [...host.querySelectorAll<HTMLButtonElement>('button[aria-label^="Move "]')]
     expect(reorder.map((button) => [button.ariaLabel, button.disabled])).toEqual([
       ["Move Sample Add-on up", true],

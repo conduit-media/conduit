@@ -32,6 +32,11 @@ export function AddonsView({
       const normalizedUrl = input.startsWith("stremio://")
         ? `https://${input.slice("stremio://".length)}`
         : input
+      if (location.protocol === "https:" && /^http:\/\/(?!localhost|127\.0\.0\.1)/i.test(normalizedUrl)) {
+        throw new Error(
+          "Browsers block http:// links on a secure site. Install it from the desktop or mobile app.",
+        )
+      }
       const manifest = await loadManifest(normalizedUrl)
       await api(`/v1/profiles/${profile.id}/addons`, {
         method: "POST",
@@ -74,7 +79,7 @@ export function AddonsView({
           <AddonSourceRow className="p-5" target={profile} profiles={profiles} />
         </Section>
       ) : (
-        <Section title="Install from manifest" description="Paste an add-on manifest URL.">
+        <Section title="Install from URL" description="Paste an add-on manifest or M3U playlist URL.">
           <div className="p-5">
           <form
             className="flex flex-col gap-3 sm:flex-row"
@@ -88,7 +93,7 @@ export function AddonsView({
           >
             <Input
               name="manifestUrl"
-              aria-label="Add-on manifest URL"
+              aria-label="Add-on or playlist URL"
               className="flex-1"
               placeholder="https://addon.example/configured/manifest.json"
               required

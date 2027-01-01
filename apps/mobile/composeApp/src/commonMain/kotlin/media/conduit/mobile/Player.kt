@@ -146,6 +146,7 @@ expect fun NativePlayer(
     loadId: String = "",
     controlsEnabled: Boolean = true,
     compactControls: Boolean = false,
+    live: Boolean = false,
     transportEnabled: Boolean = true,
     presentation: PlaybackPresentation = PlaybackPresentation.FullScreen,
     command: SequencedPlaybackCommand? = null,

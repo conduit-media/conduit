@@ -12,6 +12,8 @@ export interface Profile {
   usesPrimaryAddons?: boolean
   avatarColor?: string | null
   avatarUrl?: string | null
+  liveTv?: boolean
+  liveFavorites?: Array<{ addonId: string; type: string; id: string; name: string }>
   homeRows?: HomeRowSetting[]
   /** Missing on servers from before collections. */
   collections?: MediaCollection[]

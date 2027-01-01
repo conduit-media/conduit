@@ -30,6 +30,30 @@ describe("playback progress outbox", () => {
     vi.restoreAllMocks()
   })
 
+  it("never reads or checkpoints a live window, even with a finite duration", async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal("fetch", fetchMock)
+    let save!: ReturnType<typeof usePlaybackProgress>["save"]
+    function Harness() {
+      save = usePlaybackProgress("profile", "station", {
+        mediaType: "tv",
+        mediaId: "station",
+        name: "Station",
+      }).save
+      return null
+    }
+    root = createRoot(host)
+    await act(async () => {
+      root.render(
+        createElement(QueryClientProvider, { client: queryClient }, createElement(Harness)),
+      )
+    })
+    await save(55, 60, true)
+    await act(async () => root.unmount())
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(window.localStorage.length).toBe(0)
+  })
+
   it("keeps a failed checkpoint and retries the newest position", async () => {
     let save: ((position: number, duration: number, force?: boolean) => Promise<void>) | undefined
     function Harness() {

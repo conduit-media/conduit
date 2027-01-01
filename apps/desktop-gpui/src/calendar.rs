@@ -121,6 +121,7 @@ impl Calendar {
             item: release.item.clone(),
             video_id: release.video_id.clone(),
             start: Start::Browse,
+            addon: None,
         };
         self.posters.update(cx, |_, cx| cx.emit(open));
     }

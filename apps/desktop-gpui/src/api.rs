@@ -22,7 +22,7 @@ use conduit_core::{
     AddonManifest, CatalogItem, CatalogResponse, ExtraArg, PlaybackSource, ResourceRequest, Stream,
     home::HomeRowSetting,
     media::{self, Progress},
-    parse_manifest_json,
+    parse_manifest_json, playlist,
 };
 use reqwest::{Client, Method, RequestBuilder, StatusCode};
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
@@ -144,6 +144,9 @@ pub struct Profile {
     pub avatar_url: Option<String>,
     #[serde(default)]
     pub home_rows: Vec<HomeRowSetting>,
+    pub live_tv: Option<bool>,
+    #[serde(default)]
+    pub live_favorites: Vec<LiveFavorite>,
     /// `None` on servers without collections.
     pub collections: Option<Vec<Collection>>,
     /// The oldest age it may see titles for. The outer one is empty when the server cannot limit
@@ -158,6 +161,25 @@ pub struct Profile {
     /// without PINs.
     #[serde(skip)]
     pub parental_pin: Option<bool>,
+}
+
+/// A channel or event to find again under Favorites. It never holds a stream or artwork URL.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveFavorite {
+    pub addon_id: String,
+    #[serde(rename = "type")]
+    pub media_type: String,
+    pub id: String,
+    pub name: String,
+}
+
+impl LiveFavorite {
+    /// Whether both are the same channel, whatever its name is now.
+    pub fn is(&self, other: &Self) -> bool {
+        let key = |pin: &Self| (pin.addon_id.clone(), pin.media_type.clone(), pin.id.clone());
+        key(self) == key(other)
+    }
 }
 
 /// Tells `null` from a missing value.
@@ -905,7 +927,7 @@ impl Api {
         if Url::parse(&url).is_err() {
             bail!("Enter a complete URL, such as https://addon.example/manifest.json.");
         }
-        let request = HTTP.get(&url);
+        let (request, address) = (HTTP.get(&url), url.clone());
         let manifest = on_runtime(async move {
             let response = request.send().await.context("Could not reach the add-on")?;
             if !response.status().is_success() {
@@ -914,10 +936,14 @@ impl Api {
                     response.status().as_u16()
                 );
             }
-            Ok(parse_manifest_json(&response.text().await?)?)
+            let text = response.text().await?;
+            if playlist::is_playlist(&text) {
+                return Ok(playlist::load(&address, &text)?);
+            }
+            Ok(serde_json::to_value(parse_manifest_json(&text)?)?)
         })
         .await?;
-        let manifest = without_nulls(serde_json::to_value(manifest)?);
+        let manifest = without_nulls(manifest);
         let path = format!("/v1/profiles/{profile}/addons");
         let request = self.request(Method::POST, &path);
         self.send(request.json(&json!({ "manifestUrl": url, "manifest": manifest })))
@@ -1199,6 +1225,9 @@ impl Addon {
         extras: Vec<ExtraArg>,
         timeout: Duration,
     ) -> Result<Value> {
+        if playlist::is_playlist_url(&self.manifest_url) {
+            return self.playlist(resource, id, extras).await;
+        }
         let request = ResourceRequest {
             resource: resource.into(),
             media_type: media_type.into(),
@@ -1207,6 +1236,25 @@ impl Addon {
         };
         let request = HTTP.get(request.url(&self.manifest_url)?).timeout(timeout);
         on_runtime(async move { Ok(check(request.send().await?).await?.json().await?) }).await
+    }
+
+    /// Answers from an installed M3U playlist, downloading it when needed.
+    async fn playlist(&self, resource: &str, id: &str, extras: Vec<ExtraArg>) -> Result<Value> {
+        let (url, resource, id) = (
+            self.manifest_url.clone(),
+            resource.to_owned(),
+            id.to_owned(),
+        );
+        on_runtime(async move {
+            let answer = || playlist::resource(&url, &resource, &id, &extras);
+            if let Some(answer) = answer() {
+                return Ok(answer);
+            }
+            let request = HTTP.get(&url).timeout(REQUEST_TIMEOUT);
+            playlist::load(&url, &check(request.send().await?).await?.text().await?)?;
+            answer().context("The playlist could not be read")
+        })
+        .await
     }
 
     /// Searches one catalog. A slow add-on must not hold up the others.

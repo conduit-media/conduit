@@ -425,8 +425,8 @@ impl Render for AddonsPage {
                     page::section("Linked", "", div(), page::card().child(row.p(px(20.))))
                 }
                 None => page::section(
-                    "Install from manifest",
-                    "Paste an add-on manifest URL.",
+                    "Install from URL",
+                    "Paste an add-on manifest or M3U playlist URL.",
                     div(),
                     page::card().child(install),
                 ),

@@ -6,6 +6,7 @@ pub mod home;
 pub mod language;
 pub mod media;
 pub mod playback;
+pub mod playlist;
 pub mod ratings;
 mod resource;
 pub mod subtitle_sync;
@@ -39,6 +40,17 @@ pub struct CatalogItem {
     pub release_info: Option<String>,
     #[serde(default, deserialize_with = "loose_text")]
     pub imdb_rating: Option<String>,
+    #[serde(default, deserialize_with = "loose_list")]
+    pub genres: Vec<String>,
+}
+
+/// The texts of a list. Anything else counts as an empty one.
+fn loose_list<'de, D: Deserializer<'de>>(value: D) -> Result<Vec<String>, D::Error> {
+    let value = serde_json::Value::deserialize(value)?;
+    let entries = value.as_array().into_iter().flatten();
+    Ok(entries
+        .filter_map(|entry| entry.as_str().map(Into::into))
+        .collect())
 }
 
 /// Text that some add-ons send as a number. Anything else counts as missing, so
@@ -162,6 +174,9 @@ mod wasm {
             )));
         }
         let body = response.text().await.map_err(js_error)?;
+        if playlist::is_playlist(&body) {
+            return to_js_value(&playlist::load(manifest_url, &body).map_err(js_error)?);
+        }
         let manifest = parse_manifest_json(&body).map_err(js_error)?;
         to_js_value(&manifest)
     }
@@ -174,6 +189,14 @@ mod wasm {
         id: &str,
         extras: JsValue,
     ) -> Result<JsValue, JsValue> {
+        if playlist::is_playlist_url(manifest_url) {
+            let extras: Vec<ExtraArg> = serde_wasm_bindgen::from_value(extras).map_err(js_error)?;
+            let answer = || playlist::resource(manifest_url, resource, id, &extras);
+            if answer().is_none() {
+                fetch_manifest(manifest_url).await?;
+            }
+            return to_js_value(&answer());
+        }
         let url = build_resource_url(manifest_url, resource, media_type, id, extras)?;
         let response = Request::get(&url).send().await.map_err(js_error)?;
         if !response.ok() {

@@ -46,6 +46,13 @@ pub enum BrowseTarget {
     Search(String),
 }
 
+/// Whether a type of title is live TV.
+pub fn is_live(kind: &str) -> bool {
+    ["tv", "live", "iptv"]
+        .iter()
+        .any(|name| kind.eq_ignore_ascii_case(name))
+}
+
 pub struct Discover {
     source: Catalogs,
     posters: Entity<Posters>,
@@ -86,7 +93,7 @@ impl Discover {
         cx.observe(&posters, |_, _, cx| cx.notify()).detach();
         let source = library.read(cx).catalogs(profile);
         let mut discover = Self {
-            catalogs: browsable(&source),
+            catalogs: browsable(&source, profile),
             source,
             posters,
             chosen: 0,
@@ -115,7 +122,7 @@ impl Discover {
     ) {
         let source = library.read(cx).catalogs(profile);
         let shown = self.catalogs.get(self.chosen).cloned();
-        let catalogs = browsable(&source);
+        let catalogs = browsable(&source, profile);
         let place = shown.and_then(|(addon, shown)| {
             let mut catalogs = catalogs.iter();
             let place = catalogs.position(|(from, catalog)| {
@@ -420,12 +427,15 @@ impl Render for Discover {
     }
 }
 
-/// The catalogs to choose from, each with its add-on.
-fn browsable(source: &Catalogs) -> Vec<(usize, CatalogDescriptor)> {
+/// The catalogs to choose from, each with its add-on. Live ones may have a page of their own.
+fn browsable(source: &Catalogs, profile: &Profile) -> Vec<(usize, CatalogDescriptor)> {
     let addons = source.addons.iter().enumerate();
     let catalogs = addons.flat_map(|(index, addon)| {
         let catalogs = addon.manifest.catalogs.iter();
-        let catalogs = catalogs.filter(|catalog| is_browsable(catalog));
+        let catalogs = catalogs.filter(|catalog| {
+            is_browsable(catalog)
+                && !(profile.live_tv == Some(true) && is_live(&catalog.media_type))
+        });
         catalogs.map(move |catalog| (index, catalog.clone()))
     });
     catalogs.collect()
@@ -470,7 +480,7 @@ pub fn genres(catalog: Option<&CatalogDescriptor>) -> Vec<(Option<String>, Strin
 }
 
 /// Adds the titles that are new. `false` when there were none.
-fn append(items: &mut Vec<CatalogItem>, page: Vec<CatalogItem>) -> bool {
+pub fn append(items: &mut Vec<CatalogItem>, page: Vec<CatalogItem>) -> bool {
     let before = items.len();
     let mut seen: HashSet<_> = items.iter().map(library::key).collect();
     items.extend(
@@ -481,7 +491,7 @@ fn append(items: &mut Vec<CatalogItem>, page: Vec<CatalogItem>) -> bool {
 }
 
 /// Turns the id "top-rated" into "Top Rated".
-fn readable(id: &str) -> String {
+pub fn readable(id: &str) -> String {
     let words = id.split(['-', ' ']).map(|word| {
         let mut letters = word.chars();
         let first = letters.next().map(char::to_uppercase);

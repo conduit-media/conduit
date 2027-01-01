@@ -247,6 +247,7 @@ fn continue_card(
                 Start::Browse
             },
             video_id,
+            addon: None,
         },
     }
 }

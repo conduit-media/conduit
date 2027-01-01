@@ -7,6 +7,8 @@ use std::sync::Mutex;
 
 const PROTOCOL_VERSION: u32 = 2;
 const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
+/// Playlists of a whole IPTV provider go through the shared core in one message.
+const MAX_CORE_MESSAGE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_REQUEST_ID_BYTES: usize = 128;
 const MAX_PENDING_CANCELLATIONS: usize = 256;
 
@@ -498,8 +500,8 @@ fn domain_response(action: *const c_char) -> *mut c_char {
                 .to_string();
             }
         };
-        if action.len() > MAX_MESSAGE_BYTES {
-            return r#"{"ok":false,"error":{"code":"message_too_large","message":"action exceeds the 1 MiB limit"}}"#.into();
+        if action.len() > MAX_CORE_MESSAGE_BYTES {
+            return r#"{"ok":false,"error":{"code":"message_too_large","message":"action exceeds the 64 MiB limit"}}"#.into();
         }
         evaluate_json(action)
     }))

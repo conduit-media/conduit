@@ -520,7 +520,7 @@ private fun TvAddonManager(model: TvShellModel) {
             TvSectionLabel("Install", Modifier.padding(start = 14.dp, top = 12.dp))
             Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 TvTextField(
-                    manifestUrl, { manifestUrl = it }, "Manifest link", Modifier.weight(1f),
+                    manifestUrl, { manifestUrl = it }, "Add-on or M3U playlist link", Modifier.weight(1f),
                     placeholder = "https://…/manifest.json", keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done, onImeAction = install,
                 )
                 TvButton(if (busy) "Working…" else "Install", onClick = install, primary = true, enabled = !busy && normalizeManifestUrl(manifestUrl).isNotBlank())
@@ -634,7 +634,8 @@ private fun TvHomeRows(model: TvShellModel) {
     var renaming by remember { mutableStateOf<HomeRow?>(null) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val dirty = homeRowSettings(rows, saved) != homeRowSettings(savedRows, saved)
+    var liveTv by remember(profile?.id, profile?.liveTv) { mutableStateOf(profile?.liveTv) }
+    val dirty = liveTv != profile?.liveTv || homeRowSettings(rows, saved) != homeRowSettings(savedRows, saved)
     val shown = rows.count { it.enabled }
     // Arrows stay in place at the ends so focus never lands on a removed button.
     fun move(index: Int, offset: Int) {
@@ -647,7 +648,7 @@ private fun TvHomeRows(model: TvShellModel) {
         scope.launch {
             saving = true
             error = null
-            runCatching { model.api.updateHomeRows(endpoint.baseUrl, model.account.session.token, profileId, homeRowSettings(rows, saved)) }
+            runCatching { model.api.updateHomeRows(endpoint.baseUrl, model.account.session.token, profileId, homeRowSettings(rows, saved), liveTv) }
                 .onSuccess { model.onProfilesChanged(null) }
                 .onFailure { error = it.message ?: "Unable to save home rows" }
             saving = false
@@ -655,6 +656,7 @@ private fun TvHomeRows(model: TvShellModel) {
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        liveTv?.let { TvSettingToggle("Show Live TV", "Move live catalogs into a separate tab", it) { value -> liveTv = value } }
         TvSectionLabel("Home rows · $shown of ${rows.size} shown", Modifier.padding(start = 14.dp, top = 12.dp))
         // Disabled buttons drop focus to the section list, which switches sections and discards edits.
         Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

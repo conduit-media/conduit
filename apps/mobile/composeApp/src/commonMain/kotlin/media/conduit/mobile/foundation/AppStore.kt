@@ -7,6 +7,7 @@ import media.conduit.mobile.account.SessionVault
 enum class AppDestination(val label: String, val showInNavigation: Boolean = true) {
     Home("Home"),
     Search("Discover"),
+    LiveTv("Live TV", showInNavigation = false),
     Library("Library"),
     Calendar("Calendar", showInNavigation = false),
     Downloads("Downloads", showInNavigation = false),

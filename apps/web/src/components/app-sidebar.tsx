@@ -2,6 +2,7 @@ import {
   CalendarDays,
   Download,
   Compass,
+  Tv,
   Home,
   Library,
   Puzzle,
@@ -9,11 +10,12 @@ import {
   type LucideIcon,
 } from "lucide-react"
 
-export type AppSection = "home" | "discover" | "library" | "continue" | "calendar" | "addons" | "settings" | "updates"
+export type AppSection = "home" | "live" | "discover" | "library" | "continue" | "calendar" | "addons" | "settings" | "updates"
 
 const items: Array<{ id: AppSection; label: string; icon: LucideIcon; primary?: boolean }> = [
   { id: "home", label: "Home", icon: Home, primary: true },
   { id: "discover", label: "Discover", icon: Compass, primary: true },
+  { id: "live", label: "Live TV", icon: Tv, primary: true },
   { id: "library", label: "Library", icon: Library, primary: true },
   { id: "calendar", label: "Calendar", icon: CalendarDays },
   { id: "addons", label: "Add-ons", icon: Puzzle },
@@ -24,8 +26,10 @@ const items: Array<{ id: AppSection; label: string; icon: LucideIcon; primary?: 
 export function AppSidebar({
   active,
   onNavigate,
+  liveTv = false,
   updateCount = 0,
 }: {
+  liveTv?: boolean
   updateCount?: number
   /** Undefined while search results replace the section, so no item looks current. */
   active?: AppSection
@@ -37,7 +41,7 @@ export function AppSidebar({
         className="mx-auto flex h-16 max-w-lg touch-none items-center justify-around px-2 md:h-full md:touch-auto md:flex-col md:justify-start md:gap-2 md:py-4"
         aria-label="Main navigation"
       >
-        {items.map((item) => {
+        {items.filter(item => item.id !== "live" || liveTv).map((item) => {
           const Icon = item.icon
           const selected = active === item.id
           return (

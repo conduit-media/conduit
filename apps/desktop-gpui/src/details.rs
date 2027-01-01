@@ -202,7 +202,11 @@ impl Details {
             }
         })
         .detach();
-        let addons = library.read(cx).addons();
+        let mut addons = library.read(cx).addons();
+        if let Some(only) = &open.addon {
+            let addon = addons.iter().filter(|addon| addon.id == *only);
+            addons = addon.cloned().collect();
+        }
         let mut details = Self {
             focus,
             addons,
@@ -386,7 +390,7 @@ impl Details {
         Artwork {
             pending: false,
             background: item.background,
-            logo: self.meta.as_ref().and_then(|meta| meta.logo.clone()),
+            logo: self.meta.as_ref().and_then(Meta::title_logo),
             poster: item.poster,
         }
     }
@@ -1100,7 +1104,7 @@ impl Details {
 
     fn title_summary(&self, actions: Div, window: &Window, cx: &mut Context<Self>) -> Div {
         let name = self.name().to_owned();
-        let logo = self.meta.as_ref().and_then(|meta| meta.logo.clone());
+        let logo = self.meta.as_ref().and_then(Meta::title_logo);
         let logo = logo.map(|url| title_logo(url, window));
         let logo_failed = logo.as_ref().is_some_and(|logo| logo.failed(cx));
         let logo_shown = logo.as_ref().map_or(0., |logo| logo.shown(cx));

@@ -21,6 +21,7 @@ import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import kotlin.concurrent.Volatile
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.Json
@@ -44,6 +45,8 @@ import kotlinx.serialization.json.int
 import kotlinx.serialization.json.intOrNull
 import io.ktor.http.encodeURLPathPart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -96,6 +99,16 @@ data class ProfileSummary(
     val lock: String? = null,
     /** The oldest age the profile may see titles for, null without a limit, or [UNSUPPORTED_RATING_LIMIT]. */
     val ratingLimit: Int? = UNSUPPORTED_RATING_LIMIT,
+    val liveTv: Boolean? = null,
+    val liveFavorites: List<LiveFavorite> = emptyList(),
+)
+
+@Serializable
+data class LiveFavorite(
+    val addonId: String,
+    val type: String,
+    val id: String,
+    val name: String,
 )
 
 @Serializable
@@ -394,7 +407,15 @@ data class CatalogItem(
     val releaseInfo: String? = null,
     @Serializable(with = AnyTextSerializer::class) val logo: String? = null,
     @Serializable(with = AnyTextSerializer::class) val imdbRating: String? = null,
+    @Serializable(with = AnyListSerializer::class) val genres: List<String> = emptyList(),
+    @kotlinx.serialization.Transient val liveAddonId: String? = null,
 )
+
+/** The texts of a list. Anything else counts as an empty one. */
+internal object AnyListSerializer : JsonTransformingSerializer<List<String>>(ListSerializer(String.serializer())) {
+    override fun transformDeserialize(element: JsonElement): JsonElement =
+        JsonArray((element as? JsonArray).orEmpty().filter { it is JsonPrimitive && it.isString })
+}
 
 /** Some add-ons send a number, or something else, where the others send text. That must not cost the whole row. */
 internal object AnyTextSerializer : JsonTransformingSerializer<String>(String.serializer()) {
@@ -600,6 +621,8 @@ private suspend inline fun <reified T> HttpResponse.decodeAddonBody(
     }
 }
 
+private inline fun <reified T> JsonElement.decodeAddon(): T = addonJson.decodeFromJsonElement(this)
+
 private fun normalizeMetaResponse(value: JsonElement): JsonElement {
     val root = value as? JsonObject ?: return value
     val meta = root["meta"] as? JsonObject ?: return value
@@ -673,9 +696,16 @@ data class DiscoverCatalog(
     val supportsGenre: Boolean,
     val genres: List<String>,
     val genreRequired: Boolean,
+    val supportsSearch: Boolean = false,
+    val supportsSkip: Boolean = false,
     /** What a collection is made of, or null for an add-on's own catalog. */
     val sources: List<JsonObject>? = null,
 )
+
+internal fun isLiveType(type: String) = when (type.lowercase()) {
+    "tv", "live", "iptv" -> true
+    else -> false
+}
 
 fun discoverCatalogs(addons: List<InstalledAddonSummary>): List<DiscoverCatalog> = addons
     .filter(InstalledAddonSummary::enabled)
@@ -700,6 +730,8 @@ fun discoverCatalogs(addons: List<InstalledAddonSummary>): List<DiscoverCatalog>
                 name = catalog["name"]?.jsonPrimitive?.contentOrNull ?: id.replaceFirstChar(Char::uppercase),
                 supportsGenre = genre != null,
                 genres = genre?.get("options")?.jsonArray.orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull },
+                supportsSearch = extras.any { it["name"]?.jsonPrimitive?.contentOrNull == "search" },
+                supportsSkip = extras.any { it["name"]?.jsonPrimitive?.contentOrNull == "skip" },
                 genreRequired = genre?.get("isRequired")?.jsonPrimitive?.booleanOrNull == true,
                 sources = addon.collectionSources(catalog),
             )
@@ -1052,10 +1084,27 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
         if (!response.status.isSuccess()) throw serverMessage(response, "Add-on change")
     }
 
-    suspend fun updateHomeRows(baseUrl: String, token: String, profileId: String, homeRows: List<HomeRowSetting>): ProfileSummary {
+    suspend fun updateLiveFavorites(baseUrl: String, token: String, profileId: String, favorites: List<LiveFavorite>) {
+        val response = client.patch("$baseUrl/v1/profiles/$profileId") {
+            bearerAuth(token)
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonObject { put("liveFavorites", JsonArray(favorites.map {
+                buildJsonObject {
+                    put("addonId", it.addonId)
+                    put("type", it.type)
+                    put("id", it.id)
+                    put("name", it.name)
+                }
+            })) })
+        }
+        if (!response.status.isSuccess()) throw ServerRequestException("Unable to save favorites", response.status.value)
+    }
+
+    suspend fun updateHomeRows(baseUrl: String, token: String, profileId: String, homeRows: List<HomeRowSetting>, liveTv: Boolean? = null): ProfileSummary {
         val response = client.patch("$baseUrl/v1/profiles/$profileId") {
             bearerAuth(token); contentType(ContentType.Application.Json)
             setBody(buildJsonObject {
+                liveTv?.let { put("liveTv", it) }
                 put("homeRows", JsonArray(homeRows.map { row ->
                     buildJsonObject {
                         put("key", row.key); put("enabled", row.enabled); row.title?.let { put("title", it) }
@@ -1159,7 +1208,11 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
         val manifestUrl = rawUrl.trim().let { if (it.startsWith("stremio://")) "https://${it.removePrefix("stremio://")}" else it }
         val manifestResponse = client.get(manifestUrl)
         if (!manifestResponse.status.isSuccess()) throw ServerRequestException("Manifest returned HTTP ${manifestResponse.status.value}")
-        val manifest = manifestResponse.body<JsonObject>()
+        val text = manifestResponse.bodyAsText()
+        val manifest = withContext(Dispatchers.Default) {
+            if (text.trimStart('\uFEFF', ' ', '\r', '\n').startsWith("#EXT")) loadPlaylist(manifestUrl, text)
+            else addonJson.parseToJsonElement(text).jsonObject
+        }
         val response = client.post("$baseUrl/v1/profiles/$profileId/addons") {
             bearerAuth(token); contentType(ContentType.Application.Json)
             setBody(buildJsonObject { put("manifestUrl", manifestUrl); put("manifest", manifest) })
@@ -1505,8 +1558,9 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
         addons: List<InstalledAddonSummary>,
         settings: List<HomeRowSetting> = emptyList(),
         previous: List<HomeCatalog> = emptyList(),
+        separateLive: Boolean = false,
     ): Flow<HomeCatalogResult> = flow {
-        val rows = arrangeHomeRows(addons, settings).filter { it.enabled }
+        val rows = arrangeHomeRows(addons, settings).filter { it.enabled && !(separateLive && isLiveType(it.type)) }
         val earlier = previous.associateBy { it.key }
         val answers = mutableMapOf<String, Result<HomeCatalog>>()
         suspend fun emitRows() {
@@ -1530,6 +1584,7 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
     private suspend fun loadHomeCatalog(row: HomeRow, addons: List<InstalledAddonSummary>, requests: HomeRequests): HomeCatalog {
         fun catalog(items: List<CatalogItem>) = HomeCatalog(row.key, row.title, items, row.addonId, row.type, row.catalogId)
         row.sources?.let { return catalog(loadCollection(addons, it, home = requests).items) }
+        playlistResource(row.manifestUrl, "catalog", row.catalogId)?.let { return catalog(it.decodeAddon<CatalogResponse>().metas) }
         val manifestUrl = row.manifestUrl.substringBefore('?').substringBefore('#')
         val base = manifestUrl.substringBeforeLast('/', manifestUrl).trimEnd('/')
         val response = catalogResponse("$base/catalog/${row.type.encodeURLPathPart()}/${row.catalogId.encodeURLPathPart()}.json", requests)
@@ -1553,10 +1608,12 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
             val results = Channel<Result<CachedMeta>>(candidates.size)
             val jobs = candidates.map { addon -> launch {
                 results.send(runCatching {
-                    val url = resourceUrl(addon.manifestUrl, "meta", type, id)
-                    val response = client.get(url)
-                    if (!response.status.isSuccess()) error("metadata request failed")
-                    val metadata = response.decodeAddonBody<MetaResponse>(::normalizeMetaResponse).meta
+                    val playlist = playlistResource(addon.manifestUrl, "meta", id)
+                    val url = if (playlist != null) addon.manifestUrl else resourceUrl(addon.manifestUrl, "meta", type, id)
+                    val metadata = (playlist?.decodeAddon<MetaResponse>() ?: client.get(url).let { response ->
+                        if (!response.status.isSuccess()) error("metadata request failed")
+                        response.decodeAddonBody<MetaResponse>(::normalizeMetaResponse)
+                    }).meta
                         ?: error("add-on returned no metadata")
                     CachedMeta(url, metadata)
                 })
@@ -1618,15 +1675,19 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
             async {
                 val started = TimeSource.Monotonic.markNow()
                 val result = runCatching {
-                    val response = client.get(resourceUrl(addon.manifestUrl, "stream", type, videoId))
-                    if (!response.status.isSuccess()) {
-                        throw ServerRequestException(
-                            "Stream request returned HTTP ${response.status.value}",
-                            response.status.value,
-                        )
+                    val playlist = playlistResource(addon.manifestUrl, "stream", videoId)
+                    val answer = playlist?.decodeAddon<StreamsResponse>() ?: run {
+                        val response = client.get(resourceUrl(addon.manifestUrl, "stream", type, videoId))
+                        if (!response.status.isSuccess()) {
+                            throw ServerRequestException(
+                                "Stream request returned HTTP ${response.status.value}",
+                                response.status.value,
+                            )
+                        }
+                        response.decodeAddonBody<StreamsResponse>()
                     }
                     val name = addon.manifest["name"]?.jsonPrimitive?.contentOrNull ?: addon.manifestId
-                    response.decodeAddonBody<StreamsResponse>().streams.map { StreamSource(addon.id, name, it) }
+                    answer.streams.map { StreamSource(addon.id, name, it) }
                 }
                 if (debugLogging) {
                     val failure = result.exceptionOrNull()
@@ -1677,15 +1738,18 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
         }.map { (addon, type, id, catalogName) ->
             async {
                 runCatching {
-                    val url = resourceUrl(addon.manifestUrl, "catalog", type, id, "search", query)
-                    val response = client.get(url)
-                    if (!response.status.isSuccess()) error("search failed")
+                    val playlist = playlistResource(addon.manifestUrl, "catalog", id, listOf("search" to query))
+                    val answer = playlist?.decodeAddon<CatalogResponse>() ?: run {
+                        val response = client.get(resourceUrl(addon.manifestUrl, "catalog", type, id, "search", query))
+                        if (!response.status.isSuccess()) error("search failed")
+                        response.decodeAddonBody<CatalogResponse>()
+                    }
                     val addonName = addon.manifest["name"]?.jsonPrimitive?.contentOrNull ?: addon.manifestId
                     val typeLabel = when (type.lowercase()) { "movie" -> "Movies"; "series" -> "Series"; else -> type.replaceFirstChar(Char::uppercase) }
                     HomeCatalog(
                         key = "search:${addon.id}:$type:$id",
                         title = "$catalogName · $typeLabel",
-                        items = response.decodeAddonBody<CatalogResponse>().metas.distinctBy { "${it.type}:${it.id}" },
+                        items = answer.metas.distinctBy { "${it.type}:${it.id}" },
                         addonId = addon.id,
                         type = type,
                         catalogId = id,
@@ -1712,11 +1776,14 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
         genre: String?,
         skip: Int,
         home: HomeRequests? = null,
+        search: String? = null,
     ): List<CatalogItem> {
         val extras = buildList {
+            search?.let { add("search" to it) }
             genre?.let { add("genre" to it) }
             if (skip > 0) add("skip" to skip.toString())
         }
+        playlistResource(manifestUrl, "catalog", id, extras)?.let { return it.decodeAddon<CatalogResponse>().metas }
         val response = catalogResponse(resourceUrl(manifestUrl, "catalog", type, id, extras), home)
         if (!response.status.isSuccess()) {
             throw ServerRequestException("$name returned HTTP ${response.status.value}", response.status.value)
@@ -1726,6 +1793,48 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
 
     private suspend fun catalogResponse(url: String, home: HomeRequests?): HttpResponse =
         home.turn(url) { client.get(url) { if (home != null) homeCatalogTimeout() } }
+
+    /** What an installed M3U playlist answers, downloading it when needed. Null for every other add-on. */
+    private suspend fun playlistResource(
+        url: String,
+        resource: String,
+        id: String,
+        extras: List<Pair<String, String>> = emptyList(),
+    ): JsonElement? {
+        if (url.substringBefore('?').trimEnd('/').endsWith("manifest.json")) return null
+        suspend fun answer() = withContext(Dispatchers.Default) {
+            coreValue(buildJsonObject {
+                put("type", "playlistResource")
+                put("url", url)
+                put("resource", resource)
+                put("id", id)
+                put("extras", coreExtras(extras))
+            }).takeIf { it != JsonNull }
+        }
+        return answer() ?: playlistDownloads.withLock {
+            answer() ?: run {
+                val response = client.get(url)
+                if (!response.status.isSuccess()) {
+                    throw ServerRequestException("Playlist returned HTTP ${response.status.value}", response.status.value)
+                }
+                val text = response.bodyAsText()
+                withContext(Dispatchers.Default) { loadPlaylist(url, text) }
+                answer()
+            }
+        }
+    }
+
+    private val playlistDownloads = Mutex()
+
+    private fun loadPlaylist(url: String, text: String): JsonObject = coreValue(buildJsonObject {
+        put("type", "loadPlaylist")
+        put("url", url)
+        put("text", text)
+    }).jsonObject
+
+    private fun coreExtras(extras: List<Pair<String, String>>) = JsonArray(extras.map { (name, value) ->
+        buildJsonObject { put("name", name); put("value", value) }
+    })
 
     private fun resourceUrl(
         manifestUrl: String,
@@ -1754,9 +1863,7 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
         put("resource", resource)
         put("mediaType", type)
         put("id", id)
-        put("extras", JsonArray(extras.map { (name, value) ->
-            buildJsonObject { put("name", name); put("value", value) }
-        }))
+        put("extras", coreExtras(extras))
     }).jsonPrimitive.content
 
     suspend fun generateRecoveryCodes(baseUrl: String, token: String): List<String> {

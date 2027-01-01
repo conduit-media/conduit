@@ -98,6 +98,7 @@ actual fun NativePlayer(
     loadId: String,
     controlsEnabled: Boolean,
     compactControls: Boolean,
+    live: Boolean,
     transportEnabled: Boolean,
     presentation: PlaybackPresentation,
     command: SequencedPlaybackCommand?,
@@ -549,7 +550,7 @@ actual fun NativePlayer(
                         .padding(horizontal = compactInsets?.horizontal ?: 18.dp)
                         .padding(top = controlsTopPadding, bottom = compactInsets?.bottom ?: PLAYER_CONTROLS_BOTTOM_PADDING_DP.dp),
                 ) {
-                    PlayerTimeline(
+                    if (!live) PlayerTimeline(
                         compact = compactControls,
                         bufferedPositionMs = bufferedPositionMs,
                         enabled = !compactControls || transportEnabled,
@@ -578,8 +579,8 @@ actual fun NativePlayer(
                         controlsVisible = true
                     }
                     if (!compactControls) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        IosPlayerTimePill(elapsed)
-                        IosPlayerTimePill(
+                        IosPlayerTimePill(if (live) "● Live" else elapsed)
+                        if (!live) IosPlayerTimePill(
                             value = end,
                             onClick = toggleTime,
                             contentDescription = if (showRemainingTime) {
@@ -708,7 +709,7 @@ actual fun NativePlayer(
                             compact = compactControls,
                             expanded = optionsExpanded,
                             onExpandedChange = { optionsExpanded = it },
-                            time = { CompactPlayerTime(elapsed, end, showRemainingTime, toggleTime) },
+                            time = { if (live) IosPlayerTimePill("● Live") else CompactPlayerTime(elapsed, end, showRemainingTime, toggleTime) },
                             actions = actions,
                         )
                     }

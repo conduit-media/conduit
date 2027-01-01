@@ -48,6 +48,7 @@ export interface CatalogItem {
   type: string
   name: string
   poster?: string
+  logo?: string
   background?: string
   description?: string
   releaseInfo?: string
@@ -71,7 +72,6 @@ export interface Video {
 }
 
 export interface MetaItem extends CatalogItem {
-  logo?: string
   defaultVideoId?: string
   releaseInfo?: string
   runtime?: string

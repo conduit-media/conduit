@@ -99,7 +99,7 @@ internal class DownloadFiles : DownloadPlatform {
             ?: 0L
     }
 
-    /** iOS only lets the app open unencrypted links on this device. */
+    /** Unencrypted links only work on this device, as on Android. */
     override fun allows(url: String): Boolean {
         val target = NSURL.URLWithString(url) ?: return false
         return target.scheme?.lowercase() == "https" || target.host == "localhost"
