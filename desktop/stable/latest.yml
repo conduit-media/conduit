@@ -1,6 +1,6 @@
-version: 0.1.9
+version: 0.1.10
 files:
-  - url: https://github.com/conduit-media/conduit/releases/download/desktop/v0.1.9/conduit-0.1.9-windows-x64.exe
-    sha512: kmYkaKQ7REqlsj/2QZlSV2U5xj4N8UTJ4hMtE0X3OLJ1/gV6Tfgjq6wqLk+8d9lbmwg1htGoB7KBhlqsC6gEmw==
-    size: 45118850
-releaseDate: 2026-12-26T18:31:24Z
+  - url: https://github.com/conduit-media/conduit/releases/download/desktop/v0.1.10/conduit-0.1.10-windows-x64.exe
+    sha512: giUU17K6qrzrxIW14yo0aAr0yMEIX3/LCVXSyOqmk2hT+qrVPoI9n/5gc+RNw55sEDmvexYb1Em6eGN9DIOqtw==
+    size: 45147322
+releaseDate: 2027-01-01T22:41:23Z

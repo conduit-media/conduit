@@ -1,6 +1,6 @@
-version: 0.1.10-nightly.20261231.117
+version: 0.1.10
 files:
-  - url: https://github.com/conduit-media/conduit/releases/download/desktop/v0.1.10-nightly.20261231.117/conduit-0.1.10-nightly.20261231.117-linux-x86_64.AppImage
-    sha512: Wc/xEsyAnggtr3FkyPTUxKcWUaNuT3vlou5RvcSmWjbuli3P9XTfK38h8w6jbQR3tj6BzqmfNKS85sNpAlx1/Q==
-    size: 39217656
-releaseDate: 2026-12-31T15:22:51Z
+  - url: https://github.com/conduit-media/conduit/releases/download/desktop/v0.1.10/conduit-0.1.10-linux-x86_64.AppImage
+    sha512: 9usMcI3IB8verJbnJT0QS5GPr9KBisVArCsYgcb7pJThTnB8oFUbKykiYbVnLGxtVU6kLn1BbTFeguc/7GI0xw==
+    size: 39221752
+releaseDate: 2027-01-01T22:41:23Z
