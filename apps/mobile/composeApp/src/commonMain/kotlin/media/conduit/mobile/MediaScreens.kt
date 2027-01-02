@@ -1951,7 +1951,8 @@ internal fun MediaDetailsScreen(
                             autoResumeStage = AutoResumeStage.Picker
                             return@launch
                         }
-                        playbackSession.showNotice("Source failed. Trying ${sourceLabel(next)}")
+                        // Phones and tablets show the try on the loading cover.
+                        if (tv != null) playbackSession.showNotice("Source failed. Trying ${sourceLabel(next)}")
                         currentAddonId = next.addonId
                         currentAddonName = next.addonName
                         selectedPlaybackSources = selectedPlaybackSources + (failedVideoId to automaticSource(next, chosen))
@@ -2436,6 +2437,7 @@ internal fun MediaDetailsScreen(
                 title = meta?.name ?: item.name,
                 status = if (waitingForSavedPlayback) "Finding source…" else openingStatus,
                 modifier = Modifier.fillMaxSize(),
+                sourceTry = playbackSession.sourceFallback.tryFor(requestIdentity),
             )
             IconButton(
                 onClick = if (waitingForSavedPlayback) {
@@ -3040,15 +3042,17 @@ internal fun MediaDetailsScreen(
 internal fun PlayerOpeningOverlay(
     artwork: String?,
     logo: String?,
-    title: String,
+    /** Null leaves the logo and title out. */
+    title: String?,
     status: String? = null,
     modifier: Modifier = Modifier,
+    sourceTry: SourceTry? = null,
 ) {
     Box(modifier.background(Color.Black)) {
         FadingArtwork(artwork, null, Modifier.fillMaxSize())
         Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = .64f)))
         val indicator = logo?.takeIf(String::isNotBlank) ?: artwork
-        if (indicator != null) {
+        if (title != null && indicator != null) {
             AsyncImage(
                 model = indicator,
                 contentDescription = title,
@@ -3058,7 +3062,7 @@ internal fun PlayerOpeningOverlay(
                     .fillMaxWidth(.28f)
                     .heightIn(max = 100.dp),
             )
-        } else {
+        } else if (title != null) {
             Text(
                 title,
                 color = Color.White,
@@ -3070,7 +3074,9 @@ internal fun PlayerOpeningOverlay(
                     .align(Alignment.Center),
             )
         }
-        status?.let {
+        if (sourceTry != null) {
+            SourceTryStatus(sourceTry, status, Modifier.align(Alignment.BottomCenter))
+        } else status?.let {
             Text(
                 it,
                 color = Color.White.copy(alpha = .78f),

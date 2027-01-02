@@ -2346,6 +2346,7 @@ private fun BoxScope.PlaybackSessionHost(
         else -> "Finding source..."
     }
     val presentPlaybackError = session.presentedError != null
+    val showPlaybackError = presentPlaybackError && fullScreen && !streamInfoOpen && tv == null
     // The opening cover is never left up for good, whatever stopped the load. Failing over
     // to another automatic source keeps the cover up, so it does not restart this limit.
     val loadPending = (playbackTransition != null || initialPlaybackLoad) &&
@@ -2472,7 +2473,7 @@ private fun BoxScope.PlaybackSessionHost(
         CompositionLocalProvider(
             LocalPlayerEngineBridge provides engineBridge.takeIf { tv != null },
             LocalTranslucentPlayerPanels provides preferences.translucentPlayerPanels,
-            LocalAppPlayerPanelOpen provides appPlayerPanelOpen,
+            LocalAppPlayerPanelOpen provides (appPlayerPanelOpen || showPlaybackError),
         ) {
         if (cast != null && casting) CastPlayer(
             cast = cast,
@@ -2481,7 +2482,7 @@ private fun BoxScope.PlaybackSessionHost(
             presentation = session.presentation,
             controlsEnabled = playbackTransition == null && miniMotion.fillsScreen,
             compactControls = compactControls,
-            panelOpen = appPlayerPanelOpen,
+            panelOpen = appPlayerPanelOpen || showPlaybackError,
             hasNext = upNext != null,
             currentPlayback = { controller.state.playback },
             onNext = controller::playNext,
@@ -2614,17 +2615,22 @@ private fun BoxScope.PlaybackSessionHost(
                 }
             }
             if (playbackTransition != null || (initialPlaybackLoad && !presentPlaybackError)) {
+                val sourceTry = controller.sourceFallback
+                    .tryFor(if (playbackTransition != null) playbackTransition.identity else request.identity)
+                    .takeIf { !presentPlaybackError && session.streamPicker == null }
                 PlayerOpeningOverlay(
                     artwork = playbackTransition?.artwork ?: coverRequest?.artwork,
                     logo = playbackTransition?.logo ?: coverRequest?.logo,
-                    title = playbackTransition?.title ?: request.mediaName,
-                    status = transitionStatus,
+                    title = (playbackTransition?.title ?: request.mediaName).takeUnless { showPlaybackError },
+                    status = transitionStatus.takeUnless { showPlaybackError || (sourceTry != null && !torrentLoading) },
                     modifier = Modifier.matchParentSize(),
+                    sourceTry = sourceTry,
                 )
             }
             if (!streamInfoOpen && fullScreen && playbackTransition == null && session.playback.buffering && !initialPlaybackLoad && !presentPlaybackError) {
                 PlayerBufferingOverlay(Modifier.matchParentSize())
             }
+            if (showPlaybackError) Box(Modifier.matchParentSize().background(Color.Black.copy(.58f)))
             FadingChrome(
                 playbackTransition != null || ((controlsVisible || casting) && !appPlayerPanelOpen && !playerOverlayVisible) || pipHandoffVisible,
                 Modifier.align(Alignment.TopStart),
@@ -2729,40 +2735,26 @@ private fun BoxScope.PlaybackSessionHost(
                     border = BorderStroke(1.dp, Color.White.copy(.14f)),
                 ) { Text(notice, color = Color.White, modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp)) }
             }
-            if (!streamInfoOpen && fullScreen) session.presentedError?.let { message ->
-                Box(Modifier.matchParentSize().background(Color.Black.copy(.58f))) {
-                    Surface(
-                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
-                        color = Color(0xFA08080A),
-                        tonalElevation = 0.dp,
-                        shadowElevation = 18.dp,
-                    ) {
-                        Column(
-                            Modifier.navigationBarsPadding().padding(horizontal = 22.dp, vertical = 18.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(session.errorTitle, color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                            Text(message, color = Color.White.copy(.72f), style = MaterialTheme.typography.bodyMedium)
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                val nextOffered = controller.nextSourceOffered
-                                if (nextOffered) ConduitButton(DialogAction("Try next source", onClick = controller::tryNextSource), main = true)
-                                ConduitButton(DialogAction("Retry", onClick = controller::retry), main = !nextOffered)
-                                if (!request.isDownload) ConduitButton(DialogAction("Choose source", onClick = controller::openSources))
-                                val remaining = queueAfterSkip(snapshot?.queue.orEmpty(), session.targetIdentity, session.failedMidPlay)
-                                if (remaining != null) {
-                                    ConduitButton(DialogAction("Skip item") {
-                                        scope.launch {
-                                            if (onMutation(ProfileMutation.SetQueue(remaining)).isSuccess) {
-                                                remaining.firstOrNull()?.let(controller::playQueueItem) ?: controller.close()
-                                            }
-                                        }
-                                    })
+            if (showPlaybackError) session.presentedError?.let { message ->
+                val remaining = queueAfterSkip(snapshot?.queue.orEmpty(), session.targetIdentity, session.failedMidPlay)
+                PlayerErrorCard(
+                    title = session.errorTitle,
+                    message = message,
+                    onRetry = controller::retry,
+                    onNextSource = (controller::tryNextSource).takeIf { controller.nextSourceOffered },
+                    onChooseSource = (controller::openSources).takeIf { !request.isDownload },
+                    onSkip = remaining?.let {
+                        {
+                            scope.launch {
+                                if (onMutation(ProfileMutation.SetQueue(remaining)).isSuccess) {
+                                    remaining.firstOrNull()?.let(controller::playQueueItem) ?: controller.close()
                                 }
-                                ConduitButton(DialogAction("Close", onClick = controller::close))
                             }
                         }
-                    }
-                }
+                    },
+                    onClose = controller::close,
+                    modifier = Modifier.matchParentSize(),
+                )
             }
             val compactUpNext = with(density) {
                 containerSize.width.toDp() < 600.dp || containerSize.height.toDp() < 600.dp
@@ -2780,7 +2772,7 @@ private fun BoxScope.PlaybackSessionHost(
             } else {
                 0.dp
             }
-            if (!streamInfoOpen && !playerOverlayVisible && upNextVisible) {
+            if (!streamInfoOpen && !playerOverlayVisible && upNextVisible && !showPlaybackError) {
                 Surface(
                     Modifier
                         .align(Alignment.BottomEnd)
