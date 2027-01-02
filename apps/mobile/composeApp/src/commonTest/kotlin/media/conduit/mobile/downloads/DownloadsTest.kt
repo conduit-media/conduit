@@ -9,6 +9,11 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import media.conduit.mobile.EngineAction
+import media.conduit.mobile.EngineState
+import media.conduit.mobile.P2pMediaFile
+import media.conduit.mobile.P2pSource
+import media.conduit.mobile.P2pStatus
 import media.conduit.mobile.PlaybackSessionCallbacks
 import media.conduit.mobile.PlaybackSessionController
 import media.conduit.mobile.PlaybackState
@@ -20,8 +25,12 @@ import media.conduit.mobile.account.StreamItem
 import media.conduit.mobile.account.StreamSource
 import media.conduit.mobile.account.SubtitleItem
 import media.conduit.mobile.account.playbackSourceForStream
+import media.conduit.mobile.foundation.DevicePreferences
 import media.conduit.mobile.foundation.MemorySecureStore
+import media.conduit.mobile.foundation.TorrentConnections
 import media.conduit.mobile.isLoadingTorrent
+import media.conduit.mobile.p2pAvailable
+import media.conduit.mobile.p2pPermitted
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DownloadsTest {
@@ -32,7 +41,8 @@ class DownloadsTest {
         override fun fileUrl(id: String, name: String) = "file:///$id/$name"
         override fun deleteFiles(id: String) { bytes -= id }
         override fun deleteFilesExcept(ids: Set<String>) { bytes.keys.retainAll(ids) }
-        override fun freeBytes() = 1L
+        var free = 1L
+        override fun freeBytes() = free
         override fun transferQueued() { starts += 1 }
     }
 
@@ -218,6 +228,76 @@ class DownloadsTest {
         for (url in listOf("https://example.test/live.m3u8", "https://example.test/a.mpd", "https://example.test/v.ism/Manifest", "magnet:?xt=urn:btih:1", null)) {
             assertFalse(canDownload(StreamItem(url = url, infoHash = "hash")), url)
         }
+    }
+
+    private fun torrent(id: String, hash: String) = download(id, video = "movie").copy(
+        torrent = P2pSource(infoHash = hash), source = PlaybackSource("addon", "torrent:$hash:", "torrent"), url = "",
+    )
+
+    @Test
+    fun aTorrentSaysWhyItCannotBeDownloaded() = runTest {
+        val downloads = downloads()
+        val stream = StreamItem(infoHash = "a".repeat(40))
+        val permitted = p2pPermitted
+        try {
+            p2pPermitted = true
+            assertEquals(if (p2pAvailable) null else "No torrent downloads in this build", downloads.obstacle(stream))
+            p2pPermitted = false
+            assertEquals(if (p2pAvailable) "P2P sources are turned off" else "No torrent downloads in this build", downloads.obstacle(stream))
+        } finally {
+            p2pPermitted = permitted
+        }
+        // Add-ons can send both. The link is what would play, so it is what gets saved.
+        assertNull(downloads.obstacle(stream.copy(url = "https://example.test/movie.mkv")))
+        assertEquals("Can't be downloaded", downloads.obstacle(StreamItem(url = "https://example.test/live.m3u8")))
+    }
+
+    @Test
+    fun onlyTheSameTorrentContinuesAFailedOne() = runTest {
+        val downloads = downloads()
+        downloads.add(torrent("one", "a"))
+        downloads.update("one") { it.copy(state = DownloadState.Failed, totalBytes = 500, receivedBytes = 200) }
+        val same = downloads.add(torrent("two", "a"))
+        assertEquals(listOf<Any?>("one", 200L), listOf(same.id, same.receivedBytes))
+
+        downloads.update("one") { it.copy(state = DownloadState.Failed) }
+        platform.bytes += "one" to 1L
+        assertEquals("three", downloads.add(torrent("three", "b")).id)
+        testScheduler.runCurrent()
+        assertEquals(listOf("three"), downloads.items.value.map(Download::id))
+        assertTrue(platform.bytes.isEmpty(), "what was saved of the other torrent is deleted")
+    }
+
+    @Test
+    fun aTorrentReportsProgressUntilItIsComplete() = runTest {
+        platform.free = Long.MAX_VALUE / 2
+        val downloads = downloads()
+        downloads.add(torrent("one", "a").copy(receivedBytes = 300))
+        downloads.saved("one", 300)
+        val files = listOf(P2pMediaFile(0, "a.txt", 5), P2pMediaFile(1, "b.mkv", 1_000))
+        val chosen = DevicePreferences(torrentConnections = TorrentConnections.Fast)
+        fun ready(bytes: Long) = P2pStatus("ready", files = files, fileIndex = 1, verifiedBytes = bytes)
+        suspend fun follow(vararg reports: P2pStatus, preferences: () -> DevicePreferences = { chosen }): Pair<String?, List<Long?>> {
+            val rest = reports.toMutableList()
+            val seen = mutableListOf<Long?>()
+            val problem = downloads.followTorrent("one", P2pSource("a"), "/folder", preferences) { action ->
+                if (action is EngineAction.StartP2p) assertEquals(listOf("/folder/video", "fast"), listOf(action.saveTo, action.connections))
+                seen += downloads.savedBytes.value["one"]
+                EngineState.P2pSession(2, "one", 1, if (rest.size > 1) rest.removeAt(0) else rest.single())
+            }
+            return problem to seen
+        }
+        val (problem, seen) = follow(P2pStatus("resolving"), ready(400), ready(1_000), P2pStatus("finished"))
+        assertNull(problem)
+        assertEquals(listOf<Long?>(300, 300, 400, 1_000), seen, "finding peers again doesn't look like starting over")
+        assertEquals(1_000, downloads.find("one")?.totalBytes)
+
+        assertEquals(DownloadProblem.NoPeers, follow(P2pStatus("failed", error = "p2p_no_peers")).first)
+        assertEquals(DownloadProblem.NoPeers, follow(ready(400)).first, "a torrent nobody sends doesn't hold up the rest")
+        var polls = 0
+        assertEquals(DownloadProblem.TorrentsOff, follow(ready(400)) { chosen.copy(p2pEnabled = polls++ < 3) }.first)
+        platform.free = ReservedBytes
+        assertEquals(DownloadProblem.notEnoughStorage(600), follow(ready(400)).first)
     }
 
     @Test

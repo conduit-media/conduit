@@ -34,6 +34,8 @@ sealed interface EngineAction {
         val metered: Boolean = false,
         val cacheBytes: Long? = null,
         val connections: String? = null,
+        /** Save the whole video here, instead of streaming it. */
+        val saveTo: String? = null,
     ) : EngineAction
 
     @Serializable

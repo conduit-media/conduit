@@ -42,6 +42,8 @@ enum Action {
         /// The user's choices. Left out, the engine's defaults apply.
         cache_bytes: Option<u64>,
         connections: Option<serde_json::Value>,
+        /// Keep the whole video here instead of streaming it.
+        save_to: Option<String>,
     },
     P2pCache {
         protocol_version: u32,
@@ -200,6 +202,7 @@ impl ConduitEngine {
                 metered,
                 cache_bytes,
                 connections,
+                save_to,
                 ..
             } => {
                 if let Err(message) = validate_request_id(&request_id) {
@@ -209,6 +212,7 @@ impl ConduitEngine {
                     metered,
                     cache_bytes,
                     connections,
+                    save_to,
                 };
                 self.start_p2p(request_id, source, cache_directory, options)
             }
@@ -366,6 +370,7 @@ struct P2pOptions {
     metered: bool,
     cache_bytes: Option<u64>,
     connections: Option<serde_json::Value>,
+    save_to: Option<String>,
 }
 
 #[cfg(feature = "p2p")]
@@ -455,6 +460,7 @@ impl ConduitEngine {
                 public_peers: true,
                 cache_bytes: options.cache_bytes(),
                 connections: options.connections(),
+                save_to: options.save_to.map(Into::into),
             }) {
                 Ok(engine) => {
                     self.generation += 1;
@@ -897,6 +903,7 @@ mod p2p_contract_tests {
             metered,
             cache_bytes: cache_mib.map(|mib| mib * MIB),
             connections: None,
+            save_to: None,
         };
         assert_eq!(options(false, None).cache_bytes(), 2048 * MIB);
         assert_eq!(options(true, None).cache_bytes(), 512 * MIB);
@@ -912,6 +919,7 @@ mod p2p_contract_tests {
             metered: false,
             cache_bytes: None,
             connections: connections.map(Into::into),
+            save_to: None,
         };
         use conduit_p2p::Connections::{Balanced, Fast};
         assert_eq!(options(None).connections(), Balanced);

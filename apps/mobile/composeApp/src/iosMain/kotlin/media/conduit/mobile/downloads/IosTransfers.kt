@@ -104,7 +104,10 @@ internal class IosTransfers(
         }
     }
 
-    /** Starts what is queued and stops what no longer is. */
+    /** [IosTorrents] put a video in place. */
+    fun finishTorrents() = queue.addOperationWithBlock(::followList)
+
+    /** Starts what is queued and stops what no longer is. A torrent only gets here once its video is complete. */
     private fun followList() {
         if (!restored) return
         tasks.toMap().forEach { (id, task) ->
@@ -117,6 +120,7 @@ internal class IosTransfers(
             discard(data)
         }
         downloads.items.value.filter { it.state == DownloadState.Queued && it.id !in tasks && it.id !in finishing && it.id !in sizing }
+            .filter { it.torrent == null || files.savedBytes(it.id) > 0L }
             .forEach { if (it.resumeData == null && it.attempts == 0 && files.savedBytes(it.id) == 0L) askSize(it) else begin(it) }
     }
 

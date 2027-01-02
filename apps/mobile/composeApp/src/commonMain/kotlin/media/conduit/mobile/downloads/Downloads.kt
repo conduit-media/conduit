@@ -15,6 +15,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import media.conduit.mobile.P2pSource
 import media.conduit.mobile.PlaybackIdentity
 import media.conduit.mobile.PlaybackRequest
 import media.conduit.mobile.account.Certification
@@ -24,7 +25,11 @@ import media.conduit.mobile.account.RatedTitle
 import media.conduit.mobile.account.StreamItem
 import media.conduit.mobile.account.SubtitleItem
 import media.conduit.mobile.account.key
+import media.conduit.mobile.account.isPlayableStream
 import media.conduit.mobile.foundation.SecureStore
+import media.conduit.mobile.isTorrent
+import media.conduit.mobile.p2pAvailable
+import media.conduit.mobile.p2pPermitted
 import media.conduit.mobile.playbackTitle
 import media.conduit.mobile.sameLanguage
 
@@ -48,6 +53,8 @@ data class Download(
     val source: PlaybackSource,
     val url: String,
     val headers: Map<String, String> = emptyMap(),
+    /** The torrent to get the video from, instead of [url]. */
+    val torrent: P2pSource? = null,
     val videoTitle: String? = null,
     val season: Int? = null,
     val episode: Int? = null,
@@ -67,8 +74,9 @@ data class Download(
     /** False once the server ignored a request for the rest of the file. */
     val canResume: Boolean = true,
     val error: String? = null,
-    /** What iOS needs to continue a transfer it stopped, and how far that one got. */
+    /** What iOS needs to continue a transfer it stopped. */
     val resumeData: String? = null,
+    /** How far a transfer got that keeps its unfinished file elsewhere: a torrent, or any on iOS. */
     val receivedBytes: Long = 0,
     /**
      * iOS transfers that stopped in a row without passing [furthestBytes]. Kept here because iOS may close the
@@ -118,7 +126,17 @@ class Downloads(
 
     val freeBytes: Long get() = platform.freeBytes()
 
-    internal fun canSave(stream: StreamItem) = canDownload(stream) && platform.allows(stream.url.orEmpty())
+    /** Why [stream] can't be saved, or null when it can. */
+    internal fun obstacle(stream: StreamItem): String? = when {
+        stream.isTorrent -> when {
+            !p2pAvailable -> "No torrent downloads in this build"
+            !p2pPermitted -> "P2P sources are turned off"
+            !isPlayableStream(stream) -> "Can't be downloaded"
+            else -> null
+        }
+        canDownload(stream) && platform.allows(stream.url.orEmpty()) -> null
+        else -> "Can't be downloaded"
+    }
 
     init {
         // A single writer, so an older list never replaces a newer one.
@@ -140,19 +158,26 @@ class Downloads(
 
     /**
      * Saves one copy of each video per profile. Choosing a source again for one that failed renews its link and
-     * continues with what was already saved, as long as the new link leads to a file of the same size.
+     * continues with what was already saved, as long as the new link leads to a file of the same size. What was saved
+     * of a torrent only fits that torrent.
      */
     fun add(download: Download): Download {
         var added = download
+        var replaced: Download? = null
         _items.update { items ->
             val existing = items.firstOrNull { it.isSameVideo(download) }
+            replaced = null
             added = when {
                 existing == null -> download
-                existing.state == DownloadState.Failed -> download.copy(id = existing.id, totalBytes = existing.totalBytes)
-                else -> return@update items.also { added = existing }
+                existing.state != DownloadState.Failed -> return@update items.also { added = existing }
+                existing.torrent == null && download.torrent == null -> download.copy(id = existing.id, totalBytes = existing.totalBytes)
+                existing.torrent != null && download.torrent != null && existing.source.sourceKey == download.source.sourceKey ->
+                    download.copy(id = existing.id, totalBytes = existing.totalBytes, receivedBytes = existing.receivedBytes)
+                else -> download.also { replaced = existing }
             }
             items.filterNot { it.id == added.id } + added
         }
+        replaced?.let { remove(it.id) }
         platform.transferQueued()
         return added
     }
@@ -268,7 +293,7 @@ internal fun Download.isSameVideo(other: Download) =
 
 internal val PlaybackRequest.isDownload: Boolean get() = url.startsWith("file:")
 
-/** Torrents need a peer-to-peer engine and segmented streams have no single file, so neither can be saved. */
+/** Whether the link leads to a single file. Segmented streams have none. */
 internal fun canDownload(stream: StreamItem): Boolean {
     val url = stream.url?.lowercase()?.substringBefore('#') ?: return false
     return (url.startsWith("http://") || url.startsWith("https://")) &&

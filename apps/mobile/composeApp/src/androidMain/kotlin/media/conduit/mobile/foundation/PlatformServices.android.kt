@@ -15,7 +15,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalContext
 
-private class AndroidSettingsStore(private val preferences: SharedPreferences) : SettingsStore {
+internal class AndroidSettingsStore(private val preferences: SharedPreferences) : SettingsStore {
     override fun get(key: String): String? = preferences.getString(key, null)
     override fun put(key: String, value: String) { preferences.edit().putString(key, value).apply() }
     override fun remove(key: String) { preferences.edit().remove(key).apply() }

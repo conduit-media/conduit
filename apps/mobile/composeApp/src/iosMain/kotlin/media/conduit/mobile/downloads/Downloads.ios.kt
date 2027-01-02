@@ -30,10 +30,11 @@ object IosDownloads {
 
     val downloads: Downloads by lazy {
         Downloads(appleSecureStore(), files, CoroutineScope(SupervisorJob() + Dispatchers.Default)).also {
-            IosTransfers(it, files, transferSession(SessionId)) {
+            val transfers = IosTransfers(it, files, transferSession(SessionId)) {
                 eventsHandled?.invoke()
                 eventsHandled = null
             }
+            IosTorrents(it, files, onComplete = transfers::finishTorrents)
         }
     }
 
@@ -54,7 +55,9 @@ internal class DownloadFiles : DownloadPlatform {
     private val manager get() = NSFileManager.defaultManager
     private val root = "${NSHomeDirectory()}/Library/downloads"
 
-    fun path(id: String, name: String) = "$root/$id/$name"
+    fun folder(id: String) = "$root/$id"
+
+    fun path(id: String, name: String) = "${folder(id)}/$name"
 
     fun prepare(id: String) {
         manager.createDirectoryAtPath("$root/$id", withIntermediateDirectories = true, attributes = null, error = null)
