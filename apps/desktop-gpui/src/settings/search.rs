@@ -25,7 +25,7 @@ macro_rules! settings {
     };
 }
 
-// Every setting inside the pages. Rows take their title from here, so a new one needs a line.
+// Every setting inside the pages. The functions that build rows take one of these, so a new row needs a line.
 // Left out are rows for what a profile added and rows that need an account's details to be loaded.
 settings! {
     AddProfile: Profile, "Profiles", "Add profile", "profiles new create";
@@ -228,13 +228,14 @@ fn place(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     let Some(target) = &cx.default_global::<Shown>().0 else {
         return;
     };
-    let top = Some(bounds.top() - target.scroll.offset().y);
-    if target.top == top {
+    let top = bounds.top() - target.scroll.offset().y;
+    // Scrolling alone changes it by a part of a pixel, because GPUI rounds `bounds`.
+    if target.top.is_some_and(|old| (old - top).abs() < px(2.)) {
         return;
     }
     let first = target.top.is_none().then(|| end(2_500, cx));
     if let Some(target) = &mut cx.default_global::<Shown>().0 {
-        target.top = top;
+        target.top = Some(top);
         if let Some(end) = first {
             target._end = end;
         }
@@ -255,13 +256,7 @@ impl RenderOnce for Mark {
                 .border_2()
                 .border_color(theme::amber_400())
                 .bg(alpha(theme::amber_400(), 0.08))
-                .child(
-                    canvas(
-                        |bounds, window, cx| place(bounds, window, cx),
-                        |_, (), _, _| {},
-                    )
-                    .size_full(),
-                )
+                .child(canvas(place, |_, (), _, _| {}).size_full())
         })
     }
 }

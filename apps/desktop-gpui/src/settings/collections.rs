@@ -574,6 +574,13 @@ impl Render for Collections {
             Some(editor) if editor.is_new => "New collection",
             Some(_) => "Edit collection",
         };
-        section(title, "", div().children(new), content).child(Setting::Collections.mark_around())
+        section(title, "", div().children(new), content)
+            .child(Setting::Collections.mark_around())
+            // Its button is not there while the editor is.
+            .children(
+                self.editor
+                    .as_ref()
+                    .map(|_| Setting::NewCollection.mark_around()),
+            )
     }
 }

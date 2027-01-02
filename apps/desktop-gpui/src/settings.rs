@@ -223,6 +223,8 @@ pub struct SettingsPage {
     page: Page,
     content: Content,
     search: Entity<TextField>,
+    /// What the sidebar shows results for. Each search starts at its first one.
+    searching: String,
     /// The setting that a search opened.
     chosen: Option<Setting>,
     /// The slider being dragged.
@@ -254,7 +256,15 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> Self {
         let search = cx.new(|cx| TextField::new("", "Search settings", Kind::Search, cx).compact());
-        cx.observe(&search, |_, _, cx| cx.notify()).detach();
+        cx.observe(&search, |this: &mut Self, _, cx| {
+            let searching = this.search.read(cx).text().to_owned();
+            if this.searching != searching {
+                this.searching = searching;
+                this.entries.set_offset(Default::default());
+            }
+            cx.notify();
+        })
+        .detach();
         let mut page = Self {
             api,
             accounts,
@@ -263,6 +273,7 @@ impl SettingsPage {
             page: first,
             content: Content::Plain,
             search,
+            searching: String::new(),
             chosen: None,
             dragging: None,
             saved: None,
