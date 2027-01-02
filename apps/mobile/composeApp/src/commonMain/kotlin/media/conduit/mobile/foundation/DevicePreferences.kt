@@ -49,6 +49,12 @@ data class DevicePreferences(
     val posterTitles: Boolean = true,
     val posterRatings: Boolean = false,
     val homeHero: Boolean = false,
+    /** Posters instead of wide pictures in Continue Watching on Home. */
+    val continuePosters: Boolean = false,
+    /** Episodes that are not out yet get a row of their own on Home. */
+    val upcomingRow: Boolean = false,
+    /** Hides what happens in an episode until it is started. Only in Continue Watching. */
+    val blurEpisodes: Boolean = false,
     /** Only the TV app has this one. */
     val trailers: Boolean = false,
     val navigationStyle: NavigationStyle = NavigationStyle.Adaptive,
@@ -115,6 +121,9 @@ class DevicePreferencesRepository(private val store: SettingsStore, private val 
         posterTitles = bool("poster-titles", true),
         posterRatings = bool("poster-ratings", false),
         homeHero = bool("home-hero", false),
+        continuePosters = bool("continue-posters", false),
+        upcomingRow = bool("upcoming-row", false),
+        blurEpisodes = bool("blur-episodes", false),
         trailers = bool("trailers", false),
         navigationStyle = store.get(prefix + "navigation")?.let { runCatching { NavigationStyle.valueOf(it) }.getOrNull() } ?: NavigationStyle.Adaptive,
         railOnTablets = bool("rail-on-tablets", false),
@@ -168,6 +177,9 @@ class DevicePreferencesRepository(private val store: SettingsStore, private val 
         store.put(prefix + "poster-titles", value.posterTitles.toString())
         store.put(prefix + "poster-ratings", value.posterRatings.toString())
         store.put(prefix + "home-hero", value.homeHero.toString())
+        store.put(prefix + "continue-posters", value.continuePosters.toString())
+        store.put(prefix + "upcoming-row", value.upcomingRow.toString())
+        store.put(prefix + "blur-episodes", value.blurEpisodes.toString())
         store.put(prefix + "trailers", value.trailers.toString())
         store.put(prefix + "navigation", value.navigationStyle.name)
         store.put(prefix + "rail-on-tablets", value.railOnTablets.toString())

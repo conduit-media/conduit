@@ -810,6 +810,10 @@ private fun LazyListScope.appearanceSettings(model: TvShellModel) {
     item { TvSettingToggle("Ratings on posters", "Show the IMDb rating when a catalog includes it", preferences.posterRatings) { model.onPreferencesChanged(preferences.copy(posterRatings = it)) } }
     if (tvPlaysTrailers) item { TvSettingToggle("Trailers on Home", "Play a muted YouTube trailer when you stay on a title", preferences.trailers) { model.onPreferencesChanged(preferences.copy(trailers = it)) } }
     item { TvSettingToggle("Reduce animations", "Use simpler transitions and motion", preferences.reduceAnimations) { model.onPreferencesChanged(preferences.copy(reduceAnimations = it)) } }
+    sectionLabel("Continue Watching")
+    item { TvSettingToggle("Poster cards", "Show posters instead of wide pictures on Home", preferences.continuePosters) { model.onPreferencesChanged(preferences.copy(continuePosters = it)) } }
+    item { TvSettingToggle("Upcoming row", "Move episodes that are not out yet to their own row on Home", preferences.upcomingRow) { model.onPreferencesChanged(preferences.copy(upcomingRow = it)) } }
+    item { TvSettingToggle("Blur unwatched episodes", "Hide the picture of an episode until you start it. Posters stay clear.", preferences.blurEpisodes) { model.onPreferencesChanged(preferences.copy(blurEpisodes = it)) } }
 }
 
 // --- Account ------------------------------------------------------------------

@@ -7,12 +7,16 @@ import {
   continueWatchingBadge,
   continueWatchingState,
   groupContinueWatching,
+  isUnseenEpisode,
+  splitUpcoming,
   type ContinueWatchingState,
 } from "../lib/continue-watching"
 import { loadMeta, type CatalogItem, type MetaItem } from "../lib/core"
 import { useLibrary, useLibraryToggle } from "../lib/library"
 import { normalizeMetaItem } from "../lib/metadata"
 import { posterCoverClass, posterTitleSlotClass } from "../lib/poster-layout"
+import { readPreferences, type DevicePreferences } from "../lib/preferences"
+import { useShelfColumns } from "../lib/use-shelf-columns"
 import { applyProgressOperation, progressIdentity } from "../lib/progress"
 import { PaginationControls } from "./pagination-controls"
 import { PosterActionMenu, type PosterAction } from "./poster-action-menu"
@@ -82,12 +86,48 @@ export function ContinueWatching({
   onSeeMore: () => void
 }) {
   const entries = useContinueWatchingEntries(items, addons, watchedProgress)
+  const [preferences] = useState(readPreferences)
+  const { ready, upcoming } = preferences.upcomingRow
+    ? splitUpcoming(entries)
+    : { ready: entries, upcoming: [] }
+  const row = { profileId, preferences, onSelect }
   if (entries.length === 0) return null
   return (
-    <section>
+    <div className="space-y-8">
+      {ready.length > 0 && (
+        <ContinueWatchingRow
+          {...row}
+          title="Continue Watching"
+          entries={ready}
+          onSeeMore={onSeeMore}
+        />
+      )}
+      {upcoming.length > 0 && <ContinueWatchingRow {...row} title="Upcoming" entries={upcoming} />}
+    </div>
+  )
+}
+
+function ContinueWatchingRow({
+  title,
+  entries,
+  profileId,
+  preferences,
+  onSelect,
+  onSeeMore,
+}: {
+  title: string
+  entries: ContinueWatchingEntry[]
+  profileId: string
+  preferences: DevicePreferences
+  onSelect: SelectContinueWatching
+  onSeeMore?: () => void
+}) {
+  const { ref, columns } = useShelfColumns()
+  return (
+    <section ref={ref}>
       <div className="mb-4 flex items-center justify-between gap-4">
-        <h2 className="font-display text-xl font-semibold">Continue Watching</h2>
-        {entries.length > 0 && (
+        <h2 className="font-display text-xl font-semibold">{title}</h2>
+        {onSeeMore && (
           <button
             className="flex items-center gap-0.5 text-sm font-medium text-zinc-400 transition hover:text-white"
             onClick={onSeeMore}
@@ -102,6 +142,8 @@ export function ContinueWatching({
           <ContinueWatchingCard
             entry={entry}
             profileId={profileId}
+            posterColumns={preferences.continuePosters ? columns : undefined}
+            blurEpisodes={preferences.blurEpisodes}
             onSelect={onSelect}
             key={`${entry.item.mediaType}:${entry.item.mediaId}`}
           />
@@ -148,21 +190,28 @@ export function useContinueWatchingEntries(
   })
 }
 
+type SelectContinueWatching = (
+  item: CatalogItem,
+  videoId?: string,
+  progress?: WatchProgress,
+  mode?: ContinueWatchingOpenMode,
+) => void
+
 type ContinueWatchingEntry = ReturnType<typeof useContinueWatchingEntries>[number]
 
 function ContinueWatchingCard({
   entry: { item, meta: metadata, state },
   profileId,
+  posterColumns,
+  blurEpisodes,
   onSelect,
 }: {
   entry: ContinueWatchingEntry
   profileId: string
-  onSelect: (
-    item: CatalogItem,
-    videoId?: string,
-    progress?: WatchProgress,
-    mode?: ContinueWatchingOpenMode,
-  ) => void
+  /** Shows a poster, as wide as those in a row of this many. */
+  posterColumns?: number
+  blurEpisodes: boolean
+  onSelect: SelectContinueWatching
 }) {
   const meta = metadata ?? toCatalogItem(item)
   const targetVideoId =
@@ -195,6 +244,69 @@ function ContinueWatchingCard({
     state.kind === "in-progress" && item.durationMs > 0
       ? Math.min(100, (item.positionMs / item.durationMs) * 100)
       : 0
+  const badgeView = badge && (
+    <span
+      className={`absolute rounded-md ${
+        posterColumns ? "right-2 top-2 px-2 py-1" : "right-2.5 top-2.5 px-2.5 py-1.5"
+      } text-[11px] font-bold tracking-wide text-white shadow-lg backdrop-blur-md ${
+        state.kind === "new-episode" ? "bg-blue-600" : "bg-zinc-950/80"
+      }`}
+    >
+      {badge}
+    </span>
+  )
+  const percentView = percent > 0 && (
+    <span className="absolute inset-x-0 bottom-0 h-1 bg-white/20">
+      <span className="block h-full bg-amber-400" style={{ width: `${percent}%` }} />
+    </span>
+  )
+  const menu = (
+    <ProgressMenu
+      item={item}
+      profileId={profileId}
+      onOpen={() => open("resume")}
+      onDetails={() => open("details")}
+      history={false}
+      playable={
+        state.kind === "in-progress" || state.kind === "new-episode" || state.kind === "next-up"
+      }
+      showWatchAction={
+        state.kind !== "new-episode" && state.kind !== "next-up" && state.kind !== "scheduled"
+      }
+    />
+  )
+  const place = season != null && episode != null ? `S${season} E${episode}` : undefined
+
+  if (posterColumns) {
+    return (
+      <article
+        className="group shrink-0 snap-start"
+        style={{ width: `calc((100% - ${posterColumns - 1} * 0.75rem) / ${posterColumns})` }}
+      >
+        <button
+          type="button"
+          className={`relative block w-full text-left outline-none ${posterCoverClass}`}
+          aria-label={continueWatchingAriaLabel(item, state)}
+          onClick={() => open("resume")}
+        >
+          <PreviewImage sources={[{ src: catalogItem.poster, fit: "cover" }]} alt="" />
+          {badgeView}
+          {percentView}
+        </button>
+        <div className="mt-2 flex items-start gap-1">
+          <button type="button" className="min-w-0 flex-1 text-left" onClick={() => open("resume")}>
+            <span className="block truncate text-[13px] font-medium leading-4 text-zinc-100 sm:text-sm sm:leading-5">
+              {item.name}
+            </span>
+            <span className="block truncate text-xs text-zinc-400">
+              {[item.mediaType === "series" && place, episodeTitle].filter(Boolean).join(" · ")}
+            </span>
+          </button>
+          {menu}
+        </div>
+      </article>
+    )
+  }
 
   return (
     <article className="group relative w-[300px] shrink-0 snap-start">
@@ -206,26 +318,22 @@ function ContinueWatchingCard({
       >
         <PreviewImage
           sources={[
-            { src: state.video?.thumbnail, fit: "cover" },
+            {
+              src: state.video?.thumbnail,
+              fit: "cover",
+              blurred: blurEpisodes && isUnseenEpisode(item, state),
+            },
             { src: catalogItem.background, fit: "cover" },
             { src: catalogItem.poster, fit: "contain" },
           ]}
           alt=""
         />
         <span className="absolute inset-0 bg-gradient-to-t from-black via-black/15 to-transparent" />
-        {badge && (
-          <span
-            className={`absolute right-2.5 top-2.5 rounded-md px-2.5 py-1.5 text-[11px] font-bold tracking-wide text-white shadow-lg backdrop-blur-md ${
-              state.kind === "new-episode" ? "bg-blue-600" : "bg-zinc-950/80"
-            }`}
-          >
-            {badge}
-          </span>
-        )}
+        {badgeView}
         <span className="absolute bottom-3 left-3 right-11">
-          {item.mediaType === "series" && season != null && episode != null && (
+          {item.mediaType === "series" && place && (
             <span className="mb-0.5 block text-[11px] font-bold uppercase tracking-[0.08em] text-zinc-100">
-              S{season} E{episode}
+              {place}
             </span>
           )}
           <span className="block truncate font-display text-base font-semibold text-white">
@@ -237,26 +345,10 @@ function ContinueWatchingCard({
             </span>
           )}
         </span>
-        {percent > 0 && (
-          <span className="absolute inset-x-0 bottom-0 h-1 bg-white/20">
-            <span className="block h-full bg-amber-400" style={{ width: `${percent}%` }} />
-          </span>
-        )}
+        {percentView}
       </button>
       <div className="absolute bottom-2 right-2 z-10 rounded-lg bg-black/55 opacity-70 backdrop-blur-sm transition group-hover:opacity-100 group-focus-within:opacity-100">
-        <ProgressMenu
-          item={item}
-          profileId={profileId}
-          onOpen={() => open("resume")}
-          onDetails={() => open("details")}
-          history={false}
-          playable={
-            state.kind === "in-progress" || state.kind === "new-episode" || state.kind === "next-up"
-          }
-          showWatchAction={
-            state.kind !== "new-episode" && state.kind !== "next-up" && state.kind !== "scheduled"
-          }
-        />
+        {menu}
       </div>
     </article>
   )
@@ -582,15 +674,11 @@ function continueWatchingAriaLabel(item: WatchProgress, state: ContinueWatchingS
   return `Resume ${item.name}`
 }
 
-function PreviewImage({
-  sources,
-  alt,
-}: {
-  sources: Array<{ src?: string; fit: "cover" | "contain" }>
-  alt: string
-}) {
+type PreviewSource = { src?: string; fit: "cover" | "contain"; blurred?: boolean }
+
+function PreviewImage({ sources, alt }: { sources: PreviewSource[]; alt: string }) {
   const [failed, setFailed] = useState<string[]>([])
-  const source = sources.find((candidate): candidate is { src: string; fit: "cover" | "contain" } =>
+  const source = sources.find((candidate): candidate is PreviewSource & { src: string } =>
     Boolean(candidate.src && !failed.includes(candidate.src)),
   )
   if (!source)
@@ -621,7 +709,9 @@ function PreviewImage({
   }
   return (
     <img
-      className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.02]"
+      className={`h-full w-full object-cover ${
+        source.blurred ? "scale-125 blur-xl" : "transition duration-300 group-hover:scale-[1.02]"
+      }`}
       src={source.src}
       alt={alt}
       loading="lazy"

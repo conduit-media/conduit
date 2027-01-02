@@ -241,7 +241,7 @@ internal fun rememberWatchMetadataCache(
  * next one when an image fails to load. Covers are shown whole over a dimmed copy, never cropped.
  */
 @Composable
-private fun BoxScope.WideArtwork(title: String, picture: String?, metadata: MetaItem?, poster: String?) {
+private fun BoxScope.WideArtwork(title: String, picture: String?, metadata: MetaItem?, poster: String?, blurred: Boolean = false) {
     val sources = listOfNotNull(
         picture?.let { it to ContentScale.Crop },
         metadata?.background?.let { it to ContentScale.Crop },
@@ -251,6 +251,10 @@ private fun BoxScope.WideArtwork(title: String, picture: String?, metadata: Meta
     var sourceIndex by remember(sources) { mutableIntStateOf(0) }
     val artwork = sources.getOrNull(sourceIndex)
     PictureFade(artwork, Modifier.fillMaxSize()) { (url, scale), onLoaded ->
+        if (blurred && url == picture) {
+            BlurredArtwork(url, title, onLoaded, onError = { sourceIndex += 1 }, Modifier.fillMaxSize())
+            return@PictureFade
+        }
         val whole = scale == ContentScale.Fit
         if (whole) AsyncImage(
             model = url,
@@ -287,43 +291,42 @@ internal fun ContinueWatchingCard(
     modifier: Modifier = Modifier,
 ) {
     val progress = entry.progress
-    val metadata = entry.metadata
     val presentation = entry.presentation
     val displayTitle = entry.item.name
+    val display = LocalContinueWatchingDisplay.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val cardScale by animateFloatAsState(if (pressed) .98f else 1f, label = "continue-card-press")
     PreloadOnPress(entry.item, interaction)
     val haptics = LocalHapticFeedback.current
-    val video = presentation.video
-    val badge = continueWatchingBadgeLabel(progress, presentation, metadataReady = progress.mediaType != "series" || metadata != null)
-    val season = video?.season ?: progress.season
-    val episode = video?.episode ?: progress.episode
-    val episodeTitle = video?.title ?: video?.name ?: progress.videoTitle
-
+    val pressable = Modifier.combinedClickable(
+        interactionSource = interaction,
+        indication = null,
+        onClickLabel = when (presentation.kind) {
+            ContinueWatchingKind.InProgress -> "Resume $displayTitle"
+            ContinueWatchingKind.NewEpisode -> "Play the new episode of $displayTitle"
+            ContinueWatchingKind.NextUp -> "Play the next episode of $displayTitle"
+            ContinueWatchingKind.Scheduled -> "View $displayTitle, next episode ${presentation.label}"
+            ContinueWatchingKind.CaughtUp -> "View $displayTitle, caught up"
+            ContinueWatchingKind.Completed -> "View $displayTitle, watched"
+        },
+        onLongClickLabel = "More actions for $displayTitle",
+        onClick = onClick,
+        onLongClick = {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            onActions()
+        },
+    )
+    if (display.posters) {
+        ContinueWatchingPoster(entry, modifier.scale(cardScale).then(pressable))
+        return
+    }
     Box(
         modifier.scale(cardScale).aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .combinedClickable(
-                interactionSource = interaction,
-                indication = null,
-                onClickLabel = when (presentation.kind) {
-                    ContinueWatchingKind.InProgress -> "Resume $displayTitle"
-                    ContinueWatchingKind.NewEpisode -> "Play the new episode of $displayTitle"
-                    ContinueWatchingKind.NextUp -> "Play the next episode of $displayTitle"
-                    ContinueWatchingKind.Scheduled -> "View $displayTitle, next episode ${presentation.label}"
-                    ContinueWatchingKind.CaughtUp -> "View $displayTitle, caught up"
-                    ContinueWatchingKind.Completed -> "View $displayTitle, watched"
-                },
-                onLongClickLabel = "More actions for $displayTitle",
-                onClick = onClick,
-                onLongClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onActions()
-                },
-            ),
+            .then(pressable),
     ) {
-        WideArtwork(displayTitle, entry.picture, metadata, entry.item.poster)
+        WideArtwork(displayTitle, entry.picture, entry.metadata, entry.item.poster, blurred = display.blurEpisodes && entry.spoils)
         Box(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
@@ -331,31 +334,14 @@ internal fun ContinueWatchingCard(
                 ),
             ),
         )
-        Surface(
-            modifier = Modifier.align(Alignment.TopEnd).padding(7.dp),
-            shape = RoundedCornerShape(8.dp),
-            color = if (presentation.kind == ContinueWatchingKind.NewEpisode) {
-                Color(0xFF1D5DDD)
-            } else {
-                Color.Black.copy(alpha = .82f)
-            },
-            contentColor = Color.White,
-            shadowElevation = 5.dp,
-        ) {
-            Text(
-                badge,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-            )
-        }
+        ContinueWatchingBadge(entry, Modifier.align(Alignment.TopEnd).padding(7.dp))
         Column(
             modifier = Modifier.align(Alignment.BottomStart).padding(start = 10.dp, end = 10.dp, bottom = 9.dp),
             verticalArrangement = Arrangement.spacedBy(1.dp),
         ) {
-            if (progress.mediaType == "series" && season != null && episode != null) {
+            entry.episodeLabel?.let {
                 Text(
-                    "S$season E$episode",
+                    it,
                     color = Color.White,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
@@ -369,7 +355,7 @@ internal fun ContinueWatchingCard(
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Bold,
             )
-            episodeTitle?.let {
+            entry.episodeTitle?.let {
                 Text(
                     it,
                     maxLines = 1,
@@ -382,6 +368,28 @@ internal fun ContinueWatchingCard(
         if (presentation.kind == ContinueWatchingKind.InProgress) {
             ProgressRail(progress, Modifier.align(Alignment.BottomCenter))
         }
+    }
+}
+
+@Composable
+internal fun ContinueWatchingBadge(entry: ContinueWatchingEntry, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(8.dp),
+        color = if (entry.presentation.kind == ContinueWatchingKind.NewEpisode) {
+            Color(0xFF1D5DDD)
+        } else {
+            Color.Black.copy(alpha = .82f)
+        },
+        contentColor = Color.White,
+        shadowElevation = 5.dp,
+    ) {
+        Text(
+            continueWatchingBadgeLabel(entry.progress, entry.presentation, metadataReady = entry.progress.mediaType != "series" || entry.metadata != null),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+        )
     }
 }
 
@@ -554,7 +562,7 @@ private fun PosterWatchStatus(state: PosterWatchState, modifier: Modifier = Modi
 private fun ProgressSummary?.showsRail(): Boolean = this != null && !watched && durationMs > 0 && positionMs > 0
 
 @Composable
-private fun ProgressRail(progress: ProgressSummary?, modifier: Modifier = Modifier) {
+internal fun ProgressRail(progress: ProgressSummary?, modifier: Modifier = Modifier) {
     if (progress == null || !progress.showsRail()) return
     ConduitProgress({ (progress.positionMs.toFloat() / progress.durationMs).coerceIn(0f, 1f) }, modifier)
 }
