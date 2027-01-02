@@ -68,10 +68,18 @@ Android downloads one file at a time in a foreground service. On iOS the system
 does the transfers itself, also while the app is suspended. Closing the app from
 the app switcher stops them, and they continue once it is open again.
 
+[Casting](casting.md) hands the video to a Google Cast or AirPlay receiver. The
+shared `cast` package holds the handoff and a small Google Cast sender that
+speaks the Cast V2 protocol to Google's Default Media Receiver. It does not use
+Google's Cast SDK, which needs Google Play services and has a proprietary license
+that does not fit next to the GPL libraries in the apps. AirPlay uses `AVPlayer`,
+because mpv cannot send video to a receiver. An app that targets Android 17 also
+has to ask for `ACCESS_LOCAL_NETWORK` before it can find Cast devices.
+
 The following are deliberately outside the current mobile release scope:
 
 - downloads on Android TV, and downloading torrents or segmented streams;
-- casting and remote-control integrations;
+- casting from Android TV, and using one device to control another;
 - PiP validation across the physical-device matrix;
 - connecting Trakt, Simkl, or MDBList in the app: that is done on web or desktop,
   and the server then syncs mobile playback too;

@@ -28,6 +28,10 @@
     <!-- Many IPTV playlists and channels only exist over HTTP. ServerEndpointValidator keeps the account on HTTPS. -->
     <key>NSAppTransportSecurity</key>
     <dict><key>NSAllowsArbitraryLoads</key><true/></dict>
+    <key>NSBonjourServices</key>
+    <array><string>_googlecast._tcp</string></array>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>conduit looks for Cast devices on your Wi-Fi when you open Cast in the player.</string>
     <key>UILaunchScreen</key><dict/>
     <key>UISupportedInterfaceOrientations</key>
     <array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
