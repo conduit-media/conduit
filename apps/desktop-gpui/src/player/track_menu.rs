@@ -53,6 +53,7 @@ pub struct AddonSubtitle {
     pub lang: String,
     /// The language and label, with a number when there are several: "English · SDH 2".
     pub name: String,
+    pub provider: usize,
 }
 
 /// What belongs to the menus while a video plays.
@@ -60,6 +61,8 @@ pub struct TrackMenus {
     pub open: Option<Menu>,
     /// The language whose subtitles are listed.
     language: Option<String>,
+    /// Those that the open menu lists already. They stay in place when add-ons find more.
+    listed: Vec<String>,
     languages_scroll: ScrollHandle,
     variants_scroll: ScrollHandle,
     /// In milliseconds.
@@ -109,6 +112,7 @@ impl TrackMenus {
         Self {
             open: None,
             language: None,
+            listed: Vec::new(),
             languages_scroll: ScrollHandle::new(),
             variants_scroll: ScrollHandle::new(),
             delay,
@@ -137,6 +141,7 @@ impl PlayerView {
     pub fn toggle_menu(&mut self, menu: Menu, cx: &mut Context<Self>) {
         let menus = &mut self.menus;
         menus.open = (menus.open != Some(menu)).then_some(menu);
+        menus.listed.clear();
         menus.languages_scroll = ScrollHandle::new();
         menus.variants_scroll = ScrollHandle::new();
         if let AutoSync::Done(_) = menus.auto_sync {
@@ -155,7 +160,15 @@ impl PlayerView {
         cx.notify();
     }
 
-    /// Sorted by name, with the unknown language last.
+    /// Call this before the subtitles change.
+    pub fn keep_languages_in_place(&mut self) {
+        if self.menus.open == Some(Menu::Subtitles) {
+            let groups = self.subtitle_groups();
+            self.menus.listed = groups.into_iter().map(|group| group.code).collect();
+        }
+    }
+
+    /// Sorted by name, with the unknown language last. Those already listed stay first.
     fn subtitle_groups(&self) -> Vec<Group> {
         let tracks = self.snapshot.tracks.iter();
         let tracks = tracks.filter(|track| track.kind == TrackKind::Sub);
@@ -206,8 +219,14 @@ impl PlayerView {
                 }),
             }
         }
-        groups.sort_by(|a, b| {
-            (a.code == UNKNOWN, a.label.as_str()).cmp(&(b.code == UNKNOWN, b.label.as_str()))
+        let listed = &self.menus.listed;
+        groups.sort_by_key(|group| {
+            let place = listed.iter().position(|code| *code == group.code);
+            (
+                place.unwrap_or(listed.len()),
+                group.code == UNKNOWN,
+                group.label.clone(),
+            )
         });
         groups
     }
@@ -974,7 +993,13 @@ pub fn name_subtitles(subtitles: Vec<Subtitle>) -> Vec<AddonSubtitle> {
     let mut seen = HashMap::new();
     named
         .into_iter()
-        .map(|(language, Subtitle { url, lang, label })| {
+        .map(|(language, subtitle)| {
+            let Subtitle {
+                url,
+                lang,
+                label,
+                provider,
+            } = subtitle;
             let name = match label.filter(|label| !label.trim().is_empty()) {
                 Some(label) => format!("{language} · {label}"),
                 None => language,
@@ -985,7 +1010,12 @@ pub fn name_subtitles(subtitles: Vec<Subtitle>) -> Vec<AddonSubtitle> {
                 1 => name,
                 count => format!("{name} {count}"),
             };
-            AddonSubtitle { url, lang, name }
+            AddonSubtitle {
+                url,
+                lang,
+                name,
+                provider,
+            }
         })
         .collect()
 }
@@ -1020,6 +1050,7 @@ mod tests {
             url: String::new(),
             lang: lang.into(),
             label: label.map(Into::into),
+            provider: 0,
         });
         let names: Vec<_> = name_subtitles(subtitles.into())
             .into_iter()

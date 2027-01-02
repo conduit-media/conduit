@@ -1,6 +1,6 @@
 import { ChevronLeft, Ear, Minus, Plus, WandSparkles } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
-import { groupSubtitles } from "../lib/subtitle-groups"
+import { groupSubtitles, keepPlaces } from "../lib/subtitle-groups"
 import type { SubtitleAutoSyncResult } from "../lib/subtitle-auto-sync"
 import {
   SUBTITLE_DELAY_STEP_MS,
@@ -47,9 +47,10 @@ export function SubtitlePicker({
   onOff: () => void
   onSelect: (key: string) => void
 }) {
+  const [places] = useState(() => new Map<string, number>())
   const groups = useMemo(
-    () => groupSubtitles(items, (item) => item.language, preferredLanguage),
-    [items, preferredLanguage],
+    () => keepPlaces(groupSubtitles(items, (item) => item.language, preferredLanguage), places),
+    [items, places, preferredLanguage],
   )
   const activeGroup = groups.find((group) => group.tracks.some((track) => track.active))
   const [selectedCode, setSelectedCode] = useState<string>()

@@ -58,6 +58,7 @@ import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
+import androidx.media3.common.TrackGroup
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.text.Cue
@@ -464,7 +465,7 @@ actual fun NativePlayer(
                     textGroups
                         .flatMap { group -> (0 until group.length).map { index -> group to index } }
                         .firstOrNull { (group, index) ->
-                            group.isTrackSupported(index) && group.getTrackFormat(index).id == id
+                            group.isTrackSupported(index) && player.ownTrackId(group.getTrackFormat(index).id) == id
                         }
                 } ?: labelMatches.firstOrNull() ?: languageMatches.firstOrNull()
                 if (!subtitlesEnabled) {
@@ -484,7 +485,7 @@ actual fun NativePlayer(
                     selectedText
                         ?.let { (group, index) -> group.getTrackFormat(index) }
                         ?.let { format ->
-                            format.id
+                            player.ownTrackId(format.id)
                                 ?.takeIf { id -> subtitles.any { subtitleSelectionKey(it) == id } }
                                 ?.let { id -> selectedSubtitleId = id }
                             selectedSubtitleLanguage = format.language ?: selectedSubtitleLanguage
@@ -500,7 +501,7 @@ actual fun NativePlayer(
                     val best = candidates.maxByOrNull { (group, index) -> audioTrackScore(group.getTrackFormat(index), preferredAudioCode) }
                     val selected = candidates.firstOrNull { (group, index) -> group.isTrackSelected(index) }
                     if (best != null && audioTrackScore(best.first.getTrackFormat(best.second), preferredAudioCode) > (selected?.let { audioTrackScore(it.first.getTrackFormat(it.second), preferredAudioCode) } ?: Int.MIN_VALUE)) {
-                        val key = "${best.first.mediaTrackGroup.id}:${best.second}"
+                        val key = "${player.ownTrackId(best.first.mediaTrackGroup.id)}:${best.second}"
                         if (autoAudioSelection != key) {
                             autoAudioSelection = key
                             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_AUDIO).addOverride(TrackSelectionOverride(best.first.mediaTrackGroup, best.second)).build()
@@ -649,28 +650,15 @@ actual fun NativePlayer(
             player.seekTo(player.currentPosition)
         }
     }
-    LaunchedEffect(player, subtitles, activeEngine) {
-        if (activeEngine != NativePlaybackEngine.Media3) return@LaunchedEffect
-        val item = player.currentMediaItem ?: return@LaunchedEffect
-        val configurations = media3SubtitleConfigurations(subtitles)
-        if (item.localConfiguration?.subtitleConfigurations != configurations) {
-            // replaceMediaItem keeps the existing source when the video URI is
-            // unchanged, which drops add-on subtitles that arrive after loading
-            // (e.g. right after a source switch). Setting the item rebuilds the
-            // source with them and keeps the playback position.
-            player.setMediaItem(item.buildUpon().setSubtitleConfigurations(configurations).build(), false)
-        }
-    }
     LaunchedEffect(player, activeEngine, tracksRevision, initialLoadComplete, subtitles, subtitlesResolved, preferredSubtitleLanguage, secondarySubtitleLanguage, forcedSubtitlesOnly, manualSubtitleSelection) {
         if (activeEngine != NativePlaybackEngine.Media3 || manualSubtitleSelection || !initialLoadComplete) return@LaunchedEffect
         val tracks = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
             .flatMap { group -> (0 until group.length).filter(group::isTrackSupported).map { index -> group to index } }
         val candidates = tracks.map { (group, index) ->
             val format = group.getTrackFormat(index)
-            SubtitleCandidate(format.id ?: "embedded:${group.mediaTrackGroup.id}:$index", format.language, format.label,
-                embedded = subtitles.none { subtitleSelectionKey(it) == format.id },
-                forced = format.selectionFlags and C.SELECTION_FLAG_FORCED != 0)
-        } + subtitles.map { SubtitleCandidate(subtitleSelectionKey(it), it.lang, it.addonName, embedded = false) }
+            SubtitleCandidate(player.ownTrackId(format.id) ?: "embedded:${group.mediaTrackGroup.id}:$index", format.language, format.label,
+                embedded = true, forced = format.selectionFlags and C.SELECTION_FLAG_FORCED != 0)
+        }.filter { candidate -> subtitles.none { subtitleSelectionKey(it) == candidate.track } } + subtitles.map { SubtitleCandidate(subtitleSelectionKey(it), it.lang, it.addonName, embedded = false) }
         when (val decision = preferredSubtitle(candidates, preferredSubtitleLanguage, secondarySubtitleLanguage,
             java.util.Locale.getDefault().language, embeddedReady = true, addonsReady = subtitlesResolved,
             forcedOnly = forcedSubtitlesOnly)) {
@@ -684,8 +672,12 @@ actual fun NativePlayer(
             is SubtitleDecision.Select -> {
                 val chosen = tracks.firstOrNull { (group, index) ->
                     val format = group.getTrackFormat(index)
-                    (format.id ?: "embedded:${group.mediaTrackGroup.id}:$index") == decision.track
-                } ?: return@LaunchedEffect
+                    (player.ownTrackId(format.id) ?: "embedded:${group.mediaTrackGroup.id}:$index") == decision.track
+                } ?: run {
+                    // Its tracks bring this back here.
+                    player.attachSubtitles(subtitles)
+                    return@LaunchedEffect
+                }
                 if (chosen.first.isTrackSelected(chosen.second) && tracks.count { it.first.isTrackSelected(it.second) } == 1) return@LaunchedEffect
                 player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                     .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
@@ -1254,11 +1246,10 @@ actual fun NativePlayer(
                 mpvView?.tracks("sub")?.firstOrNull(MpvTrack::selected)?.selectionKey
             } else {
                 player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.firstNotNullOfOrNull { group ->
-                    (0 until group.length).firstOrNull(group::isTrackSelected)?.let { group.getTrackFormat(it).id }
+                    (0 until group.length).firstOrNull(group::isTrackSelected)?.let { player.ownTrackId(group.getTrackFormat(it).id) }
                 }
             }
-            // Media3 prefixes side-loaded track IDs with their source index, such as "1:".
-            val subtitle = subtitles.firstOrNull { subtitleSelectionKey(it).let { key -> key == selectedKey || selectedKey?.endsWith(":$key") == true } }
+            val subtitle = subtitles.firstOrNull { subtitleSelectionKey(it) == selectedKey }
             autoSyncSubtitle(url, requestHeaders, subtitle?.url)
         }
         trackPanel?.let { type ->
@@ -1309,6 +1300,8 @@ actual fun NativePlayer(
                                 player = player,
                                 // The player is one object throughout, so only this tells the panel that a choice took effect.
                                 tracks = player.currentTracks,
+                                subtitles = subtitles,
+                                selectedSubtitleId = selectedSubtitleId.takeIf { subtitlesEnabled },
                                 type = type,
                                 preferredSubtitleLanguage = devicePreferredLanguageCode(preferredSubtitleLanguage),
                                 subtitleStyle = subtitleStyle,
@@ -1371,6 +1364,33 @@ actual fun NativePlayer(
     }
 }
 
+/**
+ * Gives the video these separate subtitles. Media3 loads the video again for that, so it only happens once one of
+ * them is wanted, and then for all of them.
+ */
+private fun ExoPlayer.attachSubtitles(subtitles: List<SubtitleItem>) {
+    val item = currentMediaItem ?: return
+    val attached = item.localConfiguration?.subtitleConfigurations.orEmpty()
+    val configurations = media3SubtitleConfigurations(subtitles)
+    if (attached == configurations) return
+    // The audio track is the same one under another name, see [ownTrackId].
+    if (attached.isEmpty()) {
+        val selection = trackSelectionParameters.buildUpon()
+        trackSelectionParameters.overrides.values.filter { it.type == C.TRACK_TYPE_AUDIO }.forEach { override ->
+            val group = override.mediaTrackGroup
+            val formats = Array(group.length) { group.getFormat(it).run { buildUpon().setId("0:${id.orEmpty()}").build() } }
+            selection.addOverride(TrackSelectionOverride(TrackGroup("0:${group.id}", *formats), override.trackIndices))
+        }
+        trackSelectionParameters = selection.build()
+    }
+    // replaceMediaItem would keep the existing source, without the subtitles. This keeps the position.
+    setMediaItem(item.buildUpon().setSubtitleConfigurations(configurations).build(), false)
+}
+
+/** With separate subtitles, Media3 puts "0:" before the ids of the video's own tracks and "1:" and up before the others. */
+private fun ExoPlayer.ownTrackId(id: String?): String? =
+    if (currentMediaItem?.localConfiguration?.subtitleConfigurations.isNullOrEmpty()) id else id?.substringAfter(':')
+
 private fun media3SubtitleConfigurations(subtitles: List<SubtitleItem>) = subtitles.map { subtitle ->
     val lower = subtitle.url.substringBefore('?').lowercase()
     val mime = when {
@@ -1379,10 +1399,21 @@ private fun media3SubtitleConfigurations(subtitles: List<SubtitleItem>) = subtit
         lower.endsWith(".ttml") || lower.endsWith(".xml") -> MimeTypes.APPLICATION_TTML
         else -> MimeTypes.APPLICATION_SUBRIP
     }
-    val language = subtitle.lang?.let { java.util.Locale.forLanguageTag(it.replace('_', '-')).displayLanguage } ?: "Subtitle"
     MediaItem.SubtitleConfiguration.Builder(Uri.parse(subtitle.url))
         .setId(subtitleSelectionKey(subtitle)).setMimeType(mime).setLanguage(subtitle.lang)
-        .setLabel("$language · ${subtitle.addonName ?: "Add-on"}").build()
+        .setLabel(media3SubtitleLabel(subtitle)).build()
+}
+
+private fun media3SubtitleLabel(subtitle: SubtitleItem): String {
+    val language = subtitle.lang?.let { java.util.Locale.forLanguageTag(it.replace('_', '-')).displayLanguage } ?: "Subtitle"
+    return "$language · ${subtitle.addonName ?: "Add-on"}"
+}
+
+/** How a separate subtitle looks in the menu before the player knows it. */
+private fun waitingTrack(subtitle: SubtitleItem): PlayerTrackOption {
+    val format = Format.Builder().setId(subtitleSelectionKey(subtitle)).setLanguage(subtitle.lang).setLabel(media3SubtitleLabel(subtitle)).build()
+    val group = Tracks.Group(TrackGroup(format), false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(false))
+    return PlayerTrackOption(group, 0, format.id.orEmpty(), format.id, external = true)
 }
 
 /** Language a stored preference asks for on this device. */
@@ -1557,6 +1588,9 @@ private fun androidResizeModeLabel(mode: Int): String = when (mode) {
 private fun BoxScope.PlayerTrackPanel(
     player: ExoPlayer,
     tracks: Tracks,
+    /** Separate ones, which the player only knows once one of them was wanted. */
+    subtitles: List<SubtitleItem>,
+    selectedSubtitleId: String?,
     type: Int,
     preferredSubtitleLanguage: String?,
     subtitleStyle: SubtitleStyle,
@@ -1573,7 +1607,17 @@ private fun BoxScope.PlayerTrackPanel(
     onDismiss: () -> Unit,
 ) {
     val groups = tracks.groups.filter { it.type == type }
-    val options = groups.flatMap { group -> (0 until group.length).map { index -> PlayerTrackOption(group, index) } }
+    // Only now do the player's ids belong to these tracks. Separate subtitles change them.
+    val options = remember(tracks, type) {
+        val separate = subtitles.map(::subtitleSelectionKey).toSet()
+        groups.flatMap { group ->
+            val groupId = player.ownTrackId(group.mediaTrackGroup.id)
+            (0 until group.length).map { index ->
+                val trackId = player.ownTrackId(group.getTrackFormat(index).id)
+                PlayerTrackOption(group, index, "$groupId:$index", trackId, external = type == C.TRACK_TYPE_TEXT && trackId in separate)
+            }
+        }
+    }
     fun select(option: PlayerTrackOption, close: Boolean) {
         onBeforeSelection()
         if (type == C.TRACK_TYPE_TEXT) onSubtitleSelectionChanged(option.trackId, option.languageKey, true)
@@ -1587,11 +1631,27 @@ private fun BoxScope.PlayerTrackPanel(
     }
     val onTv = LocalPlayerEngineBridge.current != null
     if (type == C.TRACK_TYPE_TEXT) {
-        val subtitles = options.map { option ->
-            PlayerTrack(option.key, option.languageKey, option.languageName, option.variantName, null, option.selected, option.supported, option.external) { select(option, false) }
-        }
+        // The video's own are unknown for a moment while it loads again with the separate ones.
+        var embedded by remember(player) { mutableStateOf(emptyList<PlayerTrackOption>()) }
+        if (options.isNotEmpty()) embedded = options.filterNot(PlayerTrackOption::external)
+        val attached = options.associateBy(PlayerTrackOption::trackId)
+        fun row(key: String, option: PlayerTrackOption, selected: Boolean, onSelect: () -> Unit) =
+            PlayerTrack(key, option.languageKey, option.languageName, option.variantName, null, selected, option.supported, option.external, onSelect)
+        // A pick counts at once, and the player follows once it has the file.
+        val playing = options.any(PlayerTrackOption::selected)
+        val rows = embedded.map { option -> row("embedded:${option.key}", option, option.selected && options.isNotEmpty()) { select(option, false) } } +
+            subtitles.map { subtitle ->
+                val key = subtitleSelectionKey(subtitle)
+                attached[key]?.let { option -> row(key, option, option.selected || (!playing && key == selectedSubtitleId)) { select(option, false) } } ?: run {
+                    val option = waitingTrack(subtitle)
+                    row(key, option, selected = key == selectedSubtitleId) {
+                        onSubtitleSelectionChanged(key, option.languageKey, true)
+                        player.attachSubtitles(subtitles)
+                    }
+                }
+            }
         if (onTv) {
-            TvSubtitleDrawer(subtitles, preferredSubtitleLanguage, onOff = ::turnSubtitlesOff) {
+            TvSubtitleDrawer(rows, preferredSubtitleLanguage, onOff = ::turnSubtitlesOff) {
                 SubtitleStyleControls(
                     subtitleStyle, onSubtitleStyleChanged, Modifier.verticalScroll(rememberScrollState()), contentColor = Color.White,
                     delayMs = subtitleDelayMs, onDelayChange = onSubtitleDelayChanged, onSyncByEar = onSyncByEar, onAutoSync = onAutoSync,
@@ -1599,7 +1659,7 @@ private fun BoxScope.PlayerTrackPanel(
             }
         } else {
             PlayerSubtitlePanel(
-                subtitles, preferredSubtitleLanguage, subtitlesLoading, ::turnSubtitlesOff, subtitleStyle, onSubtitleStyleChanged,
+                rows, preferredSubtitleLanguage, subtitlesLoading, ::turnSubtitlesOff, subtitleStyle, onSubtitleStyleChanged,
                 subtitleDelayMs, onSubtitleDelayChanged, onSyncByEar, onAutoSync, onDismiss,
             )
         }
@@ -1651,17 +1711,21 @@ private fun PlayerBottomAction(
     }
 }
 
-private data class PlayerTrackOption(val group: Tracks.Group, val index: Int) {
+private data class PlayerTrackOption(
+    val group: Tracks.Group,
+    val index: Int,
+    /** These two stay the same when separate subtitles are attached. */
+    val key: String,
+    val trackId: String?,
+    /** Labelled "Language · Add-on". */
+    val external: Boolean,
+) {
     private val format get() = group.getTrackFormat(index)
     val supported get() = group.isTrackSupported(index)
     val selected get() = group.isTrackSelected(index)
-    val key get() = "${group.mediaTrackGroup.id}:$index"
-    val trackId get() = format.id
     private val labelLanguage get() = format.label?.substringBefore('(')?.substringBefore('[')?.trim()?.lowercase()
     val languageKey get() = format.language?.takeIf { it.isNotBlank() }?.substringBefore('-') ?: when (labelLanguage) { "english" -> "en"; "spanish", "español" -> "es"; "german", "deutsch" -> "de"; "arabic", "العربية" -> "ar"; "japanese", "日本語" -> "ja"; "indonesian", "bahasa indonesia" -> "id"; "french", "français" -> "fr"; "italian", "italiano" -> "it"; "portuguese", "português" -> "pt"; else -> labelLanguage ?: "und" }
     val languageName get() = languageKey.takeUnless { it == "und" }?.let { java.util.Locale.forLanguageTag(it).displayLanguage.replaceFirstChar(Char::uppercase) } ?: format.label ?: "Unknown language"
-    /** Add-on subtitles are labelled "Language · Add-on" when they are loaded. */
-    val external get() = '·' in format.label.orEmpty()
     val variantName get(): String {
         val label = format.label?.trim().orEmpty()
         if (external) return label.substringAfter('·').trim().ifBlank { "Add-on subtitle" }

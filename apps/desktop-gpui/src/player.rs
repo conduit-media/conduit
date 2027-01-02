@@ -270,8 +270,8 @@ pub struct PlayerView {
     choose_subtitle: bool,
     /// Add-ons have answered, so waiting for a better subtitle is over.
     addons_ready: bool,
-    /// Updates that reported a duration but no embedded subtitles.
-    updates_without_subtitles: u32,
+    /// Updates from the player that reported a duration.
+    updates_with_duration: u32,
     updates: Option<Task<()>>,
     prompt: Entity<Prompt>,
     /// Known once the server has answered, and only for some episodes.
@@ -386,7 +386,7 @@ impl PlayerView {
             languages,
             choose_audio: true,
             choose_subtitle: true,
-            updates_without_subtitles: 0,
+            updates_with_duration: 0,
             updates: None,
             prompt,
             segments: Vec::new(),
@@ -863,6 +863,9 @@ impl PlayerView {
             return self.go_next(cx);
         }
         self.follow_playback(cx);
+        if self.snapshot.duration > 0. {
+            self.updates_with_duration = self.updates_with_duration.saturating_add(1);
+        }
         self.choose_automatically(cx);
         if started {
             self.show_controls(cx);
@@ -936,6 +939,7 @@ impl PlayerView {
         complete: bool,
         cx: &mut Context<Self>,
     ) {
+        self.keep_languages_in_place();
         self.addon_subtitles = name_subtitles(subtitles);
         self.addons_ready = complete;
         self.choose_automatically(cx);
@@ -978,7 +982,10 @@ impl PlayerView {
                 embedded: true,
                 forced: track.forced,
             });
-        let addons = self.addon_subtitles.iter().map(|subtitle| Candidate {
+        // They are listed as they came in, but the first add-on is still preferred.
+        let mut addons: Vec<_> = self.addon_subtitles.iter().collect();
+        addons.sort_by_key(|subtitle| subtitle.provider);
+        let addons = addons.into_iter().map(|subtitle| Candidate {
             track: Choice::Addon(subtitle.url.clone()),
             language: Some(subtitle.lang.clone()),
             title: Some(subtitle.name.clone()),
@@ -986,12 +993,10 @@ impl PlayerView {
             forced: false,
         });
         let candidates: Vec<_> = embedded.chain(addons).collect();
-        if !candidates.iter().any(|candidate| candidate.embedded) {
-            // Some files report their subtitles a moment after the duration.
-            self.updates_without_subtitles += 1;
-            if self.updates_without_subtitles < 2 {
-                return;
-            }
+        // Some files report their subtitles a moment after the duration.
+        let embedded = candidates.iter().any(|candidate| candidate.embedded);
+        if !embedded && self.updates_with_duration < 2 {
+            return;
         }
         match languages::preferred_subtitle(candidates, &self.languages, self.addons_ready) {
             Pick::Wait => return,

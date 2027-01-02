@@ -63,13 +63,12 @@ export function preferredSubtitle<T>({
 
 /** A stalled provider must not prevent fallback forever. Keep completed provider results. */
 export function subtitleLookupResults<T>(requests: Promise<T>[], timeoutMs = 10_000) {
-  return Promise.allSettled(
-    requests.map(
-      (request) =>
-        new Promise<T>((resolve, reject) => {
-          const timer = setTimeout(() => reject(new Error("Subtitle lookup timed out")), timeoutMs)
-          request.then(resolve, reject).finally(() => clearTimeout(timer))
-        }),
-    ),
-  )
+  return Promise.allSettled(requests.map((request) => subtitleLookup(request, timeoutMs)))
+}
+
+export function subtitleLookup<T>(request: Promise<T>, timeoutMs = 10_000) {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Subtitle lookup timed out")), timeoutMs)
+    request.then(resolve, reject).finally(() => clearTimeout(timer))
+  })
 }

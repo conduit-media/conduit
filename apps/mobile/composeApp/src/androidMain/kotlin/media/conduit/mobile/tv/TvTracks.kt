@@ -48,7 +48,7 @@ import media.conduit.mobile.firstPlayable
 import media.conduit.mobile.indexAt
 import media.conduit.mobile.initialFocus
 import media.conduit.mobile.requestFocusWhenReady
-import media.conduit.mobile.subtitleLanguages
+import media.conduit.mobile.rememberSubtitleLanguages
 
 /** The right-side drawer every player panel uses, so the video stays in view. */
 @Composable
@@ -113,6 +113,7 @@ internal fun BoxScope.TvSubtitleDrawer(tracks: List<PlayerTrack>, preferredLangu
     // The button that switched pages is gone afterwards.
     LaunchedEffect(styleOpen) { if (pageChanged) pageStart?.requestFocusWhenReady() }
     BackHandler(enabled = styleOpen) { styleOpen = false }
+    val languages = rememberSubtitleLanguages(tracks, preferredLanguage)
     TvDrawer {
         if (styleOpen) {
             TvDrawerTitle("Subtitle style and timing")
@@ -120,7 +121,6 @@ internal fun BoxScope.TvSubtitleDrawer(tracks: List<PlayerTrack>, preferredLangu
             return@TvDrawer
         }
         TvDrawerTitle("Subtitles")
-        val languages = remember(tracks) { subtitleLanguages(tracks, preferredLanguage) }
         val selected = tracks.firstOrNull(PlayerTrack::selected)
         val shown = languages.firstOrNull { it.first == selected?.languageKey }?.second.orEmpty()
         val open = remember { FocusRequester() }

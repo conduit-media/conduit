@@ -57,6 +57,21 @@ internal fun subtitleLanguages(tracks: List<PlayerTrack>, preferredLanguage: Str
         .toList()
         .sortedWith(compareBy({ it.first != preferredLanguage }, { it.first == "und" }, { it.second.first().languageName }))
 
+/** [subtitleLanguages] for an open menu: what it lists stays in place, and what add-ons find later goes last. */
+@Composable
+internal fun rememberSubtitleLanguages(tracks: List<PlayerTrack>, preferredLanguage: String?): List<Pair<String, List<PlayerTrack>>> {
+    val places = remember { mutableMapOf<String, Int>() }
+    return remember(tracks, preferredLanguage) { subtitleLanguages(tracks, preferredLanguage).keepPlaces(places) }
+}
+
+internal fun List<Pair<String, List<PlayerTrack>>>.keepPlaces(places: MutableMap<String, Int>): List<Pair<String, List<PlayerTrack>>> {
+    fun place(key: String) = places.getOrPut(key) { places.size }
+    return map { (language, tracks) ->
+        place("language $language")
+        language to tracks.onEach { place(it.key) }.sortedBy { place(it.key) }
+    }.sortedBy { place("language ${it.first}") }
+}
+
 /** What choosing a language plays. */
 internal fun List<PlayerTrack>.firstPlayable(): PlayerTrack = firstOrNull(PlayerTrack::supported) ?: first()
 
@@ -75,7 +90,7 @@ internal fun PlayerSubtitlePanel(
     onAutoSync: suspend () -> SubtitleAutoSyncResult,
     onDismiss: () -> Unit,
 ) {
-    val languages = subtitleLanguages(tracks, preferredLanguage)
+    val languages = rememberSubtitleLanguages(tracks, preferredLanguage)
     // The engine reports a choice a moment later, so the rows follow the tap until then.
     val reported = tracks.firstOrNull(PlayerTrack::selected)?.key
     var chosen by remember(reported) { mutableStateOf(reported) }

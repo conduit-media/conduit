@@ -53,6 +53,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
@@ -1865,15 +1866,20 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
         streams
     }
 
+    /** [onFound] gets what is known each time an add-on answers, in the order of the add-ons. */
     suspend fun loadSubtitles(
         addons: List<InstalledAddonSummary>,
         type: String,
         videoId: String,
         timeoutMs: Long = SUBTITLE_LOOKUP_TIMEOUT_MS,
+        onFound: (List<SubtitleItem>) -> Unit = {},
     ): List<SubtitleItem> = coroutineScope {
-        addons.filter { it.enabled && it.supportsResource("subtitles", type, videoId) }.map { addon ->
-            async {
-                withTimeoutOrNull(timeoutMs) {
+        val asked = addons.filter { it.enabled && it.supportsResource("subtitles", type, videoId) }
+        val answers = MutableList(asked.size) { emptyList<SubtitleItem>() }
+        fun found() = answers.flatten().distinctBy(SubtitleItem::url)
+        asked.mapIndexed { index, addon ->
+            launch {
+                answers[index] = withTimeoutOrNull(timeoutMs) {
                     runCatching {
                         val response = client.get(resourceUrl(addon.manifestUrl, "subtitles", type, videoId))
                         if (!response.status.isSuccess()) error("subtitle request failed")
@@ -1881,8 +1887,10 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
                         response.decodeAddonBody<SubtitlesResponse>().subtitles.toSubtitles(addonName)
                     }.getOrNull()
                 }.orEmpty()
+                if (answers[index].isNotEmpty()) onFound(found())
             }
-        }.flatMap { it.await() }.distinctBy(SubtitleItem::url)
+        }.joinAll()
+        found()
     }
 
     suspend fun searchCatalogs(addons: List<InstalledAddonSummary>, query: String): List<HomeCatalog> = coroutineScope {

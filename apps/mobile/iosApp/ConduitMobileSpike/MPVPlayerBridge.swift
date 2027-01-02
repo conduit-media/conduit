@@ -25,20 +25,27 @@ private struct ConduitPendingLoad {
 /// Subtitles in files of their own. The menu lists them at once, but each is only downloaded when it is
 /// picked, because add-ons can offer hundreds and every download takes about a second.
 struct ExternalSubtitles {
-    var all: [ConduitSubtitle]
+    private(set) var all: [ConduitSubtitle] = []
+    /// By address, because a file that an add-on finds later can go before the others.
+    private var ids: [String: Int] = [:]
     /// Not worth choosing automatically, but a viewer can still try them again.
     private(set) var failed = Set<String>()
     private var downloading = Set<String>()
     /// The one to show once it is downloaded.
     private(set) var requested: String?
 
-    init(all: [ConduitSubtitle] = []) { self.all = all }
+    init(all: [ConduitSubtitle] = []) { update(all) }
+
+    mutating func update(_ subtitles: [ConduitSubtitle]) {
+        all = subtitles
+        for subtitle in subtitles where ids[subtitle.url] == nil { ids[subtitle.url] = -2 - ids.count }
+    }
 
     /// Those mpv has not loaded yet. Their ids are below -1, which turns subtitles off.
     func waiting(loaded: Set<String>) -> [(id: Int, subtitle: ConduitSubtitle)] {
-        all.enumerated()
-            .filter { !loaded.contains($0.element.url) }
-            .map { (id: -2 - $0.offset, subtitle: $0.element) }
+        all.filter { !loaded.contains($0.url) }.compactMap { subtitle in
+            ids[subtitle.url].map { (id: $0, subtitle: subtitle) }
+        }
     }
 
     /// Returns whether the download still has to start.
@@ -919,7 +926,7 @@ final class ConduitMPVPlayerViewController: UIViewController {
     fileprivate func updateExternalSubtitles(_ subtitles: [ConduitSubtitle]) {
         runOnMain { [weak self] in
             guard let self, self.mpv != nil else { return }
-            self.externalSubtitles.all = subtitles
+            self.externalSubtitles.update(subtitles)
             self.refreshTracks()
         }
     }

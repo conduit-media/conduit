@@ -52,8 +52,8 @@ final class ConduitPlaybackStartupTests: XCTestCase {
         XCTAssertFalse(subtitles.request(first.url), "It is already downloading")
 
         // Add-ons answer while the first one downloads.
-        subtitles.all = [first, second]
-        XCTAssertEqual(subtitles.waiting(loaded: []).map { $0.id }, [-2, -3])
+        subtitles.update([second, first])
+        XCTAssertEqual(subtitles.waiting(loaded: []).map { $0.id }, [-3, -2])
         XCTAssertTrue(subtitles.finish(first.url, succeeded: true))
         let waiting = subtitles.waiting(loaded: [first.url])
         XCTAssertEqual(waiting.map { $0.subtitle.url }, [second.url])

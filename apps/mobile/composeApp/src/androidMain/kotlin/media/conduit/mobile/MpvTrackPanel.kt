@@ -96,7 +96,8 @@ private fun MpvTrack.audioDetail(): String = listOfNotNull(
 ).joinToString(" · ")
 
 private fun MpvTrack.asPlayerTrack(name: String, detail: String?, onSelect: () -> Unit) = PlayerTrack(
-    id.toString(), mpvSubtitleLanguageKey(language, label), mpvLanguageName(), name, detail, selected,
+    // An add-on subtitle gets another id once it is loaded.
+    selectionKey ?: id.toString(), mpvSubtitleLanguageKey(language, label), mpvLanguageName(), name, detail, selected,
     external = type == "sub" && !isEmbeddedSubtitle(), onSelect = onSelect,
 )
 
