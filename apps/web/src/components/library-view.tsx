@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { AlertCircle, Check, Film, Info, LoaderCircle, Play, Trash2 } from "lucide-react"
+import { AlertCircle, Check, CircleX, Film, Info, LoaderCircle, Pause, Play, Trash2, Undo2 } from "lucide-react"
 import { api, type InstalledAddon, type LibraryItem, type WatchProgress } from "../lib/api"
 import { addonsForResource } from "../lib/addons"
 import { loadMeta, type CatalogItem, type MetaItem } from "../lib/core"
@@ -12,11 +12,25 @@ import {
 } from "../lib/poster-layout"
 import { filterLibrary, type LibraryFilter } from "../lib/library-filter"
 import { orderLibraryItems, type LibrarySort } from "../lib/library-order"
-import { useLibrary, useLibraryToggle } from "../lib/library"
+import { refreshHistory, useLibrary, useLibraryToggle } from "../lib/library"
+import {
+  libraryStatuses,
+  useLibraryStatuses,
+  useSetLibraryStatus,
+  type ChosenStatus,
+  type LibraryStatus,
+} from "../lib/library-status"
+import { readPreferences, writePreferences } from "../lib/preferences"
 import { catalogTitle, useAllowedTitles } from "../lib/ratings"
 import { completionEpisodeIds, seriesWatchVideos } from "../lib/watch-status"
 import { mediaForWatchActions, setEpisodeWatched, setVideosWatched } from "../lib/watch-actions"
 import { LibraryFilterButton, LibraryFilterPanel, LibraryFilterSummary } from "./library-filters"
+import {
+  LibraryShelves,
+  LibraryStatusHeading,
+  LibraryViewToggle,
+  type LibraryShelf,
+} from "./library-shelves"
 import { PosterRating } from "./poster-rating"
 import { PosterWatchStatus } from "./poster-watch-status"
 import { useAddToCollectionAction } from "./add-to-collection"
@@ -43,6 +57,8 @@ interface DisplayItem {
 const PAGE_SIZE = 48
 /** Genres barely change, and looking them up asks the add-ons about every saved title. */
 const GENRES_FRESH_MS = 30 * 60_000
+/** A row never shows more, so only these need their details. */
+const SHELF_SIZE = 10
 
 const NO_ITEMS: LibraryItem[] = []
 
@@ -64,6 +80,8 @@ export function LibraryView({
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [sort, setSort] = useState<LibrarySort>("last-watched")
   const [page, setPage] = useState(0)
+  const [byStatus, setByStatus] = useState(() => readPreferences().libraryByStatus)
+  const [chosenStatus, setOpenStatus] = useState<LibraryStatus>()
   const library = useLibrary(profileId)
   const progress = useQuery({
     queryKey: ["progress", profileId, "status"],
@@ -165,12 +183,26 @@ export function LibraryView({
     [statusMetadata.data],
   )
   const orderingReady = !statusSort || statusMetadata.isSuccess
-  const orderedItems = useMemo(() => {
+  const allOrderedItems = useMemo(() => {
     if (!orderingReady) return []
     return orderLibraryItems(filteredItems, progress.data ?? [], sort, episodeIdsByMedia)
   }, [episodeIdsByMedia, filteredItems, orderingReady, progress.data, sort])
-  const pageItems = orderedItems.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)
-  useEffect(() => setPage(0), [filter, sort])
+  const statuses = useLibraryStatuses(filteredItems, progress.data, addons, byStatus)
+  const withStatus = (status: LibraryStatus) =>
+    allOrderedItems.filter((item) => statuses?.get(`${item.type}:${item.id}`) === status)
+  // Back to the rows when nothing with that status is left.
+  const openStatus = chosenStatus && withStatus(chosenStatus).length > 0 ? chosenStatus : undefined
+  const showsShelves = byStatus && !openStatus
+  const shelves: LibraryShelf<LibraryItem>[] = showsShelves
+    ? (Object.keys(libraryStatuses) as LibraryStatus[])
+        .map((status) => ({ status, items: withStatus(status) }))
+        .filter((shelf) => shelf.items.length > 0)
+    : []
+  const orderedItems = openStatus ? withStatus(openStatus) : allOrderedItems
+  const pageItems = showsShelves
+    ? shelves.flatMap((shelf) => shelf.items.slice(0, SHELF_SIZE))
+    : orderedItems.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)
+  useEffect(() => setPage(0), [filter, sort, openStatus])
 
   const resolved = useQuery({
     queryKey: [
@@ -180,15 +212,39 @@ export function LibraryView({
       addons.map((addon) => [addon.id, addon.enabled]),
       statusMetadata.dataUpdatedAt,
     ],
-    enabled: Boolean(library.data) && orderingReady,
+    enabled: Boolean(library.data) && orderingReady && (!byStatus || Boolean(statuses)),
     queryFn: (): Promise<DisplayItem[]> =>
       resolveLibraryItems(pageItems, addons, statusMetadataByMedia),
   })
   const items = resolved.data ?? []
+  // A title that just moved to another shelf shows its saved details until the others are here.
+  const displayItems = new Map(items.map((entry) => [`${entry.item.type}:${entry.item.id}`, entry]))
+  const displayItem = (item: LibraryItem): DisplayItem =>
+    displayItems.get(`${item.type}:${item.id}`) ?? {
+      item,
+      catalogItem: item,
+      metadataAvailable: true,
+    }
+  const loadingDetails = byStatus
+    ? Boolean(library.data) && !statuses && !progress.isError
+    : resolved.isLoading
 
   return (
     <main className={pageClassName}>
-      <PageHeader title="Library" description="Movies and series saved to this profile." />
+      <PageHeader
+        title="Library"
+        description="Movies and series saved to this profile."
+        actions={
+          <LibraryViewToggle
+            byStatus={byStatus}
+            onChange={(next) => {
+              writePreferences({ ...readPreferences(), libraryByStatus: next })
+              setByStatus(next)
+              setOpenStatus(undefined)
+            }}
+          />
+        }
+      />
 
       <div className="flex flex-wrap items-center gap-3">
         <LibraryFilterButton
@@ -220,7 +276,7 @@ export function LibraryView({
         />
       )}
 
-      {(library.isLoading || resolved.isLoading || progress.isLoading || statusMetadata.isLoading) && (
+      {(library.isLoading || loadingDetails || progress.isLoading || statusMetadata.isLoading) && (
         <div className="flex items-center justify-center gap-3 py-24 text-zinc-400">
           <LoaderCircle className="animate-spin text-amber-400" /> Loading your library…
         </div>
@@ -254,11 +310,19 @@ export function LibraryView({
           }
         />
       )}
-      {items.length > 0 && (
-        <div className="mt-9">
-          <VirtualPosterGrid
-            items={items}
-            itemKey={({ item }) => `${item.type}:${item.id}`}
+      {openStatus && (
+        <LibraryStatusHeading status={openStatus} onBack={() => setOpenStatus(undefined)} />
+      )}
+      {(showsShelves ? shelves.length > 0 : items.length > 0) && (
+        <div className={openStatus ? "mt-4" : "mt-9"}>
+          <LibraryPosters
+            items={byStatus ? pageItems.map(displayItem) : items}
+            shelves={
+              showsShelves
+                ? shelves.map((shelf) => ({ ...shelf, items: shelf.items.map(displayItem) }))
+                : undefined
+            }
+            onOpen={setOpenStatus}
             renderItem={({ item, catalogItem, metadataAvailable }) => {
             const latest = latestProgress.get(`${item.type}:${item.id}`)
             const resume = resumeProgress.get(`${item.type}:${item.id}`)
@@ -320,6 +384,8 @@ export function LibraryView({
                     profileId={profileId}
                     item={catalogItem}
                     progress={progress.data ?? []}
+                    status={item.status}
+                    canSetStatus={byStatus}
                     onSelect={() => onSelect(catalogItem, resume)}
                   />
                 </div>
@@ -333,13 +399,35 @@ export function LibraryView({
           />
         </div>
       )}
-      <PaginationControls
-        page={page}
-        pageSize={PAGE_SIZE}
-        total={orderedItems.length}
-        onChange={setPage}
-      />
+      {!showsShelves && (
+        <PaginationControls
+          page={page}
+          pageSize={PAGE_SIZE}
+          total={orderedItems.length}
+          onChange={setPage}
+        />
+      )}
     </main>
+  )
+}
+
+function LibraryPosters({
+  items,
+  shelves,
+  onOpen,
+  renderItem,
+}: {
+  items: DisplayItem[]
+  /** Shown instead of the grid. */
+  shelves?: LibraryShelf<DisplayItem>[]
+  onOpen: (status: LibraryStatus) => void
+  renderItem: (item: DisplayItem) => ReactNode
+}) {
+  const itemKey = ({ item }: DisplayItem) => `${item.type}:${item.id}`
+  return shelves ? (
+    <LibraryShelves shelves={shelves} itemKey={itemKey} renderItem={renderItem} onOpen={onOpen} />
+  ) : (
+    <VirtualPosterGrid items={items} itemKey={itemKey} renderItem={renderItem} />
   )
 }
 
@@ -347,15 +435,27 @@ function LibraryPosterMenu({
   profileId,
   item,
   progress,
+  status,
+  canSetStatus,
   onSelect,
 }: {
   profileId: string
   item: CatalogItem | MetaItem
   progress: WatchProgress[]
+  status?: ChosenStatus
+  /** The grid shows no statuses, so there a title can only lose one. */
+  canSetStatus: boolean
   onSelect: () => void
 }) {
   const library = useLibraryToggle(profileId, item)
   const queue = useQueueControls(profileId)
+  const setStatus = useSetLibraryStatus(profileId, item)
+  const statusAction = (value: ChosenStatus, label: string, icon: ReactNode) => ({
+    label: status === value ? `Remove from ${libraryStatuses[value]}` : label,
+    icon: status === value ? <Undo2 size={16} /> : icon,
+    onSelect: () => setStatus.mutate(status === value ? null : value),
+    disabled: setStatus.isPending,
+  })
   const addToCollection = useAddToCollectionAction(item)
   const queryClient = useQueryClient()
   const videos = "videos" in item ? item.videos ?? [] : []
@@ -378,7 +478,7 @@ function LibraryPosterMenu({
           mediaProgress.find((entry) => entry.videoId === item.id),
           !complete,
         ),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ["progress", profileId] }),
+    onSettled: () => refreshHistory(queryClient, profileId),
   })
   return (
     <PosterActionMenu
@@ -396,6 +496,12 @@ function LibraryPosterMenu({
           onSelect: () => watched.mutate(),
           disabled: watched.isPending || (item.type === "series" && seriesVideos.length === 0),
         },
+        ...(canSetStatus || status === "on-hold"
+          ? [statusAction("on-hold", "Put on hold", <Pause size={16} />)]
+          : []),
+        ...(canSetStatus || status === "dropped"
+          ? [statusAction("dropped", "Drop", <CircleX size={16} />)]
+          : []),
         ...addToCollection,
         ...queueMenuActions(queue, queueItemFor(item)),
         {

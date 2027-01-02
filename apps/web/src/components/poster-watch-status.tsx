@@ -3,8 +3,8 @@ import { useQuery } from "@tanstack/react-query"
 import { Check, Minus } from "lucide-react"
 import type { InstalledAddon, WatchProgress } from "../lib/api"
 import { api } from "../lib/api"
-import { addonsForResource } from "../lib/addons"
-import { loadMeta, type CatalogItem, type MetaItem } from "../lib/core"
+import type { CatalogItem, MetaItem } from "../lib/core"
+import { posterStatusMetaQuery } from "../lib/poster-status-meta"
 import { completionEpisodeIds, posterWatchState } from "../lib/watch-status"
 
 const ProgressByMediaContext = createContext<ReadonlyMap<string, WatchProgress[]>>(new Map())
@@ -52,17 +52,8 @@ export function PosterWatchStatus({
   const mediaProgress = progressByMedia.get(mediaKey(item.type, item.id)) ?? []
   const suppliedVideos = "videos" in item ? (item.videos ?? []) : []
   const metadata = useQuery({
-    queryKey: ["poster-status-meta", item.type, item.id, addons.map((addon) => addon.id)],
+    ...posterStatusMetaQuery(item, addons),
     enabled: item.type === "series" && mediaProgress.length > 0 && suppliedVideos.length === 0,
-    queryFn: async () => {
-      const candidates = addonsForResource(addons, "meta", item.type, item.id)
-      const results = await Promise.allSettled(
-        candidates.map((addon) => loadMeta(addon.manifestUrl, item.type, item.id)),
-      )
-      return results.find(
-        (result): result is PromiseFulfilledResult<MetaItem> => result.status === "fulfilled",
-      )?.value
-    },
   })
   const episodeIds = completionEpisodeIds(
     suppliedVideos.length > 0 ? suppliedVideos : (metadata.data?.videos ?? []),

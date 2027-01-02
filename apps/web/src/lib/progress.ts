@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { API_URL } from "./auth"
 import { isLiveType } from "./live-tv"
-import { api, type PlaybackSource, type ProgressMetadata, type WatchProgress } from "./api"
+import { api, type LibraryItem, type PlaybackSource, type ProgressMetadata, type WatchProgress } from "./api"
 import { coreValue } from "./core"
+import { libraryQueryKey } from "./library"
 
 const SAVE_INTERVAL_MS = 15_000
 const CONTINUE_WATCHING_POSITION_MS = 30_000
@@ -117,6 +118,12 @@ export function usePlaybackProgress(
 
       await flushProgressOutbox(accountId)
       await queryClient.invalidateQueries({ queryKey: ["progress", profileId] })
+      // Watching a title again ends On Hold and Dropped.
+      const library = queryClient.getQueryData<{ items: LibraryItem[] }>(libraryQueryKey(profileId))
+      const { mediaType, mediaId } = metadataRef.current
+      if (library?.items.some((item) => item.status && item.type === mediaType && item.id === mediaId)) {
+        await queryClient.invalidateQueries({ queryKey: libraryQueryKey(profileId) })
+      }
     },
     [accountId, profileId, queryClient, videoId],
   )

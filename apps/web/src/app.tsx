@@ -50,7 +50,7 @@ import { LibraryView } from "./components/library-view"
 import { CalendarView } from "./components/calendar-view"
 import { PosterRating } from "./components/poster-rating"
 import { PosterWatchStatus, PosterWatchStatusProvider } from "./components/poster-watch-status"
-import { ContinueWatching, ContinueWatchingView, NO_PROGRESS, progressTitle, useProgressList } from "./components/progress-view"
+import { ContinueWatching, ContinueWatchingView, progressTitle, useContinueWatching, useProgressList } from "./components/progress-view"
 import { RatingGate, RatingLimitNotice } from "./components/rating-limit"
 import { applyPreferences, readPreferences } from "./lib/preferences"
 import { useShelfColumns } from "./lib/use-shelf-columns"
@@ -1584,7 +1584,7 @@ function MediaHome({
     setSelectedProgress(undefined)
     setAutoResumeOnOpen(true)
   }, [partyMedia])
-  const continueWatching = useProgressList(profile.id, "continue", 50)
+  const continueWatching = useContinueWatching(profile.id)
   const watchedProgress = useProgressList(profile.id, "status", 1000)
   const rows = useMemo(
     () =>
@@ -1648,7 +1648,7 @@ function MediaHome({
   const shelfItems = useMemo(() => shelves.flatMap(({ items }) => items), [shelves])
   const allowedShelfItems = useAllowedTitles(shelfItems, catalogTitle)
   const allowed = useMemo(() => new Set(allowedShelfItems.items), [allowedShelfItems.items])
-  const allowedProgress = useAllowedTitles(continueWatching.data ?? NO_PROGRESS, progressTitle)
+  const allowedProgress = useAllowedTitles(continueWatching.items, progressTitle)
   const [showsHero] = useState(() => readPreferences().homeHero)
   // Picked once, so the titles do not change while Home is open, unless the age limit does.
   const [pickedHero, setPickedHero] = useState<{ items: CatalogItem[]; limit: number | null }>()

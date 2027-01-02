@@ -248,6 +248,7 @@ export function toLibraryItem(item: typeof libraryItems.$inferSelect) {
     description: item.description ?? undefined,
     releaseInfo: item.releaseInfo ?? undefined,
     runtime: item.runtime ?? undefined,
+    status: item.status ?? undefined,
     createdAt: item.createdAt.toISOString(),
     updatedAt: item.updatedAt.toISOString(),
   }

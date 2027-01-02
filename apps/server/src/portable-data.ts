@@ -1,7 +1,7 @@
 import { parseAddonUrl } from "./url-security.js"
 import type { PlaybackSource } from "./playback-source.js"
 import { parseCollections } from "./collections.js"
-import type { MediaCollection } from "./db/schema.js"
+import type { LibraryStatus, MediaCollection } from "./db/schema.js"
 
 export const PORTABLE_DATA_FORMAT = "conduit-profile"
 export const PORTABLE_DATA_VERSION = 1
@@ -23,6 +23,8 @@ export interface PortableProfileData {
     description?: string
     releaseInfo?: string
     runtime?: string
+    /** Missing when the status follows from the progress. */
+    status?: LibraryStatus
     createdAt: string
     updatedAt: string
   }>
@@ -99,6 +101,9 @@ export function validatePortableData(value: unknown): PortableProfileData {
     assertOptionalString(raw.description, `${path}.description`, 20_000)
     assertOptionalString(raw.releaseInfo, `${path}.releaseInfo`, 200)
     assertOptionalString(raw.runtime, `${path}.runtime`, 200)
+    if (raw.status !== undefined && raw.status !== "on-hold" && raw.status !== "dropped") {
+      throw new Error(`${path}.status must be on-hold or dropped`)
+    }
     assertTimestamp(raw.createdAt, `${path}.createdAt`)
     assertTimestamp(raw.updatedAt, `${path}.updatedAt`)
     assertUnique(libraryKeys, `${raw.mediaType}:${raw.mediaId}`, path)

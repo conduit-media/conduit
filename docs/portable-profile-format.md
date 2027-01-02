@@ -9,7 +9,9 @@ Version 1 contains:
 
 - `profile`: display name and kids-profile setting.
 - `preferences`: optional device playback and appearance settings, added by the client.
-- `library`: cached movie and series metadata, including original timestamps.
+- `library`: cached movie and series metadata, including original timestamps. `status`
+  is `on-hold` or `dropped`, and left out for other titles, because their status
+  follows from `progress`.
 - `progress`: watch progress, watched state, and history timestamps.
 - `addons`: manifest snapshots, enabled state, and order.
 - `collections`: optional. Each has an `id`, a `name`, and `sources`, which are

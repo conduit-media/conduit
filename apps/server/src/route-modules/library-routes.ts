@@ -1,7 +1,7 @@
 import { Type } from "@sinclair/typebox"
 import { and, asc, desc, eq } from "drizzle-orm"
 import type { FastifyInstance } from "fastify"
-import { libraryItems } from "../db/schema.js"
+import { libraryItems, type LibraryStatus } from "../db/schema.js"
 import type { RouteContext } from "./context.js"
 import { canAccessProfile, requireUser, toLibraryItem } from "./helpers.js"
 
@@ -118,6 +118,47 @@ export function registerLibraryRoutes(app: FastifyInstance, context: RouteContex
       context.integrations?.onListed(profileId, mediaType, mediaId, true)
 
       return { item: toLibraryItem(item!) }
+    },
+  )
+
+  app.put(
+    "/v1/profiles/:profileId/library/:mediaType/:mediaId/status",
+    {
+      schema: {
+        params: Type.Object({
+          profileId: Type.String({ format: "uuid" }),
+          mediaType: Type.Union([Type.Literal("movie"), Type.Literal("series")]),
+          mediaId: Type.String({ minLength: 1, maxLength: 512 }),
+        }),
+        body: Type.Object({
+          status: Type.Union([Type.Literal("on-hold"), Type.Literal("dropped"), Type.Null()]),
+        }),
+      },
+    },
+    async (request, reply) => {
+      const user = await requireUser(request, reply, auth)
+      if (!user) return
+      const { profileId, mediaType, mediaId } = request.params as {
+        profileId: string
+        mediaType: "movie" | "series"
+        mediaId: string
+      }
+      const { status } = request.body as { status: LibraryStatus | null }
+      if (!(await canAccessProfile(db, user.id, profileId))) return reply.forbidden()
+      // `updatedAt` stays, because clients load a title's details again when it changes.
+      const [item] = await db
+        .update(libraryItems)
+        .set({ status })
+        .where(
+          and(
+            eq(libraryItems.profileId, profileId),
+            eq(libraryItems.mediaType, mediaType),
+            eq(libraryItems.mediaId, mediaId),
+          ),
+        )
+        .returning()
+      if (!item) return reply.notFound()
+      return { item: toLibraryItem(item) }
     },
   )
 

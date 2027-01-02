@@ -1,0 +1,2 @@
+ALTER TABLE "library_item" ADD COLUMN "status" text;--> statement-breakpoint
+ALTER TABLE "library_item" ADD CONSTRAINT "library_item_status_check" CHECK ("library_item"."status" in ('on-hold', 'dropped'));

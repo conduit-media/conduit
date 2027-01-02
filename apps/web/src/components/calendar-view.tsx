@@ -62,11 +62,14 @@ export function CalendarView({
   const progress = useProgressList(profileId, "continue")
   const recent = useProgressList(profileId, "status", 1000)
   const [view, setView] = useState(() => readPreferences().calendarView)
-  // Saved titles and series that are only being watched.
+  // Saved titles that are not On Hold or Dropped, and series that are only being watched.
   const titles = useMemo((): CatalogItem[] => {
     const saved = library.data?.items ?? []
     const dismissed = (recent.data ?? NO_PROGRESS).filter((row) => row.dismissed)
-    return [...saved, ...unsavedSeries([...(progress.data ?? NO_PROGRESS), ...dismissed], saved)]
+    return [
+      ...saved.filter((item) => !item.status),
+      ...unsavedSeries([...(progress.data ?? NO_PROGRESS), ...dismissed], saved),
+    ]
   }, [library.data, progress.data, recent.data])
   const { items } = useAllowedTitles(titles, catalogTitle)
   const metadata = useQuery({

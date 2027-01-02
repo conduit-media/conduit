@@ -6,6 +6,7 @@ import kotlinx.coroutines.CancellationException
 import media.conduit.mobile.requestFocusWhenReady
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,11 +32,14 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +62,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import media.conduit.mobile.DiscoverSelection
+import media.conduit.mobile.LibraryShelves
 import media.conduit.mobile.LibrarySort
 import media.conduit.mobile.MediaActionContext
 import media.conduit.mobile.MediaActionSheet
@@ -88,6 +93,7 @@ import media.conduit.mobile.rated
 import media.conduit.mobile.rememberAgePaging
 import media.conduit.mobile.rememberAllowed
 import media.conduit.mobile.rememberAllowedRows
+import media.conduit.mobile.rememberLibraryShelves
 import media.conduit.mobile.rememberPosterWatches
 import media.conduit.mobile.rememberWatchMetadataCache
 import media.conduit.mobile.resolveDiscoverSelection
@@ -522,6 +528,8 @@ internal fun TvLibrary(model: TvShellModel, memory: TvFocusMemory, active: Boole
                 completionEpisodeIds(metadataCache.videosFor(item.asCatalogItem()))
             }
         }
+        val byStatus = model.preferences.libraryByStatus
+        val shelves = rememberLibraryShelves(byStatus, ordered, snapshot, metadataCache)
         val posterWatches = rememberPosterWatches(ordered.map { it.asCatalogItem() }, snapshot, metadataCache)
         TvPage("Library", controls = {
             listOf("all" to "All", "movie" to "Movies", "series" to "Series").forEach { (key, label) ->
@@ -529,7 +537,8 @@ internal fun TvLibrary(model: TvShellModel, memory: TvFocusMemory, active: Boole
             }
             TvPicker(
                 label = "Sort",
-                value = sort.label,
+                // Without "By", so every button fits beside a queue.
+                value = sort.label.removePrefix("By ").replaceFirstChar(Char::uppercase),
                 options = LibrarySort.entries.map { it.name to it.label },
                 selectedKey = sort.name,
                 onSelect = { key -> LibrarySort.entries.firstOrNull { it.name == key }?.let { sort = it } },
@@ -545,30 +554,40 @@ internal fun TvLibrary(model: TvShellModel, memory: TvFocusMemory, active: Boole
                 onClick = { model.dispatch(AppAction.Navigate(AppDestination.Calendar)) },
                 modifier = Modifier.tvRememberFocus(memory, "calendar"),
             )
+            TvIconButton(
+                if (byStatus) Icons.Outlined.GridView else Icons.Outlined.ViewAgenda,
+                if (byStatus) "Show as one grid" else "Group by status",
+                onClick = { model.onPreferencesChanged(model.preferences.copy(libraryByStatus = !byStatus)) },
+                modifier = Modifier.tvRememberFocus(memory, "by-status"),
+                size = 36.dp,
+            )
         }) {
-            var focusedItem by remember(ordered.firstOrNull()?.id) { mutableStateOf(ordered.firstOrNull()?.asCatalogItem()) }
+            val first = if (shelves != null) shelves.firstOrNull()?.second?.firstOrNull() else ordered.firstOrNull()
+            var focusedItem by remember(first?.id) { mutableStateOf(first?.asCatalogItem()) }
             TvFocusedTitle(focusedItem)
+            val poster = @Composable { saved: LibraryItemSummary, modifier: Modifier ->
+                val item = saved.asCatalogItem()
+                val openActions = { actionTarget = MediaActionTarget(item, MediaActionContext.Library, latestProgress(snapshot, item)) }
+                RichPosterCard(
+                    item, saved.type, posterWatches[titleKey(item.type, item.id)], metadataCache,
+                    onClick = { model.onResume(item, latestUnfinishedProgress(snapshot?.progress.orEmpty(), item)?.videoId) },
+                    onActions = openActions,
+                    modifier = modifier.tvTile(memory, "library:${item.type}:${item.id}", onMenu = openActions, onFocused = { focusedItem = item }),
+                    showLabels = false,
+                )
+            }
             when {
                 snapshot == null -> TvEmptyState("Loading…")
-                loadingStatus -> TvEmptyState("Loading…")
+                loadingStatus || byStatus && shelves == null && ordered.isNotEmpty() -> TvEmptyState("Loading…")
                 ordered.isEmpty() -> TvEmptyState(if (allowed.items.size < snapshot.library.size) allowed.notice else "Nothing saved here yet.")
+                shelves != null -> TvLibraryShelves(shelves, poster)
                 else -> LazyVerticalGrid(
                     columns = GridCells.Fixed(PosterColumns),
                     contentPadding = PaddingValues(top = 4.dp, bottom = 60.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(ordered, key = { "${it.type}:${it.id}" }) { saved ->
-                        val item = saved.asCatalogItem()
-                        val openActions = { actionTarget = MediaActionTarget(item, MediaActionContext.Library, latestProgress(snapshot, item)) }
-                        RichPosterCard(
-                            item, saved.type, posterWatches[titleKey(item.type, item.id)], metadataCache,
-                            onClick = { model.onResume(item, latestUnfinishedProgress(snapshot.progress, item)?.videoId) },
-                            onActions = openActions,
-                            modifier = Modifier.tvTile(memory, "library:${item.type}:${item.id}", onMenu = openActions, onFocused = { focusedItem = item }),
-                            showLabels = false,
-                        )
-                    }
+                    items(ordered, key = { "${it.type}:${it.id}" }) { poster(it, Modifier) }
                 }
             }
         }
@@ -581,5 +600,25 @@ internal fun TvLibrary(model: TvShellModel, memory: TvFocusMemory, active: Boole
         onPlay = { model.onOpenMedia(it.item, it.progress?.videoId) },
         onDetails = { model.onOpenMedia(it.item, null) },
         onMutation = model.onMutation,
+        canSetStatus = model.preferences.libraryByStatus,
     )
+}
+
+/** One row of posters for each status. */
+@Composable
+private fun TvLibraryShelves(shelves: LibraryShelves, poster: @Composable (LibraryItemSummary, Modifier) -> Unit) {
+    val tileSpec = LocalBringIntoViewSpec.current
+    CompositionLocalProvider(LocalBringIntoViewSpec provides rememberTvRowPivot()) {
+        LazyColumn(contentPadding = PaddingValues(bottom = 220.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            items(shelves, key = { (status) -> status.name }) { (status, items) ->
+                TvRow("${status.label} · ${items.size}", tileSpec) {
+                    items(items, key = { "${it.type}:${it.id}" }) { item ->
+                        // At the end of a short row, right would jump up to the page's buttons.
+                        val end = Modifier.focusProperties { if (item == items.last()) right = FocusRequester.Cancel }
+                        poster(item, end.width(104.dp))
+                    }
+                }
+            }
+        }
+    }
 }

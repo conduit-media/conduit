@@ -99,13 +99,15 @@ class CalendarReleaseTest {
             positionMs = 1, durationMs = 2, watched = true, continueWatching = true, updatedAt = "2026-08-01T00:00:00Z",
         )
         val saved = LibraryItemSummary("saved", "series", "Saved", updatedAt = "2026-01-01")
+        val held = saved.copy(id = "held", status = "on-hold")
         val library = calendarLibrary(
             ProfileSnapshot(
-                "profile", emptyList(), listOf(saved), emptyList(),
-                continueWatching = listOf(watched("series", "saved"), watched("series", "other"), watched("movie", "film")),
+                "profile", emptyList(), listOf(saved, held), emptyList(),
+                continueWatching = listOf("saved", "held", "other").map { watched("series", it) } + watched("movie", "film"),
             ),
         )
 
+        // What is on hold stays out, also when it was being watched.
         assertEquals(listOf(saved, LibraryItemSummary("other", "series", "other", "other.jpg", updatedAt = "")), library)
     }
 }

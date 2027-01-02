@@ -148,6 +148,7 @@ internal fun MobileLibraryScreen(
     modifier: Modifier = Modifier,
     syncState: ProfileSyncState = ProfileSyncState(),
     onRetry: () -> Unit = {},
+    byStatus: Boolean = false,
 ) {
     var filter by remember(snapshot?.profileId) { mutableStateOf(LibraryFilter()) }
     var filtersOpen by remember { mutableStateOf(false) }
@@ -187,6 +188,12 @@ internal fun MobileLibraryScreen(
                 }
             }
         }
+    }
+    val shelves = rememberLibraryShelves(byStatus, items, snapshot, metadataCache)
+    var shownByStatus by remember { mutableStateOf(byStatus) }
+    LaunchedEffect(byStatus) {
+        if (shownByStatus != byStatus) gridState.scrollToItem(0)
+        shownByStatus = byStatus
     }
     val posterWatches = rememberPosterWatches(items.orEmpty().map { it.asCatalogItem() }, snapshot, metadataCache)
     val windowWidthDp = with(LocalDensity.current) {
@@ -234,11 +241,12 @@ internal fun MobileLibraryScreen(
             }
         }
         val ordered = items
-        if (snapshot == null || loadingStatus || ordered.isNullOrEmpty()) {
+        val loadingShelves = byStatus && shelves == null && !ordered.isNullOrEmpty()
+        if (snapshot == null || loadingStatus || loadingShelves || ordered.isNullOrEmpty()) {
             Box(Modifier.fillMaxSize().padding(top = filtersTop).padding(32.dp), contentAlignment = Alignment.Center) {
                 when {
                     snapshot == null -> Text(stringResource(Res.string.sync_loading))
-                    loadingStatus || ordered == null -> LoadingIndicator()
+                    loadingStatus || loadingShelves || ordered == null -> LoadingIndicator()
                     else -> Text(
                         when {
                             allowed.items.isNotEmpty() -> stringResource(Res.string.library_no_matches)
@@ -251,6 +259,23 @@ internal fun MobileLibraryScreen(
             }
             Box(Modifier.padding(start = PageGutter, end = PageGutter, top = gridTop)) { notices() }
         } else {
+            val poster = @Composable { item: LibraryItemSummary, posterModifier: Modifier ->
+                val catalogItem = item.asCatalogItem()
+                RichPosterCard(
+                    item = catalogItem,
+                    caption = item.releaseInfo?.takeIf(String::isNotBlank) ?: typeLabel(item.type),
+                    watch = posterWatches[titleKey(catalogItem.type, catalogItem.id)],
+                    metadataCache = metadataCache,
+                    onClick = {
+                        onSelectVideo(
+                            catalogItem,
+                            latestUnfinishedProgress(snapshot.progress, catalogItem)?.videoId,
+                        )
+                    },
+                    onActions = { actionTarget = MediaActionTarget(catalogItem, MediaActionContext.Library, latestProgress(snapshot, catalogItem)) },
+                    modifier = posterModifier,
+                )
+            }
             LazyVerticalGrid(
                 state = gridState,
                 columns = gridColumns,
@@ -262,22 +287,8 @@ internal fun MobileLibraryScreen(
                 item(key = "notices", span = { GridItemSpan(maxLineSpan) }) {
                     Box(Modifier.padding(top = if (syncState.issue != null || syncState.offline || filter.labels.isNotEmpty()) 16.dp else 0.dp)) { notices() }
                 }
-                items(ordered, key = { "${it.type}:${it.id}" }) { item ->
-                    val catalogItem = item.asCatalogItem()
-                    RichPosterCard(
-                        item = catalogItem,
-                        caption = item.releaseInfo?.takeIf(String::isNotBlank) ?: typeLabel(item.type),
-                        watch = posterWatches[titleKey(catalogItem.type, catalogItem.id)],
-                        metadataCache = metadataCache,
-                        onClick = {
-                            onSelectVideo(
-                                catalogItem,
-                                latestUnfinishedProgress(snapshot.progress, catalogItem)?.videoId,
-                            )
-                        },
-                        onActions = { actionTarget = MediaActionTarget(catalogItem, MediaActionContext.Library, latestProgress(snapshot, catalogItem)) },
-                    )
-                }
+                if (shelves != null) libraryShelves(shelves, poster)
+                else items(ordered, key = { "${it.type}:${it.id}" }) { poster(it, Modifier) }
             }
         }
     }
@@ -289,6 +300,7 @@ internal fun MobileLibraryScreen(
         onPlay = { onSelect(it.item) },
         onDetails = { onSelect(it.item) },
         onMutation = onMutation,
+        canSetStatus = byStatus,
     )
 }
 

@@ -1,9 +1,18 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { api, type LibraryItem } from "./api"
 import type { CatalogItem, MetaItem } from "./core"
 
 export function libraryQueryKey(profileId: string) {
   return ["library", profileId] as const
+}
+
+/** After a title was marked as watched or not, which ends On Hold and Dropped. */
+export function refreshHistory(queryClient: QueryClient, profileId: string) {
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: ["progress", profileId] }),
+    queryClient.invalidateQueries({ queryKey: ["series-progress", profileId] }),
+    queryClient.invalidateQueries({ queryKey: libraryQueryKey(profileId) }),
+  ])
 }
 
 export function useLibrary(profileId: string) {

@@ -721,7 +721,7 @@ fn poster_width(width: f32) -> f32 {
     (width - GAP * (columns - 1) as f32) / columns as f32
 }
 
-fn see_all(id: impl Into<ElementId>) -> Stateful<Div> {
+pub fn see_all(id: impl Into<ElementId>) -> Stateful<Div> {
     div()
         .id(id)
         .group("see-all")

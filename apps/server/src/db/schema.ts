@@ -437,6 +437,9 @@ export const playbackQueueItems = pgTable(
   ],
 )
 
+/** What a viewer can set on a library title. Other statuses follow from its watch history. */
+export type LibraryStatus = "on-hold" | "dropped"
+
 export const libraryItems = pgTable(
   "library_item",
   {
@@ -451,12 +454,14 @@ export const libraryItems = pgTable(
     description: text("description"),
     releaseInfo: text("release_info"),
     runtime: text("runtime"),
+    status: text("status").$type<LibraryStatus>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     primaryKey({ columns: [table.profileId, table.mediaType, table.mediaId] }),
     check("library_item_media_type_check", sql`${table.mediaType} in ('movie', 'series')`),
+    check("library_item_status_check", sql`${table.status} in ('on-hold', 'dropped')`),
     index("library_item_profile_created_idx").on(table.profileId, table.createdAt),
   ],
 )

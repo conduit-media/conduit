@@ -42,6 +42,15 @@ describe("portable profile data", () => {
     })
   })
 
+  it("accepts only the statuses a viewer can set", () => {
+    const withStatus = (status: string) => ({
+      ...validArchive,
+      library: [{ ...validArchive.library[0], status }],
+    })
+    expect(validatePortableData(withStatus("on-hold")).library[0]!.status).toBe("on-hold")
+    expect(() => validatePortableData(withStatus("watching"))).toThrow(/status/)
+  })
+
   it("rejects newer versions and duplicate media identifiers", () => {
     expect(() => validatePortableData({ ...validArchive, version: 2 })).toThrow(/newer/)
     expect(() =>

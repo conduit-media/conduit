@@ -109,6 +109,8 @@ pub struct Preferences {
     pub blur_episodes: bool,
     /// What the calendar opens with: the view used last.
     pub calendar_view: CalendarView,
+    /// The library in rows by status, and not as one grid.
+    pub library_by_status: bool,
     /// The size of everything, in percent. Not in the web app: browsers have it.
     pub zoom: u32,
     /// Whose sources a title's page lists. `None` lists everyone's.
@@ -150,6 +152,7 @@ impl Default for Preferences {
             upcoming_row: false,
             blur_episodes: false,
             calendar_view: CalendarView::Month,
+            library_by_status: false,
             zoom: 100,
             last_stream_addon_id: None,
         }
@@ -245,6 +248,10 @@ pub fn upcoming_row() -> bool {
 
 pub fn blur_episodes() -> bool {
     CURRENT.read().blur_episodes
+}
+
+pub fn library_by_status() -> bool {
+    CURRENT.read().library_by_status
 }
 
 pub fn update(change: impl FnOnce(&mut Preferences)) {

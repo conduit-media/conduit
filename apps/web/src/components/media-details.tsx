@@ -68,6 +68,7 @@ import {
   type PlayerUpNext,
 } from "../lib/queue"
 import { useQueueControls } from "../lib/use-queue"
+import { refreshHistory } from "../lib/library"
 import { applyProgressOperation, progressIdentity } from "../lib/progress"
 import {
   AUTO_SELECTION_STARTUP_TIMEOUT_MS,
@@ -1020,10 +1021,7 @@ export function MediaDetails({
                     watched,
                   )
                 } finally {
-                  await Promise.all([
-                    queryClient.invalidateQueries({ queryKey: ["progress", profileId] }),
-                    queryClient.invalidateQueries({ queryKey: ["series-progress", profileId] }),
-                  ])
+                  await refreshHistory(queryClient, profileId)
                 }
               }}
               season={selectedSeason}
@@ -1156,10 +1154,7 @@ export function MediaDetails({
                         watched,
                       )
                     } finally {
-                      await Promise.all([
-                        queryClient.invalidateQueries({ queryKey: ["progress", profileId] }),
-                        queryClient.invalidateQueries({ queryKey: ["series-progress", profileId] }),
-                      ])
+                      await refreshHistory(queryClient, profileId)
                     }
                   },
                   videos,
@@ -1827,10 +1822,7 @@ function EpisodeWatchAction({
   const mutation = useMutation({
     mutationFn: () => setEpisodeWatched(profileId, media, video, item, !item?.watched),
     onSuccess: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["progress", profileId] }),
-        queryClient.invalidateQueries({ queryKey: ["series-progress", profileId] }),
-      ])
+      await refreshHistory(queryClient, profileId)
     },
   })
   return (

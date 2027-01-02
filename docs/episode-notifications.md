@@ -7,7 +7,8 @@ when you turn it on. If you refused, the same page has a link to the system
 settings.
 
 Tapping a notification opens the show. Several episodes of one show on the same
-day share a notification, which arrives when the last one is out. Episodes that you already watched are left out.
+day share a notification, which arrives when the last one is out. Episodes that you already watched are left out,
+and so are shows that are [On Hold or Dropped](library-statuses.md).
 
 ## The phone schedules them itself
 
