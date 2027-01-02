@@ -58,6 +58,46 @@ class SourceFallbackTest {
     }
 
     @Test
+    fun theCoverShowsEachTryOfThisVideo() {
+        val streams = listOf("a", "b", "c", "d", "e").map(::stream)
+        val fallback = fallback(limit = 3)
+        fallback.markFailed(movie, source("a"))
+        assertNull(fallback.tryFor(movie), "nothing else was tried yet")
+
+        fallback.next(streams, source("a"))
+        assertEquals(SourceTry(1, 3, "b"), fallback.tryFor(movie))
+        fallback.markFailed(movie, source("b"))
+        assertEquals(SourceTry(1, 3, "b"), fallback.tryFor(movie), "it stays until the next one is found")
+        fallback.next(streams, source("b"))
+        fallback.markFailed(movie, source("c"))
+        fallback.next(streams, source("c"))
+        assertEquals(SourceTry(3, 3, "d"), fallback.tryFor(movie))
+
+        assertNull(fallback.tryFor(movie.copy(videoId = "other")))
+        assertNull(fallback.tryFor(null))
+        fallback.restart()
+        assertNull(fallback.tryFor(movie), "the viewer chose what happens next")
+    }
+
+    @Test
+    fun aHighLimitCountsOnlyTheSourcesThereAre() {
+        // Two add-ons offer b, which counts once.
+        val streams = listOf("a", "b", "b", "c").map(::stream)
+        val fallback = fallback(limit = 10)
+        fallback.markFailed(movie, source("a"))
+        fallback.next(streams, source("a"))
+        assertEquals(SourceTry(1, 2, "b"), fallback.tryFor(movie))
+        fallback.markFailed(movie, source("b"))
+        fallback.next(streams, source("b"))
+        assertEquals(SourceTry(2, 2, "c"), fallback.tryFor(movie))
+        assertEquals(SourceTry(1, 10, "1"), fallback(limit = 10).run {
+            markFailed(movie, source("0"))
+            next((0..20).map { stream("$it") }, source("0"))
+            tryFor(movie)
+        })
+    }
+
+    @Test
     fun aMediaServerThatFailedComesLast() {
         fun onServer(name: String) = stream(name).copy(addonId = "jellyfin", mediaServer = true)
         val streams = listOf(onServer("1080p"), onServer("720p"), stream("a"))

@@ -23,6 +23,9 @@ fun sourceFallbackLabel(tries: Int): String = when (tries) {
 /** How long a video that was playing may wait with nothing arriving before its source counts as failed. */
 internal fun sourceStallTimeoutMs(torrent: Boolean): Long = if (torrent) 60_000L else 20_000L
 
+/** Another source that is being tried: the [number]th of at most [total]. */
+data class SourceTry(val number: Int, val total: Int, val name: String)
+
 /** Which sources failed for the current video, and how many others were tried in their place. */
 @Stable
 class SourceFallback internal constructor(
@@ -37,11 +40,15 @@ class SourceFallback internal constructor(
     private val failed = mutableSetOf<String>()
     private var tries = 0
     private var noneLeft by mutableStateOf(false)
+    private var latest by mutableStateOf<SourceTry?>(null)
 
     val canTry: Boolean get() = tries < limit
 
     /** Whether the error panel offers the next source. */
     val offered: Boolean get() = limit > 0 && !noneLeft
+
+    /** The latest try for [identity], for the loading cover. */
+    fun tryFor(identity: PlaybackIdentity?): SourceTry? = latest.takeIf { identity != null && identity == this.identity }
 
     /** Sources that failed for one video say nothing about another one. */
     fun follow(identity: PlaybackIdentity) {
@@ -59,6 +66,7 @@ class SourceFallback internal constructor(
     fun restart() {
         tries = 0
         noneLeft = false
+        latest = null
     }
 
     fun markFailed(identity: PlaybackIdentity, source: PlaybackSource?) {
@@ -76,7 +84,11 @@ class SourceFallback internal constructor(
         val servers = streams.filter { it.mediaServer && hasFailed(it) }.map { it.addonId }.toSet()
         val left = rank(streams, like).filterNot(::hasFailed)
         val next = left.firstOrNull { it.addonId !in servers } ?: left.firstOrNull()
-        if (next == null) noneLeft = true else tries += 1
+        if (next == null) noneLeft = true else {
+            val sources = left.map { sourceOf(it).sourceKey }.distinct().size
+            latest = SourceTry(tries + 1, minOf(limit, tries + sources), sourceLabel(next))
+            tries += 1
+        }
         return next
     }
 
