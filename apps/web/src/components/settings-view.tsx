@@ -325,7 +325,9 @@ export function SettingsView({
           )}
         </div>
 
+        {/* The key starts every search at its first result. */}
         <nav
+          key={query}
           className={`${query.trim() ? "space-y-0.5" : "space-y-3.5"} sm:min-h-0 sm:flex-1 sm:overflow-y-auto sm:px-3 sm:pb-3`}
           aria-label="Settings categories"
         >
