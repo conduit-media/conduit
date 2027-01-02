@@ -190,7 +190,7 @@ class OfflineExperienceTest {
     @Test
     fun aSettingsResultShowsItsRowAndBackKeepsTheSearch() {
         seedAccount()
-        ActivityScenario.launch(MainActivity::class.java).use {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             compose.waitUntil(30_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("Offline · showing saved activity")).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Settings").performClick()
             val field = compose.onNode(androidx.compose.ui.test.hasSetTextAction())
@@ -202,7 +202,9 @@ class OfflineExperienceTest {
                 val navigation = compose.onNodeWithText("Library").fetchSemanticsNode().boundsInRoot
                 val row = compose.onNodeWithText(title).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
                 assertTrue("The navigation bar covers $title", row.bottom < navigation.top)
-                androidx.test.espresso.Espresso.pressBack()
+                // Not Espresso's, which a keyboard that is still closing can take.
+                scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                compose.waitUntil(15_000) { compose.onAllNodes(androidx.compose.ui.test.hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
                 field.assertTextEquals(query)
                 compose.onNodeWithText(title).assertIsDisplayed()
             }
