@@ -80,7 +80,7 @@ export function usePlaybackProgress(
         withPendingProgress(result.item, readPendingCheckpoint(accountId, profileId, videoId)),
       ),
   })
-  const latest = useRef({ position: 0, duration: 0 })
+  const latest = useRef({ position: 0, duration: 0, source: playbackSource })
   const metadataRef = useRef(metadata)
   metadataRef.current = metadata
   const sourceRef = useRef(playbackSource)
@@ -90,9 +90,9 @@ export function usePlaybackProgress(
   const lastSavedAt = useRef(0)
 
   const save = useCallback(
-    async (position: number, duration: number, force = false) => {
+    async (position: number, duration: number, force = false, source = sourceRef.current) => {
       if (isLiveType(metadataRef.current.mediaType)) return
-      latest.current = { position, duration }
+      latest.current = { position, duration, source }
       const now = Date.now()
       if (!force && now - lastSavedAt.current < SAVE_INTERVAL_MS) return
       if (!Number.isFinite(position) || !Number.isFinite(duration) || duration <= 0) return
@@ -105,7 +105,7 @@ export function usePlaybackProgress(
         videoId,
         positionMs: Math.max(0, Math.round(position * 1000)),
         durationMs: Math.max(0, Math.round(duration * 1000)),
-        ...(sourceRef.current ? { playbackSource: sourceRef.current } : {}),
+        ...(source ? { playbackSource: source } : {}),
         checkpointSessionId: sessionId.current,
         checkpointSequence: ++sequence.current,
         checkpointUpdatedAt: new Date().toISOString(),
@@ -127,9 +127,10 @@ export function usePlaybackProgress(
         queryClient.invalidateQueries({ queryKey: ["progress", profileId] }),
       )
     }
+    // A source that replaced this one but never played is not worth resuming.
     const saveBeforeLeaving = () => {
       const current = latest.current
-      void save(current.position, current.duration, true)
+      void save(current.position, current.duration, true, current.source)
     }
     const onVisibilityChange = () => {
       if (document.visibilityState === "hidden") saveBeforeLeaving()
@@ -146,7 +147,7 @@ export function usePlaybackProgress(
       window.removeEventListener("pagehide", saveBeforeLeaving)
       document.removeEventListener("visibilitychange", onVisibilityChange)
       const current = latest.current
-      void save(current.position, current.duration, true)
+      void save(current.position, current.duration, true, current.source)
     }
   }, [accountId, profileId, queryClient, save])
 

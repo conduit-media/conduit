@@ -2012,6 +2012,7 @@ private fun BoxScope.PlaybackSessionHost(
     val watchParty = LocalWatchParty.current
     val tv = LocalTvPresentation.current
     val engineBridge = remember { PlayerEngineBridge() }
+    SideEffect { controller.sourceFallback.limit = preferences.sourceFallbackTries }
     val request = session.request ?: return
     CloseWhenRefused(request.identity, controller)
     val compactControls = preferences.compactPlayerControls && tv == null
@@ -2214,6 +2215,29 @@ private fun BoxScope.PlaybackSessionHost(
         ) {
             startupRecoveryRequested = true
             controller.manualSourceSwitchFailed(session.sessionId)
+        }
+    }
+    val startedPlaying = session.started && session.transition == null
+    // A receiver takes longer, and hands a source it can't play back to this device.
+    val sourceStalled = preferences.sourceFallbackTries > 0 && !casting && !session.resolvingReplacement &&
+        (startedPlaying || request.autoRecoveryAttempt) &&
+        session.presentedError == null && (session.playback.waitingForData || session.playback.loading)
+    // Anything that still arrives, or another engine, restarts the limit.
+    LaunchedEffect(
+        session.sessionId,
+        sourceStalled,
+        session.playback.engine,
+        session.playback.positionMs,
+        session.playback.bufferedPositionMs,
+    ) {
+        if (!sourceStalled) return@LaunchedEffect
+        kotlinx.coroutines.delay(sourceStallTimeoutMs(torrent = request.p2pRequestId != null))
+        val message = "This source stopped sending the video."
+        if (startedPlaying) {
+            controller.sourceFailed(session.sessionId, message)
+        } else if (!startupRecoveryRequested) {
+            startupRecoveryRequested = true
+            controller.autoRecoveryFailed(session.sessionId, message)
         }
     }
     LaunchedEffect(session.notice) {
@@ -2653,7 +2677,9 @@ private fun BoxScope.PlaybackSessionHost(
             if (!streamInfoOpen && playerLevels != null) PlayerLevelIndicator(playerLevels)
             session.notice?.takeUnless { streamInfoOpen }?.let { notice ->
                 Surface(
-                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 24.dp),
+                    // Full screen has its buttons along the bottom.
+                    modifier = if (fullScreen) Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 64.dp)
+                    else Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 24.dp),
                     color = Color(0xF0202022),
                     shape = RoundedCornerShape(8.dp),
                     border = BorderStroke(1.dp, Color.White.copy(.14f)),
@@ -2674,7 +2700,9 @@ private fun BoxScope.PlaybackSessionHost(
                             Text(session.errorTitle, color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                             Text(message, color = Color.White.copy(.72f), style = MaterialTheme.typography.bodyMedium)
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                ConduitButton(DialogAction("Retry", onClick = controller::retry), main = true)
+                                val nextOffered = controller.nextSourceOffered
+                                if (nextOffered) ConduitButton(DialogAction("Try next source", onClick = controller::tryNextSource), main = true)
+                                ConduitButton(DialogAction("Retry", onClick = controller::retry), main = !nextOffered)
                                 if (!request.isDownload) ConduitButton(DialogAction("Choose source", onClick = controller::openSources))
                                 val remaining = queueAfterSkip(snapshot?.queue.orEmpty(), session.targetIdentity, session.failedMidPlay)
                                 if (remaining != null) {

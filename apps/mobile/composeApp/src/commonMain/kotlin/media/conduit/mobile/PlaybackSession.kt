@@ -54,6 +54,7 @@ data class PlaybackRequest(
     val episode: Int? = null,
     val startPositionMs: Long = 0,
     val source: PlaybackSource? = null,
+    /** Nobody picked this source by hand, so another one replaces it when it fails. */
     val autoRecoveryAttempt: Boolean = false,
     val manualSourceSwitch: Boolean = false,
     /** Changes for an intentional reload, even when the stream URL is unchanged. */
@@ -117,9 +118,8 @@ data class PlaybackSessionState(
         get() = when {
             request == null -> null
             resolvingReplacement -> recoveryError
-            // Automatic recovery only covers a source that has not started.
-            recoveryError != null || started || (!request.autoRecoveryAttempt && !request.manualSourceSwitch) ->
-                playback.error ?: recoveryError
+            recoveryError != null -> recoveryError
+            started || (!request.autoRecoveryAttempt && !request.manualSourceSwitch) -> playback.error
             else -> null
         }
 
@@ -136,7 +136,10 @@ data class PlaybackSessionState(
             lastPlayback = next.takeIf { !it.loading && it.durationMs > 0 && (it.error == null || it.positionMs > 0) }
                 ?.copy(error = null) ?: lastPlayback,
             transition = transition?.takeUnless { ready && !resolvingReplacement },
-            recoveryError = recoveryError?.takeUnless { ready && !resolvingReplacement },
+            recoveryError = recoveryError?.takeUnless {
+                // A new error says more than the limit that ran out before it.
+                !resolvingReplacement && (ready || (next.error != null && next.error != playback.error))
+            },
         )
     }
 }
@@ -180,6 +183,7 @@ class PlaybackSessionCallbacks(
     val selectStreamAddon: (String?) -> Unit = {},
     val retryStreams: () -> Unit = {},
     val selectStream: (StreamSource) -> Unit = {},
+    /** Replaces the failed source of the current video with the next one, or says that none is left. */
     val autoRecoveryFailed: (String) -> Unit = {},
 )
 
@@ -209,6 +213,8 @@ class PlaybackSessionController(
         private set
 
     internal val p2p = P2pSessionController()
+
+    val sourceFallback = SourceFallback()
 
     private var callbacks: PlaybackSessionCallbacks? = null
     /** What the current video started with. No screen attaches these again for a download. */
@@ -269,6 +275,7 @@ class PlaybackSessionController(
             "start session=${if (sameStream) state.sessionId else "new"} video=${request.identity.videoId} startMs=${request.startPositionMs} reload=${request.reloadKey} sameStream=$sameStream",
         )
         if (current != null && !sameStream) persist()
+        sourceFallback.follow(request.identity)
         if (!sameStream) cancelStreamLookup()
         if (current?.p2pRequestId != null && current.p2pRequestId != request.p2pRequestId) {
             scope.launch { p2p.release(current.p2pRequestId) }
@@ -318,8 +325,13 @@ class PlaybackSessionController(
     }
 
     fun updatePlayback(playback: PlaybackState) {
-        if (state.request == null) return
+        val request = state.request ?: return
+        val isNewError = playback.error != null && playback.error != state.playback.error
         state = state.withPlayback(playback)
+        if (isNewError && !state.resolvingReplacement) {
+            if (state.started) sourceFailed(state.sessionId, playback.error)
+            else sourceFallback.markFailed(request.identity, request.source)
+        }
     }
 
     fun updatePlayback(sessionId: String, streamKey: String, playback: PlaybackState) {
@@ -384,6 +396,7 @@ class PlaybackSessionController(
 
     fun close(saveProgress: Boolean = true) {
         autoplayStreak = 0
+        sourceFallback.clear()
         cancelStreamLookup()
         val closingP2pId = p2p.activeRequestId
         if (closingP2pId != null) scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
@@ -499,6 +512,7 @@ class PlaybackSessionController(
         val outgoingPlaying = outgoing?.outgoingPlaying
             ?: (!state.playback.ended && (state.playback.playing || state.playback.buffering))
         val outgoingMini = outgoing?.outgoingMini ?: (state.presentation == PlaybackPresentation.Mini)
+        identity?.let(sourceFallback::follow)
         activeAttemptId = ++attemptSequence
         cancelStreamLookup()
         DiagnosticLogStore.info(
@@ -687,10 +701,28 @@ class PlaybackSessionController(
         }
     }
 
-    fun exhaustAutoRecovery(sessionId: String, message: String) {
-        if (state.sessionId == sessionId && state.request?.autoRecoveryAttempt == true) {
-            failLoad(message)
-        }
+    /**
+     * The source of a video that had started stopped with an error, or stopped sending.
+     * An automatic one is replaced. For one picked by hand the error panel offers that.
+     */
+    fun sourceFailed(sessionId: String, message: String) {
+        val request = state.request ?: return
+        if (state.sessionId != sessionId || state.transition != null || request.isDownload) return
+        sourceFallback.markFailed(request.identity, request.source)
+        // Replacing a source needs the details screen, and must not close a list the viewer is reading.
+        val automatic = request.autoRecoveryAttempt && sourceFallback.limit > 0 && hasLiveOwner && state.streamPicker == null
+        if (automatic) callbacks?.autoRecoveryFailed?.invoke(message)
+        else if (state.playback.error == null) failLoad(message)
+    }
+
+    val nextSourceOffered: Boolean
+        get() = hasLiveOwner && sourceFallback.offered && state.request?.isDownload == false
+
+    /** From the error panel: goes on with the next source, whoever picked the failed one. */
+    fun tryNextSource() {
+        val message = state.presentedError ?: return
+        sourceFallback.restart()
+        callbacks?.autoRecoveryFailed?.invoke(message)
     }
 
     /** Ends a load in the error panel without stopping it, so a slow source can still start. */
@@ -723,6 +755,7 @@ class PlaybackSessionController(
     /** Retry from the error panel. A load that never started has no player state worth keeping. */
     fun retry() {
         val request = state.request ?: return
+        sourceFallback.restart()
         val neverStarted = state.transition != null || !state.started
         val last = state.lastPlayback
         if (neverStarted && torrentLoading && (state.resolvingReplacement || state.playback.error == null)) {
@@ -833,6 +866,8 @@ internal fun sourceSwitchStartPosition(
     target: PlaybackIdentity?,
     savedPositionMs: Long,
 ): Long {
+    // A live channel has no position to keep.
+    if (target != null && media.conduit.mobile.account.isLiveType(target.mediaType)) return 0
     val playback = session.lastPlayback ?: session.playback
     return if (target != null && session.request?.identity == target && playback.durationMs > 0) {
         playback.positionMs

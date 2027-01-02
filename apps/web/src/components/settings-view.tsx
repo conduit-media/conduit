@@ -18,6 +18,7 @@ import {
   Palette,
   PlayCircle,
   Puzzle,
+  RefreshCw,
   Search,
   ShieldCheck,
   SlidersHorizontal,
@@ -55,6 +56,7 @@ import { useLiveSettings } from "./live-tv"
 import { arrangeHomeRows, homeRowSettings, type HomeRow } from "../lib/home-rows"
 import { playbackLanguages } from "../lib/languages"
 import { isAccent, readPreferences, writePreferences, type DevicePreferences } from "../lib/preferences"
+import { SOURCE_FALLBACK_CHOICES, sourceFallbackLabel } from "../lib/source-fallback"
 import { AccentPicker } from "./accent-picker"
 import { serverDisplayName as formatServerDisplayName } from "../lib/server"
 import { Button } from "./ui/button"
@@ -803,6 +805,22 @@ function PlaybackSettings({ preferences, update }: PreferencePageProps) {
             checked={preferences.autoSelectSavedStreams}
             onChange={(value) => update("autoSelectSavedStreams", value)}
           />
+          <Divider />
+          <SettingRow
+            icon={RefreshCw}
+            title="Try other sources when one fails"
+            description="Go on from the same place with the next matching source"
+          >
+            <Select
+              label="Try other sources when one fails"
+              value={`${preferences.sourceFallbackTries}`}
+              onChange={(value) => update("sourceFallbackTries", Number(value))}
+              options={SOURCE_FALLBACK_CHOICES.map((tries) => [
+                `${tries}`,
+                sourceFallbackLabel(tries),
+              ])}
+            />
+          </SettingRow>
           <Divider />
           <SettingToggle
             label="Skip intro and outro"
@@ -2109,6 +2127,7 @@ function importedPreferences(
     ["subtitlePosition", 10, 100],
     ["readAheadSeconds", 10, 120],
     ["volume", 0, 100],
+    ["sourceFallbackTries", 0, 10],
   ] as const)
     if (typeof value[key] === "number" && Number.isFinite(value[key]))
       next[key] = Math.max(min, Math.min(max, value[key]))

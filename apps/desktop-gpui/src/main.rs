@@ -23,6 +23,7 @@ mod details;
 mod discover;
 mod episodes;
 mod external_player;
+mod fallback;
 mod focus;
 mod hero;
 mod home;
@@ -235,6 +236,8 @@ struct Account {
 /// Saves one playback's position to the server.
 struct Checkpoints {
     watching: Watching,
+    /// The same video on another source, once that one plays.
+    replacement: Option<Watching>,
     session: Arc<str>,
     sequence: u32,
     saved_at: Instant,
@@ -1095,15 +1098,20 @@ impl Conduit {
         }
         let watching = &playback.watching;
         let mut source = playback.source.clone();
-        let former = self.player.as_ref().filter(|_| playback.switched);
+        // A live channel has no position to keep.
+        let keeps = playback.switched && !discover::is_live(&watching.media_type);
+        let former = self.player.as_ref().filter(|_| keeps);
         if let Some(player) = former {
             source.start = player.read(cx).reached();
         }
         match &mut self.checkpoints {
-            Some(checkpoints) if playback.switched => checkpoints.watching = watching.clone(),
+            Some(checkpoints) if playback.switched => {
+                checkpoints.replacement = Some(watching.clone())
+            }
             checkpoints => {
                 *checkpoints = Some(Checkpoints {
                     watching: watching.clone(),
+                    replacement: None,
                     session: format!("gpui-{}", uuid::Uuid::new_v4()).into(),
                     sequence: 0,
                     saved_at: Instant::now(),
@@ -1138,7 +1146,7 @@ impl Conduit {
             queue.started(&watching.media_id, &watching.video_id, cx)
         });
         self.play(source, Some((title, extras)), window, cx);
-        if let (Some(player), Some(notice)) = (&self.player, playback.notice) {
+        if let (Some(player), Some(notice)) = (&self.player, playback.notice.clone()) {
             player.update(cx, |player, cx| player.show_notice(notice, cx));
         }
         self.update_up_next(cx);
@@ -1173,9 +1181,13 @@ impl Conduit {
             }
             PlayerEvent::WatchTogether => this.open_party_dialog(window, cx),
             PlayerEvent::Switch(source) => {
-                let works = this.player.as_ref().is_some_and(|it| it.read(cx).works());
+                let player = this.player.as_ref().map(|player| player.read(cx));
+                let works = player.is_some_and(|player| player.works());
+                let failed = player.is_some_and(|player| player.failed());
                 if let Some(details) = this.details.clone() {
-                    details.update(cx, |details, cx| details.switch_source(source, works, cx));
+                    details.update(cx, |details, cx| {
+                        details.switch_source(source, works, failed, cx)
+                    });
                 }
             }
             PlayerEvent::PlayEpisode(picked) => {
@@ -1184,11 +1196,13 @@ impl Conduit {
                     details.update(cx, |details, cx| details.play_episode(picked, cx));
                 }
             }
-            PlayerEvent::Failed => {
+            PlayerEvent::Failed { started, asked } => {
                 // After a failed switch, the position reached before it stays.
                 this.checkpoints.take_if(|it| it.latest.is_none());
                 if let Some(details) = this.details.clone() {
-                    details.update(cx, |details, cx| details.source_failed(cx));
+                    details.update(cx, |details, cx| {
+                        details.source_failed(*started, *asked, cx)
+                    });
                 }
             }
             PlayerEvent::Closed => this.close_player(window, cx),
@@ -1374,6 +1388,9 @@ impl Conduit {
         };
         if progress.duration <= 0. {
             return;
+        }
+        if let Some(replacement) = checkpoints.replacement.take() {
+            checkpoints.watching = replacement;
         }
         let paused = progress.paused && checkpoints.latest.is_some_and(|latest| !latest.paused);
         checkpoints.latest = Some(progress);

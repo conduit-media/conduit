@@ -1444,15 +1444,13 @@ internal fun MediaDetailsScreen(
                                 choices,
                                 previousSource = preferredSource,
                                 savedSource = saved,
-                            ).take(3)
-                        } else {
-                            val choice = savedChoice ?: selectSingleAutoStream(choices)
-                            listOfNotNull(
-                                choice,
-                                savedChoice?.let { selectSingleAutoStream(choices, it) },
                             )
+                        } else {
+                            listOfNotNull(savedChoice ?: selectSingleAutoStream(choices))
                         }
-                        val choice = rankedChoices.firstOrNull()
+                        // Retry may still load a source that failed, when there is nothing else.
+                        val choice = rankedChoices.firstOrNull { !playbackSession.sourceFallback.hasFailed(it) }
+                            ?: rankedChoices.firstOrNull()
                         if (choice != null) {
                             currentAddonId = choice.addonId
                             currentAddonName = choice.addonName
@@ -1464,9 +1462,7 @@ internal fun MediaDetailsScreen(
                             } else {
                                 autoRecoverySavedSourceVideoIds - videoId
                             }
-                            autoFallbackStreams = rankedChoices.drop(1).takeIf(List<StreamSource>::isNotEmpty)
-                                ?.let { autoFallbackStreams + (videoId to it) }
-                                ?: (autoFallbackStreams - videoId)
+                            autoFallbackStreams = autoFallbackStreams + (videoId to choices)
                             if (autoPlaySavedSource) autoResumeAttemptedKey = autoResumeAttemptKey(selectedSource)
                             resumePosition = playbackStartPosition(targetProgress)
                             autoResumeStage = AutoResumeStage.Starting
@@ -1701,14 +1697,19 @@ internal fun MediaDetailsScreen(
                 playback.videoHeight > 0
         ) {
             streamsError = null
-            autoRecoveryVideoIds = autoRecoveryVideoIds - playingVideoId
             autoRecoverySavedSourceVideoIds = autoRecoverySavedSourceVideoIds - playingVideoId
+            // Links can expire, so a source that fails later is replaced from a new lookup.
             autoFallbackStreams = autoFallbackStreams - playingVideoId
             autoResumeStage = AutoResumeStage.Inactive
         }
     }
     fun currentPlaybackSource(): PlaybackSource? =
         currentAddonId?.let { addonId -> playing?.let { playbackSourceForStream(addonId, it) } }
+
+    fun currentPlayingSource(): StreamSource? {
+        val addonId = currentAddonId ?: return null
+        return StreamSource(addonId, currentAddonName ?: return null, playing ?: return null)
+    }
 
     fun selectPlayerStream(source: StreamSource) {
         val picker = playerStreamPicker ?: return
@@ -1726,11 +1727,17 @@ internal fun MediaDetailsScreen(
             target = profile?.let { PlaybackIdentity(it.id, item.type, item.id, picker.episode.id) },
             savedPositionMs = if (switchingCurrentSource) previousResumePosition else picker.resumePositionMs,
         )
-        if (switchingCurrentSource && currentAddonId != null && currentAddonName != null && playing != null) {
+        // A source that failed is not worth going back to.
+        val former = currentPlayingSource()?.takeIf {
+            switchingCurrentSource && !playbackSession.sourceFallback.hasFailed(it)
+        }
+        playbackSession.sourceFallback.restart()
+        if (former != null) {
             manualSourceSwitchVideoIds = manualSourceSwitchVideoIds + picker.episode.id
-            manualSourceFallbacks = manualSourceFallbacks + (
-                picker.episode.id to StreamSource(currentAddonId!!, currentAddonName!!, playing!!)
-            )
+            manualSourceFallbacks = manualSourceFallbacks + (picker.episode.id to former)
+        } else {
+            manualSourceSwitchVideoIds = manualSourceSwitchVideoIds - picker.episode.id
+            manualSourceFallbacks = manualSourceFallbacks - picker.episode.id
         }
         clearPlayerStreamPickerState()
         resetPlaybackForVideoChange(saveProgress = false, keepPlayerVisible = true)
@@ -1886,58 +1893,87 @@ internal fun MediaDetailsScreen(
             autoRecoveryFailed = { message ->
                 val failedVideoId = playingVideoId
                 val failedProgress = progressForVideoId(failedVideoId)
-                if (failedVideoId in autoRecoveryVideoIds) {
-                    val savedSourceWasUsed = failedVideoId in autoRecoverySavedSourceVideoIds
-                    val fallbacks = autoFallbackStreams[failedVideoId].orEmpty()
-                    val fallback = fallbacks.firstOrNull()
-                    autoRecoveryVideoIds = autoRecoveryVideoIds - failedVideoId
-                    autoRecoverySavedSourceVideoIds = autoRecoverySavedSourceVideoIds - failedVideoId
-                    autoFallbackStreams = fallbacks.drop(1).takeIf(List<StreamSource>::isNotEmpty)
-                        ?.let { autoFallbackStreams + (failedVideoId to it) }
-                        ?: (autoFallbackStreams - failedVideoId)
+                val fallback = playbackSession.sourceFallback
+                val savedSourceWasUsed = failedVideoId in autoRecoverySavedSourceVideoIds
+                val failedSource = currentPlaybackSource() ?: playbackSession.state.request?.source
+                fallback.markFailed(identity, failedSource)
+                autoRecoverySavedSourceVideoIds = autoRecoverySavedSourceVideoIds - failedVideoId
+                if (fallback.canTry) {
+                    val position = sourceSwitchStartPosition(playbackSession.state, identity, resumePosition)
+                    val known = autoFallbackStreams[failedVideoId]
+                    playbackAttemptId = playbackSession.beginTransition(
+                        title = playerContentTitle,
+                        mediaName = meta?.name ?: item.name,
+                        artwork = meta?.background ?: item.background ?: meta?.poster ?: item.poster,
+                        logo = meta?.logo,
+                        identity = identity,
+                    )
+                    val attemptId = playbackAttemptId
+                    playbackSession.resolving(attemptId)
+                    cancelStreamRequest()
                     selectedPlaybackSources = selectedPlaybackSources - failedVideoId
+                    streamsError = null
                     playing = null
-                    openingPlayback = false
-                    streamsError = message
-                    if (fallback != null) {
-                        streamsError = null
-                        currentAddonId = fallback.addonId
-                        currentAddonName = fallback.addonName
+                    autoRecoveryVideoIds = autoRecoveryVideoIds + failedVideoId
+                    autoResumeStage = AutoResumeStage.Resolving
+                    streamRequestJob = scope.launch {
+                        val choices = known ?: loadStreamsForRequest(
+                            failedVideoId,
+                            addons.filter { it.enabled && it.supportsResource("stream", item.type, failedVideoId) },
+                            autoResume = false,
+                        ).getOrDefault(emptyList())
+                        if (!playbackSession.isCurrentAttempt(attemptId)) return@launch
+                        val next = fallback.next(choices, failedSource)
+                        if (next == null) {
+                            openingPlayback = false
+                            playbackSession.failLoad(fallback.exhaustedMessage(message))
+                            autoResumeStage = AutoResumeStage.Picker
+                            return@launch
+                        }
+                        playbackSession.showNotice("Source failed. Trying ${sourceLabel(next)}")
+                        currentAddonId = next.addonId
+                        currentAddonName = next.addonName
                         selectedPlaybackSources = selectedPlaybackSources + (
-                            failedVideoId to playbackSourceForStream(fallback.addonId, fallback.stream)
+                            failedVideoId to playbackSourceForStream(next.addonId, next.stream)
                         )
-                        autoRecoveryVideoIds = autoRecoveryVideoIds + failedVideoId
+                        autoFallbackStreams = autoFallbackStreams + (failedVideoId to choices)
                         autoResumeStage = AutoResumeStage.Starting
-                        playing = fallback.stream
+                        playing = next.stream
+                        resumePosition = position
                         // Two add-ons can offer the same URL, which still needs its own load and time limit.
                         playbackReloadKey += 1L
-                    } else {
-                        playbackSession.exhaustAutoRecovery(playbackSession.state.sessionId, message)
-                        autoResumeStage = AutoResumeStage.Picker
+                        resolvedResumeAttempt = Triple(identity, attemptId, playbackReloadKey)
                     }
-                    if (savedSourceWasUsed && failedProgress?.playbackSource != null) {
-                        scope.launch {
-                            progressOutbox.enqueue(
-                                baseUrl = baseUrl,
-                                token = token,
-                                accountId = accountId,
-                                request = PlaybackRequest(
-                                    identity = PlaybackIdentity(activeProfile.id, failedProgress.mediaType, failedProgress.mediaId, failedProgress.videoId),
-                                    url = "",
-                                    title = failedProgress.videoTitle ?: failedProgress.name,
-                                    mediaName = failedProgress.name,
-                                    poster = failedProgress.poster,
-                                    episodeTitle = failedProgress.videoTitle,
-                                    season = failedProgress.season,
-                                    episode = failedProgress.episode,
-                                    source = null,
-                                ),
-                                playback = PlaybackState(loading = false, positionMs = failedProgress.positionMs, durationMs = failedProgress.durationMs),
-                                identity = PlaybackCheckpointIdentity("clear-source:${failedProgress.videoId}", 1),
-                                existing = failedProgress,
-                                watchedOverride = failedProgress.watched,
-                            )?.progress?.let(onProgressChanged)
-                        }
+                } else {
+                    if (playbackSession.state.transition != null || !playbackSession.state.started) {
+                        playing = null
+                        openingPlayback = false
+                    }
+                    playbackSession.failLoad(fallback.exhaustedMessage(message))
+                    autoResumeStage = AutoResumeStage.Picker
+                }
+                if (savedSourceWasUsed && failedProgress?.playbackSource != null) {
+                    scope.launch {
+                        progressOutbox.enqueue(
+                            baseUrl = baseUrl,
+                            token = token,
+                            accountId = accountId,
+                            request = PlaybackRequest(
+                                identity = PlaybackIdentity(activeProfile.id, failedProgress.mediaType, failedProgress.mediaId, failedProgress.videoId),
+                                url = "",
+                                title = failedProgress.videoTitle ?: failedProgress.name,
+                                mediaName = failedProgress.name,
+                                poster = failedProgress.poster,
+                                episodeTitle = failedProgress.videoTitle,
+                                season = failedProgress.season,
+                                episode = failedProgress.episode,
+                                source = null,
+                            ),
+                            playback = PlaybackState(loading = false, positionMs = failedProgress.positionMs, durationMs = failedProgress.durationMs),
+                            identity = PlaybackCheckpointIdentity("clear-source:${failedProgress.videoId}", 1),
+                            existing = failedProgress,
+                            watchedOverride = failedProgress.watched,
+                        )?.progress?.let(onProgressChanged)
                     }
                 }
             },
@@ -2032,9 +2068,15 @@ internal fun MediaDetailsScreen(
                 return@LaunchedEffect
             } catch (cause: Throwable) {
                 val message = cause.message ?: "Unable to stream this torrent"
+                if (identity.videoId in autoRecoveryVideoIds) {
+                    callbacks.autoRecoveryFailed(message)
+                    return@LaunchedEffect
+                }
+                val failedSource = currentPlaybackSource()
                 streamsError = message
                 openingPlayback = false
                 playing = null
+                playbackSession.sourceFallback.markFailed(identity, failedSource)
                 if (playbackSession.state.transition != null) playbackSession.failLoad(message) else streamPageOpen = true
                 return@LaunchedEffect
             }
@@ -2174,6 +2216,7 @@ internal fun MediaDetailsScreen(
             selectedPlaybackSources = selectedPlaybackSources + (videoId to selectedSource)
             autoRecoveryVideoIds = autoRecoveryVideoIds - videoId
             autoRecoverySavedSourceVideoIds = autoRecoverySavedSourceVideoIds - videoId
+            playbackSession.sourceFallback.restart()
             if (videoId == effectiveInitialVideoId) autoResumeAttemptedKey = autoResumeAttemptKey(selectedSource)
             streamPageOpen = false
             // The sources stay loaded, so another one can be picked if this one fails.
@@ -4614,6 +4657,7 @@ internal fun PlaybackSettingsScreen(platform: PlatformInfo, preferences: DeviceP
     var picker by remember { mutableStateOf<String?>(null) }
     var enginePicker by remember { mutableStateOf(false) }
     var resumePicker by remember { mutableStateOf(false) }
+    var sourceFallbackPicker by remember { mutableStateOf(false) }
     var showSkipButtonPosition by remember { mutableStateOf(false) }
     val android = platform.name.equals("Android", ignoreCase = true)
     val isIpad = platform.isIpad()
@@ -4633,6 +4677,7 @@ internal fun PlaybackSettingsScreen(platform: PlatformInfo, preferences: DeviceP
             }
         }
         SettingsGroup("Streams") {
+            SettingsValueAction("Try other sources when one fails", sourceFallbackLabel(preferences.sourceFallbackTries)) { sourceFallbackPicker = true }
             SettingsToggle("Reuse last stream", "Start with the stream you picked last time", preferences.autoSelectSavedStreams) { update(preferences.copy(autoSelectSavedStreams = it)) }
             SettingsToggle("Auto-pick streams for Next", "Choose sources for Next and queued items", preferences.autoSelectNextStreams) { update(preferences.copy(autoSelectNextStreams = it)) }
         }
@@ -4674,6 +4719,14 @@ internal fun PlaybackSettingsScreen(platform: PlatformInfo, preferences: DeviceP
         onSelect = { update(preferences.copy(resumeBehavior = it)); resumePicker = false },
         onDismiss = { resumePicker = false },
     )
+    if (sourceFallbackPicker) ConduitDialog("Try other sources when one fails", onDismiss = { sourceFallbackPicker = false }, cancel = null) {
+        SourceFallbackChoices.forEach { tries ->
+            DialogChoice(sourceFallbackLabel(tries), tries == preferences.sourceFallbackTries) {
+                update(preferences.copy(sourceFallbackTries = tries))
+                sourceFallbackPicker = false
+            }
+        }
+    }
     if (showSkipButtonPosition) ConduitDialog("Skip button position", onDismiss = { showSkipButtonPosition = false }, cancel = null) {
         SkipButtonPosition.entries.forEach { position ->
             DialogChoice(position.label, position == preferences.skipButtonPosition, position.description) {

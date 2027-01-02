@@ -345,6 +345,8 @@ actual fun NativePlayer(
                 positionMs = bridge.getPositionMs().coerceAtLeast(0),
                 durationMs = bridge.getDurationMs().coerceAtLeast(0),
                 bufferedPositionMs = bridge.getBufferedPositionMs(),
+                // The bridge only reports buffering while it should be playing.
+                waitingForData = bridge.getIsBuffering(),
                 videoWidth = bridge.getVideoWidth(),
                 videoHeight = bridge.getVideoHeight(),
                 streamDetails = if (readStreamDetails && !bridge.getIsLoading()) bridge.streamDetails() else null,

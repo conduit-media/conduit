@@ -18,6 +18,7 @@ pub const READ_AHEAD: RangeInclusive<u32> = 10..=120;
 pub const VOLUME: RangeInclusive<u32> = 0..=100;
 /// In MiB. The engine's own default is 2048.
 pub const TORRENT_CACHE: [u32; 5] = [512, 1024, 2048, 5120, 10240];
+pub const FALLBACK_TRIES: RangeInclusive<u32> = 0..=10;
 pub const ZOOM: RangeInclusive<u32> = 50..=200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -68,6 +69,8 @@ pub struct Preferences {
     pub subtitle_position: u32,
     pub resume_behavior: ResumeBehavior,
     pub auto_select_saved_streams: bool,
+    /// How many other sources are tried when one fails. 0 turns it off.
+    pub source_fallback_tries: u32,
     pub skip_segments: bool,
     pub skip_button_placement: Side,
     pub autoplay: bool,
@@ -112,6 +115,7 @@ impl Default for Preferences {
             subtitle_position: 90,
             resume_behavior: ResumeBehavior::Ask,
             auto_select_saved_streams: false,
+            source_fallback_tries: 3,
             skip_segments: true,
             skip_button_placement: Side::Left,
             autoplay: true,
@@ -165,6 +169,7 @@ impl Preferences {
         clamp(&mut self.subtitle_position, SUBTITLE_POSITION);
         clamp(&mut self.read_ahead_seconds, READ_AHEAD);
         clamp(&mut self.volume, VOLUME);
+        clamp(&mut self.source_fallback_tries, FALLBACK_TRIES);
         clamp(&mut self.zoom, ZOOM);
         if !TORRENT_CACHE.contains(&self.torrent_cache_mib) {
             self.torrent_cache_mib = Self::default().torrent_cache_mib;

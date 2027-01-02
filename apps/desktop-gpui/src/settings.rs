@@ -62,6 +62,16 @@ const RESUME: [(ResumeBehavior, &str); 3] = [
     (ResumeBehavior::Restart, "Start over"),
 ];
 
+/// How many other sources to try when one fails.
+const FALLBACK: [(u32, &str); 6] = [
+    (0, "Off"),
+    (1, "1 source"),
+    (2, "2 sources"),
+    (3, "3 sources"),
+    (5, "5 sources"),
+    (10, "10 sources"),
+];
+
 pub enum SettingsEvent {
     /// Profiles changed on the server.
     Profiles(Arc<Accounts>),
@@ -673,6 +683,20 @@ impl SettingsPage {
                     "Reuse the last selected stream when it is available.",
                     now.auto_select_saved_streams,
                     |preferences, on| preferences.auto_select_saved_streams = on,
+                    cx,
+                )
+                .into_any_element(),
+                self.choice(
+                    (
+                        "Try other sources when one fails",
+                        "Go on from the same place with the next matching source",
+                    ),
+                    FALLBACK.map(|(_, label)| label.into()).to_vec(),
+                    FALLBACK
+                        .iter()
+                        .rposition(|(tries, _)| *tries <= now.source_fallback_tries)
+                        .unwrap_or_default(),
+                    |preferences, index| preferences.source_fallback_tries = FALLBACK[index].0,
                     cx,
                 )
                 .into_any_element(),

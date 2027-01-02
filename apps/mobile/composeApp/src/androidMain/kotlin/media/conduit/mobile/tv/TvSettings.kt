@@ -70,10 +70,12 @@ import kotlinx.serialization.json.jsonPrimitive
 import media.conduit.mobile.AndroidPlaybackEngine
 import media.conduit.mobile.ExternalPlayerDescription
 import media.conduit.mobile.PlatformBackHandler
+import media.conduit.mobile.SourceFallbackChoices
 import media.conduit.mobile.SubtitleStyleControls
 import media.conduit.mobile.TMDB_NOTICE
 import media.conduit.mobile.TmdbLogo
 import media.conduit.mobile.TvShellModel
+import media.conduit.mobile.sourceFallbackLabel
 import media.conduit.mobile.account.AuthenticationMethods
 import media.conduit.mobile.account.DiagnosticLevel
 import media.conduit.mobile.account.DiagnosticLogEntry
@@ -757,6 +759,14 @@ internal fun LazyListScope.playbackSettings(preferences: DevicePreferences, upda
     }
     item { TvSettingToggle("Auto-select saved streams", "Reuse the last selected stream when it is available", preferences.autoSelectSavedStreams) { update(preferences.copy(autoSelectSavedStreams = it)) } }
     item { TvSettingToggle("Automatically select streams", "Choose sources for Next and queued playback", preferences.autoSelectNextStreams) { update(preferences.copy(autoSelectNextStreams = it)) } }
+    item {
+        TvSettingChoice(
+            "Try other sources when one fails",
+            sourceFallbackLabel(preferences.sourceFallbackTries),
+            SourceFallbackChoices.map { it.toString() to sourceFallbackLabel(it) },
+            preferences.sourceFallbackTries.toString(),
+        ) { key -> key.toIntOrNull()?.let { update(preferences.copy(sourceFallbackTries = it)) } }
+    }
     item { TvSettingToggle("Skip intro and credits", "Show skip buttons when timestamps are available", preferences.skipSegments) { update(preferences.copy(skipSegments = it)) } }
     item { TvSettingToggle("Automatically continue playback", "Start the next queued item or episode when playback ends", preferences.autoplayNextEpisode) { update(preferences.copy(autoplayNextEpisode = it)) } }
     item { TvSettingToggle("Ask if I'm still watching", "Stop after three episodes in a row with no input", preferences.askIfStillWatching) { update(preferences.copy(askIfStillWatching = it)) } }

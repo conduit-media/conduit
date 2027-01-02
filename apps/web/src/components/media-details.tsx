@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   ArrowLeft,
@@ -69,6 +78,8 @@ import {
   selectSingleAutoStream,
   streamPlaybackUrl,
 } from "../lib/stream-selection"
+import { SourceFallback, sourceLabel } from "../lib/source-fallback"
+import { isLiveType } from "../lib/live-tv"
 import { nativeFullscreen, onNativeFullscreenChange } from "../lib/desktop"
 import { openInExternalPlayer } from "../lib/external-player"
 import { nativeMediaTitle } from "../lib/player-title"
@@ -81,7 +92,7 @@ import {
 } from "../lib/watch-status"
 import { joinWatchParty, updateWatchPartyMedia } from "../lib/watch-party-api"
 import { Button } from "./ui/button"
-import { Player } from "./player"
+import { Player, type SourceFailure } from "./player"
 import { LibraryToggle } from "./library-toggle"
 import { TitleRating } from "./title-rating"
 import { EpisodeSelector } from "./episode-selector"
@@ -189,7 +200,13 @@ export function MediaDetails({
   const seriesPageScrollTop = useRef(0)
   const autoResumeAttemptedKey = useRef<string | undefined>(undefined)
   const autoResumeRequestVersion = useRef(0)
-  const autoFallbackStream = useRef<ResolvedStream | undefined>(undefined)
+  const fallback = useRef(new SourceFallback())
+  /** Nobody picked the playing source by hand, so another one replaces it when it fails. */
+  const automaticSource = useRef(false)
+  const [startingAutomatically, setStartingAutomatically] = useState(false)
+  /** Where the next source goes on, in seconds. */
+  const [startPosition, setStartPosition] = useState<number>()
+  const [playerNotice, setPlayerNotice] = useState<string>()
   const autoRecoveryCandidate = useRef<ResolvedStream | undefined>(undefined)
   const autoRecoveryFailedStream = useRef<ResolvedStream | undefined>(undefined)
   const autoRecoveryUsedSavedSource = useRef(false)
@@ -375,7 +392,6 @@ export function MediaDetails({
   useEffect(() => {
     const finishWithoutAutoResume = () => {
       autoResumeAttemptedKey.current = autoResumeAttemptKey
-      autoFallbackStream.current = undefined
       setAutoResumeStage("inactive")
     }
 
@@ -384,6 +400,8 @@ export function MediaDetails({
       return
     }
     if (autoResumeAttemptedKey.current === autoResumeAttemptKey) return
+    // A replacement saves itself as the source, which is no reason to start over.
+    if (fallback.current.failedFor(activeVideoId!)) return
     if (item.type === "series" && metadata.isError) {
       finishWithoutAutoResume()
       return
@@ -407,7 +425,6 @@ export function MediaDetails({
       return
     }
     autoResumeAttemptedKey.current = autoResumeAttemptKey
-    autoFallbackStream.current = undefined
     autoRecoveryCandidate.current = undefined
     autoRecoveryFailedStream.current = undefined
     autoRecoveryUsedSavedSource.current = false
@@ -429,7 +446,7 @@ export function MediaDetails({
       if (!saved || saved.addonId !== savedPlaybackSource.addonId) return
       autoRecoveryCandidate.current = saved
       autoRecoveryUsedSavedSource.current = true
-      autoFallbackStream.current = selectSingleAutoStream(partial, saved)
+      automaticSource.current = true
       setStreamResolutionError(undefined)
       setPlaying(saved)
       setAutoResumeStage("starting")
@@ -440,32 +457,15 @@ export function MediaDetails({
         queryClient.setQueryData(["streams", item.type, activeVideoId, addonIds, "all"], resolved)
         if (autoRecoveryFailurePending.current) {
           autoRecoveryFailurePending.current = false
-          const fallback = selectSingleAutoStream(resolved, autoRecoveryFailedStream.current)
+          const failed = autoRecoveryFailedStream.current
           autoRecoveryFailedStream.current = undefined
-          if (fallback) {
-            setStreamResolutionError(undefined)
-            setPlaying(fallback)
-            setAutoResumeStage("starting")
-          } else {
-            setPlaying(undefined)
-            setAutoResumeStage("picker")
-            setStreamResolutionError(
-              "The source could not be started. Choose another source below.",
-            )
-          }
+          if (failed) playNextSource(resolved, failed)
           return
         }
-        if (autoRecoveryCandidate.current) {
-          autoFallbackStream.current = selectSingleAutoStream(
-            resolved,
-            autoRecoveryCandidate.current,
-          )
-          return
-        }
+        if (autoRecoveryCandidate.current) return
         const saved = selectSavedStream(resolved, savedPlaybackSource)
         autoRecoveryUsedSavedSource.current = Boolean(saved)
         const candidate = saved ?? selectSingleAutoStream(resolved)
-        autoFallbackStream.current = saved ? selectSingleAutoStream(resolved, saved) : undefined
         if (!candidate) {
           setPlaying(undefined)
           setAutoResumeStage("picker")
@@ -476,6 +476,7 @@ export function MediaDetails({
           )
           return
         }
+        automaticSource.current = true
         setStreamResolutionError(undefined)
         setPlaying(candidate)
         setAutoResumeStage("starting")
@@ -685,7 +686,11 @@ export function MediaDetails({
     autoRecoveryFailedStream.current = undefined
     autoRecoveryUsedSavedSource.current = false
     autoResumeAttemptedKey.current = autoResumeAttemptKey
-    autoFallbackStream.current = undefined
+    automaticSource.current = false
+    fallback.current.restart()
+    setStartingAutomatically(false)
+    setStartPosition(undefined)
+    setPlayerNotice(undefined)
     setAutoResumeStage("inactive")
     setStreamResolutionError(undefined)
   }, [autoResumeAttemptKey])
@@ -720,33 +725,74 @@ export function MediaDetails({
   }, [activeProgress, activeVideoId, initialProgress, profileId, queryClient])
 
   const handleAutoRecoveryStarted = useCallback(() => {
-    autoFallbackStream.current = undefined
+    setStartingAutomatically(false)
     setAutoResumeStage("inactive")
   }, [])
 
-  const handleAutoRecoveryFailed = useCallback(() => {
+  /** Goes on with the source most like the failed one, or back to the list when none is left. */
+  const playNextSource = useEffectEvent((resolved: ResolvedStream[], failed: ResolvedStream) => {
+    const next = fallback.current.next(resolved, failed, readPreferences().sourceFallbackTries)
+    if (!next) {
+      setPlaying(undefined)
+      setStartingAutomatically(false)
+      setAutoResumeStage("picker")
+      setStreamResolutionError(fallback.current.exhaustedMessage())
+      return
+    }
+    automaticSource.current = true
+    setStreamResolutionError(undefined)
+    setPlayerNotice(`Source failed. Trying ${sourceLabel(next)}`)
+    setStartingAutomatically(true)
+    setPlaying(next)
+  })
+
+  /** [fresh] asks add-ons again, because links can expire while a video plays. */
+  const findNextSource = async (failed: ResolvedStream, fresh: boolean) => {
+    const version = ++autoResumeRequestVersion.current
+    const resolved = await queryClient
+      .fetchQuery({
+        queryKey: ["streams", item.type, activeVideoId, addonIds, "all"],
+        queryFn: () => resolveStreams(streamAddons, item.type, activeVideoId!),
+        staleTime: fresh ? 0 : 5 * 60 * 1000,
+      })
+      .catch(() => [])
+    // The player was closed or another source picked meanwhile.
+    if (version === autoResumeRequestVersion.current) playNextSource(resolved, failed)
+  }
+
+  /** The next source goes on from there. A live channel has no position to keep. */
+  const keepPosition = (position?: number) => {
+    if (position !== undefined && !isLiveType(item.type)) setStartPosition(position)
+  }
+
+  const handleAutoRecoveryFailed = (position?: number) => {
     const savedSourceWasUsed = autoRecoveryUsedSavedSource.current
     autoRecoveryUsedSavedSource.current = false
     if (savedSourceWasUsed) clearSavedPlaybackSource()
-    autoRecoveryFailedStream.current = autoRecoveryCandidate.current
     autoRecoveryCandidate.current = undefined
-    const fallback = autoFallbackStream.current
-    autoFallbackStream.current = undefined
+    if (!playing || !activeVideoId) return
+    fallback.current.follow(activeVideoId)
+    fallback.current.markFailed(playing)
+    keepPosition(position)
     if (autoResolutionPending.current) {
+      autoRecoveryFailedStream.current = playing
       autoRecoveryFailurePending.current = true
-      setPlaying(undefined)
-      setAutoResumeStage("resolving")
       return
     }
-    if (fallback) {
-      setPlaying(fallback)
-      setAutoResumeStage("starting")
-      return
-    }
-    setPlaying(undefined)
-    setAutoResumeStage("picker")
-    setStreamResolutionError("The source could not be started. Choose another source below.")
-  }, [clearSavedPlaybackSource])
+    void findNextSource(playing, false)
+  }
+
+  /** Whether another source replaces the one that failed. Otherwise the player offers that. */
+  const handleSourceFailed = ({ position, asked }: SourceFailure) => {
+    if (!playing || !activeVideoId) return false
+    fallback.current.follow(activeVideoId)
+    fallback.current.markFailed(playing)
+    if (asked) fallback.current.restart()
+    else if (!automaticSource.current || readPreferences().sourceFallbackTries === 0) return false
+    keepPosition(position)
+    void findNextSource(playing, position !== undefined)
+    return true
+  }
 
   const openEpisodeSources = (video: Video) => {
     episodeTransition.current += 1
@@ -799,6 +845,10 @@ export function MediaDetails({
         setSelectedVideoId(video.id)
         setSelectedSeason(video.season ?? 1)
         seriesReturnVideoId.current = video.id
+      }
+      if (readPreferences().sourceFallbackTries > 0) {
+        automaticSource.current = true
+        setStartingAutomatically(true)
       }
       setPlaying(candidate)
     } catch {
@@ -1124,12 +1174,16 @@ export function MediaDetails({
           onSelectEpisode={openEpisodeSources}
           onNextEpisode={upNext ? playUpNext : undefined}
           onEnded={continueAfterEnd}
-          autoRecoveryAttempt={autoResumeStage === "starting"}
+          autoRecoveryAttempt={startingAutomatically || autoResumeStage === "starting"}
           onAutoRecoveryStarted={handleAutoRecoveryStarted}
           onAutoRecoveryFailed={handleAutoRecoveryFailed}
+          onSourceFailed={handleSourceFailed}
+          startPosition={startPosition}
+          notice={playerNotice}
           onClose={() => {
             episodeTransition.current += 1
             cancelPendingAutoResume()
+            fallback.current.clear()
             setPlaying(undefined)
             if (tuneLive) onClose()
           }}

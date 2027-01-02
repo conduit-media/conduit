@@ -1,6 +1,8 @@
 package media.conduit.mobile.foundation
 
 import media.conduit.mobile.AndroidPlaybackEngine
+import media.conduit.mobile.DefaultSourceFallbackTries
+import media.conduit.mobile.SourceFallbackChoices
 import media.conduit.mobile.SystemLanguagePreference
 import media.conduit.mobile.storedLanguagePreference
 
@@ -98,6 +100,8 @@ data class DevicePreferences(
     val brightnessVolumeSwipes: Boolean = true,
     val autoSelectSavedStreams: Boolean = false,
     val autoSelectNextStreams: Boolean = true,
+    /** How many other sources are tried when one fails. 0 turns it off. */
+    val sourceFallbackTries: Int = DefaultSourceFallbackTries,
     val lastStreamAddonId: String? = null,
     val miniplayerOnBack: Boolean = true,
     val autoplayNextEpisode: Boolean = false,
@@ -169,6 +173,7 @@ class DevicePreferencesRepository(private val store: SettingsStore, private val 
         brightnessVolumeSwipes = bool("brightness-volume-swipes", true),
         autoSelectSavedStreams = bool(savedStreamsKey, television),
         autoSelectNextStreams = bool("auto-select-next-streams", true),
+        sourceFallbackTries = number("source-fallback-tries", DefaultSourceFallbackTries).coerceIn(SourceFallbackChoices.first(), SourceFallbackChoices.last()),
         lastStreamAddonId = store.get(prefix + "last-stream-addon-id")?.takeIf(String::isNotBlank),
         miniplayerOnBack = bool("miniplayer-on-back", true),
         autoplayNextEpisode = bool("autoplay-next", false),
@@ -229,6 +234,7 @@ class DevicePreferencesRepository(private val store: SettingsStore, private val 
         store.put(prefix + "brightness-volume-swipes", value.brightnessVolumeSwipes.toString())
         store.put(prefix + savedStreamsKey, value.autoSelectSavedStreams.toString())
         store.put(prefix + "auto-select-next-streams", value.autoSelectNextStreams.toString())
+        store.put(prefix + "source-fallback-tries", value.sourceFallbackTries.toString())
         store.put(prefix + "last-stream-addon-id", value.lastStreamAddonId.orEmpty())
         store.put(prefix + "miniplayer-on-back", value.miniplayerOnBack.toString())
         store.put(prefix + "autoplay-next", value.autoplayNextEpisode.toString())

@@ -89,6 +89,10 @@ const START_TORRENT_WITHIN: Duration = Duration::from_secs(120);
 /// The same for a switch to another source, as in `PlaybackEngine.kt`. mpv keeps
 /// trying a server that accepts connections but never answers.
 const SWITCH_WITHIN: Duration = Duration::from_secs(30);
+/// How long a video may wait with nothing arriving before its source counts as
+/// failed, as in `SourceFallback.kt`.
+const STALLED_AFTER: Duration = Duration::from_secs(20);
+const STALLED_TORRENT_AFTER: Duration = Duration::from_secs(60);
 /// Time for one or two frames before a video opens.
 const BACKDROP_FIRST: Duration = Duration::from_millis(30);
 /// Holding the mouse this long plays faster until it is let go.
@@ -115,9 +119,13 @@ pub enum PlayerEvent {
     PlayEpisode(Box<EpisodeSource>),
     /// Open the party dialog.
     WatchTogether,
-    /// A source with a fallback did not start. The loading page stays until
-    /// the player is replaced or closed.
-    Failed,
+    /// A source did not start, or failed after it had `started`, and another one
+    /// replaces it. Someone may have `asked` for that. The loading page stays
+    /// until the player is replaced or closed.
+    Failed {
+        started: bool,
+        asked: bool,
+    },
     Closed,
 }
 
@@ -213,6 +221,10 @@ pub struct PlayerView {
     start_limit: Option<Task<()>>,
     automatic: bool,
     fallback: bool,
+    /// Runs out while nothing arrives, with the position and the buffer then.
+    stall: Option<((f64, f64), Task<()>)>,
+    /// `error` says so, and goes away if the source recovers.
+    stalled: bool,
     /// The last position that was played, or else where to start.
     reached: f64,
     controls: bool,
@@ -338,6 +350,8 @@ impl PlayerView {
             start_limit: None,
             automatic,
             fallback,
+            stall: None,
+            stalled: false,
             reached: source.start,
             controls: true,
             hide_controls: None,
@@ -409,14 +423,67 @@ impl PlayerView {
 
     /// Shows what went wrong, unless another source can still be tried.
     fn fail(&mut self, error: SharedString, cx: &mut Context<Self>) {
-        if self.fallback && !self.snapshot.first_frame {
-            eprintln!("this source did not start: {error}");
-            self.stop();
-            cx.emit(PlayerEvent::Failed);
+        let started = self.snapshot.first_frame;
+        // A list someone is reading stays, and so does a video without add-ons.
+        let replaced = if started {
+            self.automatic && self.falls_back() && !self.drawer_open()
+        } else {
+            self.fallback
+        };
+        if replaced {
+            eprintln!("this source failed: {error}");
+            self.give_way(false, cx);
         } else {
             self.error = Some(error);
         }
         cx.notify();
+    }
+
+    /// Whether another source may take over from this one.
+    fn falls_back(&self) -> bool {
+        self.drawer.is_some() && preferences::get().source_fallback_tries > 0
+    }
+
+    /// Shows the loading page until another source is there.
+    fn give_way(&mut self, asked: bool, cx: &mut Context<Self>) {
+        let started = self.snapshot.first_frame;
+        self.stop();
+        self.error = None;
+        // `reached` counts from here on.
+        self.snapshot.first_frame = false;
+        cx.emit(PlayerEvent::Failed { started, asked });
+        cx.notify();
+    }
+
+    /// mpv waits for a silent source for as long as the connection is open.
+    fn watch_for_stall(&mut self, cx: &mut Context<Self>) {
+        let now = &self.snapshot;
+        let waiting = now.first_frame && now.buffering && !now.paused && !now.ended;
+        if !waiting || self.leaving || !self.falls_back() {
+            self.stall = None;
+            if std::mem::take(&mut self.stalled) {
+                self.error = None;
+                cx.notify();
+            }
+            return;
+        }
+        let arrived = (now.position, now.buffered);
+        if self.stall.as_ref().is_some_and(|(at, _)| *at == arrived) {
+            return;
+        }
+        let limit = if self.torrent.is_some() {
+            STALLED_TORRENT_AFTER
+        } else {
+            STALLED_AFTER
+        };
+        let timer = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(limit).await;
+            let _ = this.update(cx, |this, cx| {
+                this.fail("The source stopped sending the video.".into(), cx);
+                this.stalled = this.error.is_some();
+            });
+        });
+        self.stall = Some((arrived, timer));
     }
 
     fn open(&mut self, source: &Source, window: &mut Window, cx: &mut Context<Self>) {
@@ -526,6 +593,10 @@ impl PlayerView {
     /// Whether the source plays, as far as anyone can tell.
     pub fn works(&self) -> bool {
         self.snapshot.first_frame && self.error.is_none()
+    }
+
+    pub fn failed(&self) -> bool {
+        self.error.is_some()
     }
 
     /// Where another source for this video goes on.
@@ -760,6 +831,7 @@ impl PlayerView {
                 return;
             }
         }
+        self.watch_for_stall(cx);
         // Before the first picture the position is not where playback resumes.
         if self.snapshot.first_frame {
             self.reached = self.snapshot.position;
@@ -1114,7 +1186,7 @@ impl PlayerView {
         self.flash_for(FLASH_FOR, text, cx);
     }
 
-    pub fn show_notice(&mut self, text: &'static str, cx: &mut Context<Self>) {
+    pub fn show_notice(&mut self, text: SharedString, cx: &mut Context<Self>) {
         self.flash_for(NOTICE_FOR, text, cx);
     }
 
@@ -1176,6 +1248,7 @@ impl PlayerView {
     pub fn stop(&mut self) {
         self.updates = None;
         self.start_limit = None;
+        self.stall = None;
         if let Some(player) = self.player.take() {
             player.close();
         }
@@ -1670,6 +1743,14 @@ impl PlayerView {
                 .text_size(px(14.))
                 .text_color(theme::zinc_400())
                 .child(error.clone());
+            let next = self.falls_back().then(|| {
+                theme::button("next-source", "Try next source").on_click(cx.listener(
+                    |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.give_way(true, cx);
+                    },
+                ))
+            });
             let choose = self.drawer.as_ref().map(|_| {
                 theme::secondary_button("choose-source", "Choose another source").on_click(
                     cx.listener(|this, _, _, cx| {
@@ -1685,7 +1766,14 @@ impl PlayerView {
                     .bg(theme::black())
                     .child(heading(title.into()))
                     .child(detail)
-                    .children(choose.map(|button| div().mt(px(12.)).child(button)))
+                    .child(
+                        div()
+                            .mt(px(12.))
+                            .flex()
+                            .gap(px(8.))
+                            .children(next)
+                            .children(choose),
+                    )
                     .into_any_element(),
             );
         }
