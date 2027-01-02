@@ -2,6 +2,7 @@ import type { Auth } from "../auth.js"
 import type { Config } from "../config.js"
 import type { Database } from "../db/index.js"
 import type { IntegrationSync } from "../integrations/service.js"
+import type { MediaServers } from "../media-servers/service.js"
 import type { RuntimeAuthSettings } from "../instance-auth.js"
 import type { Tmdb } from "../tmdb.js"
 
@@ -12,6 +13,8 @@ export interface RouteContext {
   db: Database
   /** Absent in route tests that build a partial context. */
   integrations?: IntegrationSync
+  /** Absent in route tests that build a partial context. */
+  mediaServers?: MediaServers
   /** Absent when the server has no TMDB token. */
   tmdb?: Tmdb
 }

@@ -90,6 +90,30 @@ describe("add-on metadata normalization", () => {
     ).toBe(source)
   })
 
+  it("prefers the source the viewer picked over one conduit picked", () => {
+    const entry = (episode: number, automatic?: boolean) => ({
+      videoId: `s1e${episode}`,
+      mediaType: "series",
+      mediaId: "show",
+      name: "Example",
+      season: 1,
+      episode,
+      positionMs: 60_000,
+      durationMs: 1_200_000,
+      watched: false,
+      playbackSource: { addonId: `addon-${episode}`, sourceKey: "url:x", kind: "url" as const, automatic },
+      updatedAt: "2026-08-29T20:00:00.000Z",
+    })
+    const addon = (entries: ReturnType<typeof entry>[], episode: number) => {
+      const id = `s1e${episode}`
+      return playbackSourceForMediaVideo(entries, "series", "show", id, { id, season: 1, episode })
+        ?.addonId
+    }
+    expect(addon([entry(1), entry(2, true)], 2)).toBe("addon-1")
+    expect(addon([entry(1), entry(2, true)], 3)).toBe("addon-1")
+    expect(addon([entry(1, true), entry(2, true)], 2)).toBe("addon-2")
+  })
+
   it("preserves full movie, series, and episode metadata", () => {
     const meta = normalizeMetaItem(fullMetadataFixture, fallback)
 

@@ -10,12 +10,18 @@ export interface PlaybackSource {
   title?: string
   filename?: string
   bingeGroup?: string
+  /** A media server's source that conduit picked, and not the viewer. */
+  automatic?: boolean
 }
 
 export interface AutoSelectableStream {
   key: string
   addonId?: string
   addonName: string
+  /** Comes from a media server the profile connected, and not from an add-on. */
+  mediaServer?: boolean
+  /** See [PlaybackSource.automatic]. */
+  automatic?: boolean
   url?: string
   infoHash?: string
   fileIdx?: number
@@ -35,11 +41,56 @@ export const TORRENT_STARTUP_TIMEOUT_MS = 120_000
 
 export function playbackSourceForStream(stream: AutoSelectableStream): PlaybackSource | undefined {
   if (!stream.addonId) return undefined
-  return coreValue<PlaybackSource>({
+  const source = coreValue<PlaybackSource>({
     type: "playbackSource",
     addonId: stream.addonId,
     stream: coreStream(stream),
   })
+  return stream.automatic ? { ...source, automatic: true } : source
+}
+
+/** The first source the viewer picked. */
+export function chosenSource(...sources: (PlaybackSource | undefined)[]) {
+  return sources.find((source) => source && !source.automatic)
+}
+
+/** Marks a source that conduit picks by itself. [chosen] is what the viewer picked before. */
+export function pickedAutomatically<T extends AutoSelectableStream>(
+  stream: T,
+  chosen: PlaybackSource | undefined,
+): T {
+  const { automatic } = coreValue<PlaybackSource>({
+    type: "automaticSource",
+    candidate: coreCandidate(stream),
+    chosen: chosen ?? null,
+  })
+  return { ...stream, automatic }
+}
+
+/** Puts media servers first once the viewer chose one for the title. */
+export function orderStreams<T extends AutoSelectableStream>(
+  streams: T[],
+  chosen: PlaybackSource | undefined,
+): T[] {
+  return coreValue<number[]>({
+    type: "orderStreams",
+    streams: streams.map(coreCandidate),
+    chosen: chosen ?? null,
+  }).map((index) => streams[index]!)
+}
+
+/** The source to go on with, which need not be the saved one if conduit picked that. */
+export function selectResumedStream<T extends AutoSelectableStream>(
+  streams: T[],
+  source: PlaybackSource | undefined,
+): T | undefined {
+  const index = coreValue<number | null>({
+    type: "selectResumedStream",
+    p2pAvailable: p2pAvailable(),
+    streams: streams.map(coreCandidate),
+    source: source ?? null,
+  })
+  return index == null ? undefined : streams[index]
 }
 
 export function selectSavedStream<T extends AutoSelectableStream>(
@@ -123,6 +174,7 @@ function coreCandidate(stream: AutoSelectableStream) {
   return {
     addonId: stream.addonId ?? "",
     addonName: stream.addonName,
+    mediaServer: stream.mediaServer ?? false,
     stream: coreStream(stream),
   }
 }

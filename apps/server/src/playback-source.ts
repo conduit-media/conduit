@@ -10,4 +10,6 @@ export interface PlaybackSource {
   title?: string
   filename?: string
   bingeGroup?: string
+  /** A media server's source that conduit picked, and not the viewer. */
+  automatic?: boolean
 }

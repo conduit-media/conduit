@@ -211,8 +211,12 @@ impl AddonsPage {
                 this.update(&id, json!({ "position": to }), cx);
             })
         };
-        let up = (index > 0 && !self.busy).then(|| to(index - 1));
-        let down = (index + 1 < self.addons.len() && !self.busy).then(|| to(index + 1));
+        // Media servers come before or after the others and are kept in Settings.
+        let own = |addon: &Addon| addon.media_server.is_none();
+        let first = self.addons.iter().position(own) == Some(index);
+        let last = self.addons.iter().rposition(own) == Some(index);
+        let up = (!first && !self.busy).then(|| to(index - 1));
+        let down = (!last && !self.busy).then(|| to(index + 1));
         let arrow = |id: &'static str, name, enabled| {
             let color = theme::zinc_300();
             theme::icon_button((id, index), icon(name, px(15.)).text_color(color), enabled)
@@ -236,7 +240,7 @@ impl AddonsPage {
             .text_color(theme::zinc_500())
             .group_hover("uninstall", |icon| icon.text_color(theme::red_400()));
         div()
-            .when(index > 0, |row| {
+            .when(!first, |row| {
                 row.border_t_1().border_color(theme::zinc_800())
             })
             .p(px(16.))
@@ -385,6 +389,7 @@ impl Render for AddonsPage {
         });
         let rows = self.addons.iter().enumerate();
         let rows: Vec<_> = rows
+            .filter(|(_, addon)| addon.media_server.is_none())
             .map(|(index, a)| self.row(index, a, source.is_some(), cx))
             .collect();
         let empty = rows.is_empty().then(|| {

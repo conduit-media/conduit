@@ -7,7 +7,7 @@ export function AudioTrackRow({
   disabled,
   onSelect,
 }: {
-  display: AudioTrackDisplay
+  display: Pick<AudioTrackDisplay, "primary" | "secondary">
   selected: boolean
   disabled?: boolean
   onSelect: () => void

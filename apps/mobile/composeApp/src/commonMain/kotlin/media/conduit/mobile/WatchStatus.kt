@@ -224,6 +224,7 @@ internal fun savedAutoResumeSource(
     .maxByOrNull(ProgressSummary::updatedAt)
     ?.playbackSource
 
+/** What the viewer picked goes before what conduit picked. */
 internal fun savedPlaybackSourceForVideo(
     progress: List<ProgressSummary>,
     item: CatalogItem,
@@ -239,12 +240,13 @@ internal fun savedPlaybackSourceForVideo(
     } else {
         mediaProgress.filter { it.videoId == videoId }
     }.maxByOrNull(ProgressSummary::updatedAt)
-    exact?.playbackSource?.let { return it }
+    val last = exact?.playbackSource
+    if (last?.automatic == false) return last
 
-    if (item.type != "series" || target == null) return null
-    val targetSeason = target.season ?: return null
-    val targetEpisode = target.episode ?: return null
-    return mediaProgress
+    if (item.type != "series" || target == null) return last
+    val targetSeason = target.season ?: return last
+    val targetEpisode = target.episode ?: return last
+    val earlier = mediaProgress
         .filter { row ->
             row.playbackSource != null &&
                 row.season != null &&
@@ -252,12 +254,13 @@ internal fun savedPlaybackSourceForVideo(
                 (row.season < targetSeason ||
                     (row.season == targetSeason && row.episode < targetEpisode))
         }
-        .maxWithOrNull(
+        .sortedWith(
             compareBy<ProgressSummary> { it.season ?: -1 }
                 .thenBy { it.episode ?: -1 }
                 .thenBy(ProgressSummary::updatedAt),
         )
-        ?.playbackSource
+        .mapNotNull { it.playbackSource }
+    return earlier.lastOrNull { !it.automatic } ?: last ?: earlier.lastOrNull()
 }
 
 internal fun latestCompletedProgress(

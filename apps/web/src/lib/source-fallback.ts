@@ -57,12 +57,22 @@ export class SourceFallback {
     this.failed.add(sourceKey(stream))
   }
 
-  /** The source most like [failed] that has not failed yet, counted as one try. */
+  /**
+   * The source most like [failed] that has not failed yet, counted as one try. A media server that
+   * failed is probably down, so its other qualities come last.
+   */
   next<T extends AutoSelectableStream>(streams: T[], failed: T, limit: number): T | undefined {
     if (this.tries >= limit) return undefined
-    const next = rankAutomaticStreams(streams, playbackSourceForStream(failed)).find(
-      (stream) => !this.failed.has(sourceKey(stream)),
+    const hasFailed = (stream: T) => this.failed.has(sourceKey(stream))
+    const servers = new Set(
+      streams
+        .filter((stream) => stream.mediaServer && hasFailed(stream))
+        .map(({ addonId }) => addonId),
     )
+    const left = rankAutomaticStreams(streams, playbackSourceForStream(failed)).filter(
+      (stream) => !hasFailed(stream),
+    )
+    const next = left.find(({ addonId }) => !servers.has(addonId)) ?? left[0]
     if (next) this.tries += 1
     this.noneLeft = !next
     return next

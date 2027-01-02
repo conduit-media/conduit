@@ -58,6 +58,17 @@ class SourceFallbackTest {
     }
 
     @Test
+    fun aMediaServerThatFailedComesLast() {
+        fun onServer(name: String) = stream(name).copy(addonId = "jellyfin", mediaServer = true)
+        val streams = listOf(onServer("1080p"), onServer("720p"), stream("a"))
+        val fallback = fallback(limit = 5)
+        fallback.markFailed(movie, source("1080p"))
+        assertEquals("a", fallback.next(streams, source("1080p"))?.stream?.name)
+        fallback.markFailed(movie, source("a"))
+        assertEquals("720p", fallback.next(streams, source("a"))?.stream?.name)
+    }
+
+    @Test
     fun anotherVideoForgetsTheFailedSources() {
         val fallback = fallback(limit = 1)
         fallback.markFailed(movie, source("a"))

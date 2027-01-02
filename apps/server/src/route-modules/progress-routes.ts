@@ -8,7 +8,7 @@ import type { RouteContext } from "./context.js"
 import { canAccessProfile, requireUser, toProgressItem } from "./helpers.js"
 
 export function registerProgressRoutes(app: FastifyInstance, context: RouteContext) {
-  const { auth, db, integrations } = context
+  const { auth, db, integrations, mediaServers } = context
 
   app.get(
     "/v1/profiles/:profileId/progress",
@@ -153,7 +153,7 @@ export function registerProgressRoutes(app: FastifyInstance, context: RouteConte
       if (existing && isStaleCheckpoint(body, existing)) {
         return { item: toProgressItem(existing) }
       }
-      integrations?.onProgress(profileId, {
+      const change = {
         previous: existing,
         current: {
           videoId,
@@ -165,7 +165,9 @@ export function registerProgressRoutes(app: FastifyInstance, context: RouteConte
           durationMs: body.durationMs,
           watched,
         },
-      })
+      }
+      integrations?.onProgress(profileId, change)
+      mediaServers?.onProgress(profileId, change)
       const continueWatching = shouldKeepContinueWatching(
         existing?.continueWatching === true,
         watched,
@@ -329,7 +331,10 @@ export function registerProgressRoutes(app: FastifyInstance, context: RouteConte
         )
         .returning()
       if (!item) return reply.notFound()
-      if (watched !== undefined) integrations?.onWatched(profileId, item, watched)
+      if (watched !== undefined) {
+        integrations?.onWatched(profileId, item, watched)
+        mediaServers?.onWatched(profileId, item, watched)
+      }
       if (watched && !current.watched) {
         await clearLibraryStatus(db, profileId, item.mediaType, [item.mediaId])
       }
@@ -393,6 +398,7 @@ const playbackSourceSchema = Type.Optional(
         title: Type.Optional(Type.String({ maxLength: 500 })),
         filename: Type.Optional(Type.String({ maxLength: 500 })),
         bingeGroup: Type.Optional(Type.String({ maxLength: 500 })),
+        automatic: Type.Optional(Type.Boolean()),
       },
       { additionalProperties: false },
     ),

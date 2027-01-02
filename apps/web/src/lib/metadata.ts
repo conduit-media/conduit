@@ -218,7 +218,7 @@ export function progressForMediaVideo(
 /**
  * Returns the source for an episode, carrying it forward from the nearest
  * earlier episode when Continue Watching opens a next-up episode without its
- * own progress row.
+ * own progress row. What the viewer picked goes before what conduit picked.
  */
 export function playbackSourceForMediaVideo(
   progress: WatchProgress[],
@@ -231,12 +231,13 @@ export function playbackSourceForMediaVideo(
     (entry) => entry.mediaType === mediaType && entry.mediaId === mediaId,
   )
   const exact = progressForMediaVideo(entries, mediaType, mediaId, videoId, video)
-  if (exact?.playbackSource) return exact.playbackSource
-  if (mediaType !== "series" || video?.season == null || video.episode == null) return undefined
+  const last = exact?.playbackSource
+  if (last && !last.automatic) return last
+  if (mediaType !== "series" || video?.season == null || video.episode == null) return last
   const targetSeason = video.season
   const targetEpisode = video.episode
 
-  return entries
+  const earlier = entries
     .filter(
       (entry) =>
         entry.playbackSource != null &&
@@ -250,7 +251,9 @@ export function playbackSourceForMediaVideo(
         (b.season! - a.season!) ||
         (b.episode! - a.episode!) ||
         (timestamp(b.updatedAt) - timestamp(a.updatedAt)),
-    )[0]?.playbackSource
+    )
+    .map((entry) => entry.playbackSource)
+  return earlier.find((source) => !source?.automatic) ?? last ?? earlier[0]
 }
 
 function timestamp(value: string): number {

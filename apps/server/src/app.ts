@@ -1,6 +1,6 @@
 import cors from "@fastify/cors"
 import sensible from "@fastify/sensible"
-import Fastify from "fastify"
+import Fastify, { type FastifyRequest } from "fastify"
 import { fromNodeHeaders } from "better-auth/node"
 import { createAuth } from "./auth.js"
 import { DESKTOP_ORIGINS, type Config } from "./config.js"
@@ -9,11 +9,15 @@ import type { Database } from "./db/index.js"
 import { users } from "./db/schema.js"
 import { createIntegrationSync } from "./integrations/service.js"
 import { loadRuntimeAuthSettings } from "./instance-auth.js"
+import { MediaServers } from "./media-servers/service.js"
 import { registerRoutes } from "./routes.js"
 import { Tmdb } from "./tmdb.js"
 
 export async function buildApp(config: Config, db: Database) {
-  const app = Fastify({ logger: true, trustProxy: config.trustProxy })
+  const app = Fastify({
+    logger: { serializers: { req: loggedRequest } },
+    trustProxy: config.trustProxy,
+  })
   const authSettings = await loadRuntimeAuthSettings(db, config)
   const existingUsers = db.select ? await db.select({ id: users.id }).from(users).limit(1) : [{ id: "unknown" }]
   const auth = createAuth(db, config, authSettings, { hasExistingUsers: existingUsers.length > 0 })
@@ -91,6 +95,10 @@ export async function buildApp(config: Config, db: Database) {
   app.addHook("onListen", async () => integrations.start())
   app.addHook("onClose", async () => integrations.stop())
 
+  const mediaServers = new MediaServers(db, config, app.log)
+  app.addHook("onListen", async () => mediaServers.start())
+  app.addHook("onClose", async () => mediaServers.stop())
+
   const tmdb = new Tmdb(db, config.tmdbReadAccessToken, app.log)
   app.addHook("onListen", async () => tmdb.start())
   app.addHook("onClose", async () => tmdb.stop())
@@ -101,7 +109,19 @@ export async function buildApp(config: Config, db: Database) {
     config,
     db,
     integrations,
+    mediaServers,
     tmdb: config.tmdbReadAccessToken ? tmdb : undefined,
   })
   return app
+}
+
+/** What Fastify logs by itself, without the keys that media server addresses contain. */
+export function loggedRequest(request: FastifyRequest) {
+  return {
+    method: request.method,
+    url: request.url.replace(/(\/v1\/media-(?:addon|art|auto)\/).*/, "$1[redacted]"),
+    host: request.host,
+    remoteAddress: request.ip,
+    remotePort: request.socket?.remotePort,
+  }
 }

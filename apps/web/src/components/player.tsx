@@ -5,6 +5,7 @@ import {
   Pause,
   PictureInPicture,
   Play,
+  Settings2,
   SkipForward,
   UsersRound,
   Volume2,
@@ -106,7 +107,23 @@ interface AudioChoice {
   disabled?: boolean
 }
 
-type TrackMenu = "audio" | "subtitles"
+type TrackMenu = "audio" | "subtitles" | "quality"
+
+const TRACK_MENU_TITLES: Record<TrackMenu, string> = {
+  audio: "Audio",
+  subtitles: "Subtitles",
+  quality: "Quality",
+}
+
+/** The same video in another quality. */
+export interface PlayerQuality {
+  key: string
+  label: string
+  detail: string
+  selected: boolean
+  /** Goes on from that position, in seconds. */
+  onSelect: (position?: number) => void
+}
 
 /** How long the engine may spend reading a source's headers before `<video>` takes over. */
 const PROBE_TIMEOUT_MS = 10_000
@@ -131,6 +148,7 @@ export function Player({
   onAutoRecoveryStarted,
   onAutoRecoveryFailed,
   onSourceFailed,
+  qualities,
   startPosition,
   notice,
   onClose,
@@ -157,6 +175,7 @@ export function Player({
   onAutoRecoveryStarted?: () => void
   onAutoRecoveryFailed?: (position?: number) => void
   onSourceFailed?: (failure: SourceFailure) => boolean
+  qualities?: PlayerQuality[]
   startPosition?: number
   notice?: string
   onClose: () => void
@@ -213,6 +232,7 @@ export function Player({
       onAutoRecoveryStarted={onAutoRecoveryStarted}
       onAutoRecoveryFailed={onAutoRecoveryFailed}
       onSourceFailed={onSourceFailed}
+      qualities={qualities}
       startPosition={startPosition}
       notice={notice}
       onClose={onClose}
@@ -243,6 +263,7 @@ function WebPlayer({
   onAutoRecoveryStarted,
   onAutoRecoveryFailed,
   onSourceFailed,
+  qualities,
   startPosition,
   notice,
   onClose,
@@ -269,6 +290,7 @@ function WebPlayer({
   onAutoRecoveryStarted?: () => void
   onAutoRecoveryFailed?: (position?: number) => void
   onSourceFailed?: (failure: SourceFailure) => boolean
+  qualities?: PlayerQuality[]
   startPosition?: number
   notice?: string
   onClose: () => void
@@ -1473,6 +1495,15 @@ function WebPlayer({
           >
             <Captions size={22} />
           </Control>
+          {qualities && partySession?.role !== "guest" && (
+            <Control
+              label="Quality"
+              active={trackMenu === "quality"}
+              onClick={() => toggleTrackMenu("quality")}
+            >
+              <Settings2 size={21} />
+            </Control>
+          )}
           {route === "native" && (
             <Control
               label="Picture in picture"
@@ -1526,7 +1557,7 @@ function WebPlayer({
         >
           <div className="flex items-center justify-between px-2 pb-2 pt-1">
             <h3 className="font-display text-sm font-semibold">
-              {trackMenu === "audio" ? "Audio" : "Subtitles"}
+              {TRACK_MENU_TITLES[trackMenu]}
             </h3>
             <button
               className="rounded-md p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white"
@@ -1536,7 +1567,19 @@ function WebPlayer({
               <X size={15} />
             </button>
           </div>
-          {trackMenu === "subtitles" ? (
+          {trackMenu === "quality" ? (
+            qualities?.map((quality) => (
+              <AudioTrackRow
+                key={quality.key}
+                display={{ primary: quality.label, secondary: quality.detail }}
+                selected={quality.selected}
+                onSelect={() => {
+                  setTrackMenu(undefined)
+                  if (!quality.selected) quality.onSelect(reachedPosition())
+                }}
+              />
+            ))
+          ) : trackMenu === "subtitles" ? (
             <SubtitlePicker
               items={subtitleItems}
               preferredLanguage={preferences.subtitleLanguage}

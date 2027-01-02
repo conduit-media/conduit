@@ -305,6 +305,103 @@ pub struct SavedRating {
     pub error: Option<String>,
 }
 
+/// A Jellyfin, Plex, Emby or Silo account of a profile.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaServer {
+    pub id: String,
+    pub kind: MediaServerKind,
+    pub name: String,
+    pub account_name: String,
+    pub listed_first: bool,
+    pub sync_progress: bool,
+    pub last_synced_at: Option<String>,
+    pub last_error: Option<String>,
+}
+
+impl MediaServer {
+    /// Whether the first sync is still running.
+    pub fn syncing(&self) -> bool {
+        self.sync_progress && self.last_synced_at.is_none() && self.last_error.is_none()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MediaServerKind {
+    Jellyfin,
+    Plex,
+    Emby,
+    Silo,
+}
+
+impl MediaServerKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Jellyfin => "Jellyfin",
+            Self::Plex => "Plex",
+            Self::Emby => "Emby",
+            Self::Silo => "Silo",
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct MediaServerList {
+    servers: Vec<MediaServer>,
+}
+
+/// A code to enter on Plex's page.
+#[derive(Deserialize)]
+pub struct PlexCode {
+    pub code: String,
+    pub url: String,
+    pub handle: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", tag = "status")]
+pub enum PlexUsers {
+    Pending,
+    Authorized {
+        handle: String,
+        users: Vec<PlexUser>,
+    },
+}
+
+/// Someone in a Plex Home.
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlexUser {
+    pub id: String,
+    pub name: String,
+    pub has_pin: bool,
+}
+
+#[derive(Deserialize)]
+pub struct PlexServer {
+    pub id: String,
+    pub name: String,
+    pub addresses: Vec<PlexAddress>,
+}
+
+#[derive(Deserialize)]
+pub struct PlexAddress {
+    pub url: String,
+    #[serde(rename = "where")]
+    pub place: PlexWhere,
+    /// Whether the conduit server can reach it.
+    pub reachable: bool,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PlexWhere {
+    Local,
+    Remote,
+    Relay,
+}
+
 /// What an exported profile holds.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -390,6 +487,9 @@ pub struct Addon {
     pub manifest_url: String,
     pub manifest: AddonManifest,
     pub enabled: bool,
+    /// Set for a media server, which is connected in Settings instead.
+    #[serde(default)]
+    pub media_server: Option<MediaServerKind>,
 }
 
 /// A progress row. The core type holds the fields its decisions need.
@@ -905,6 +1005,104 @@ impl Api {
             .timeout(WAKE_TIMEOUT)
             .json(&json!({ "mediaType": media_type, "mediaId": media_id, "rating": rating }));
         self.receive(request).await
+    }
+
+    pub async fn media_servers(&self, profile: &str) -> Result<Vec<MediaServer>> {
+        let path = format!("/v1/profiles/{profile}/media-servers");
+        Ok(self.get::<MediaServerList>(path).await?.servers)
+    }
+
+    pub async fn connect_media_server(
+        &self,
+        profile: &str,
+        kind: MediaServerKind,
+        address: &str,
+        name: &str,
+        password: &str,
+    ) -> Result<Vec<MediaServer>> {
+        let body =
+            json!({ "kind": kind, "address": address, "username": name, "password": password });
+        let list: MediaServerList = self.media_server_post(profile, "", &body).await?;
+        Ok(list.servers)
+    }
+
+    pub async fn sync_media_server(&self, profile: &str, id: &str) -> Result<Vec<MediaServer>> {
+        let path = format!("/{id}/sync");
+        let list: MediaServerList = self.media_server_post(profile, &path, &json!({})).await?;
+        Ok(list.servers)
+    }
+
+    /// Changes `listedFirst` or `syncProgress`.
+    pub async fn configure_media_server(
+        &self,
+        profile: &str,
+        id: &str,
+        options: &Value,
+    ) -> Result<Vec<MediaServer>> {
+        let path = format!("/v1/profiles/{profile}/media-servers/{id}");
+        let request = self.request(Method::PATCH, &path).json(options);
+        Ok(self.receive::<MediaServerList>(request).await?.servers)
+    }
+
+    pub async fn disconnect_media_server(&self, profile: &str, id: &str) -> Result<()> {
+        let path = format!("/v1/profiles/{profile}/media-servers/{id}");
+        self.send(self.request(Method::DELETE, &path)).await
+    }
+
+    pub async fn start_plex_sign_in(&self, profile: &str) -> Result<PlexCode> {
+        self.media_server_post(profile, "/plex/code", &json!({}))
+            .await
+    }
+
+    pub async fn plex_users(&self, profile: &str, handle: &str) -> Result<PlexUsers> {
+        self.media_server_post(profile, "/plex/users", &json!({ "handle": handle }))
+            .await
+    }
+
+    /// The servers of someone in the Plex Home, and the handle for connecting.
+    pub async fn plex_servers(
+        &self,
+        profile: &str,
+        handle: &str,
+        user: &str,
+        pin: Option<&str>,
+    ) -> Result<(String, Vec<PlexServer>)> {
+        #[derive(Deserialize)]
+        struct Answer {
+            handle: String,
+            servers: Vec<PlexServer>,
+        }
+        let mut body = json!({ "handle": handle, "userId": user });
+        if let Some(pin) = pin {
+            body["pin"] = pin.into();
+        }
+        let answer: Answer = self
+            .media_server_post(profile, "/plex/servers", &body)
+            .await?;
+        Ok((answer.handle, answer.servers))
+    }
+
+    pub async fn connect_plex(
+        &self,
+        profile: &str,
+        handle: &str,
+        server: &str,
+        address: &str,
+    ) -> Result<Vec<MediaServer>> {
+        let body = json!({ "handle": handle, "serverId": server, "address": address });
+        let list: MediaServerList = self.media_server_post(profile, "/plex", &body).await?;
+        Ok(list.servers)
+    }
+
+    async fn media_server_post<T: DeserializeOwned + Send + 'static>(
+        &self,
+        profile: &str,
+        path: &str,
+        body: &Value,
+    ) -> Result<T> {
+        let path = format!("/v1/profiles/{profile}/media-servers{path}");
+        let request = self.request(Method::POST, &path).timeout(LONG_TIMEOUT);
+        self.receive(request.json(body)).await
     }
 
     /// The whole profile, in the web app's format for exports.

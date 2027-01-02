@@ -797,13 +797,13 @@ impl Conduit {
             SettingsEvent::AddOns => self.navigate(ADDONS, window, cx),
             SettingsEvent::Updates => self.navigate(UPDATES, window, cx),
             SettingsEvent::Turned(section) => self.settings_section = *section,
-            SettingsEvent::Synced | SettingsEvent::Imported => {
+            SettingsEvent::Synced | SettingsEvent::Imported | SettingsEvent::MediaServers => {
                 if let Page::Home(_, account) = &self.page {
                     account
                         .library
                         .update(cx, |library, cx| library.refresh(cx).detach());
                 }
-                if let SettingsEvent::Imported = event {
+                if !matches!(event, SettingsEvent::Synced) {
                     self.reload_addons(cx);
                 }
             }

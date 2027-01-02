@@ -24,6 +24,8 @@ export function AddonsView({
 }) {
   const queryClient = useQueryClient()
   const source = addonSource(profile, profiles)
+  // Media servers come before or after the others and are managed in Settings. Positions count them.
+  const listed = addons.filter((addon) => !addon.mediaServer)
   // Every profile's list, because others may be linked to this one.
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["addons"] })
   const install = useMutation({
@@ -128,7 +130,7 @@ export function AddonsView({
           </p>
         )}
         <div className="divide-y divide-zinc-800">
-          {addons.map((addon, index) => (
+          {addons.map((addon, index) => addon.mediaServer ? null : (
             <div className={`flex items-center gap-4 p-4 ${addon.enabled ? "" : "opacity-55"}`} key={addon.id}>
               <AddonLogo name={addon.manifest.name} logo={addon.manifest.logo} />
               <div className="min-w-0 flex-1">
@@ -144,7 +146,7 @@ export function AddonsView({
                     variant="ghost"
                     title="Move up"
                     aria-label={`Move ${addon.manifest.name} up`}
-                    disabled={index === 0 || update.isPending}
+                    disabled={addon === listed[0] || update.isPending}
                     onClick={() => update.mutate({ id: addon.id, values: { position: index - 1 } })}
                   ><ArrowUp size={15} /></Button>
                   <Button
@@ -152,7 +154,7 @@ export function AddonsView({
                     variant="ghost"
                     title="Move down"
                     aria-label={`Move ${addon.manifest.name} down`}
-                    disabled={index === addons.length - 1 || update.isPending}
+                    disabled={addon === listed.at(-1) || update.isPending}
                     onClick={() => update.mutate({ id: addon.id, values: { position: index + 1 } })}
                   ><ArrowDown size={15} /></Button>
                   <button
@@ -182,7 +184,7 @@ export function AddonsView({
               )}
             </div>
           ))}
-          {addons.length === 0 && (
+          {!listed.length && (
             <div className="p-10 text-center text-sm text-zinc-400">No add-ons installed yet.</div>
           )}
         </div>

@@ -533,9 +533,11 @@ private fun TvAddonManager(model: TvShellModel) {
             }
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 14.dp)) }
-        TvSectionLabel("Installed · ${addons.count { it.enabled }} of ${addons.size} active", Modifier.padding(start = 14.dp, top = 12.dp))
-        if (addons.isEmpty()) Text("No add-ons installed.", color = TvColors.Muted, modifier = Modifier.padding(14.dp))
-        addons.forEachIndexed { index, addon ->
+        val listed = addons.filter { it.mediaServer == null }
+        TvSectionLabel("Installed · ${listed.count { it.enabled }} of ${listed.size} active", Modifier.padding(start = 14.dp, top = 12.dp))
+        if (listed.isEmpty()) Text("No add-ons installed.", color = TvColors.Muted, modifier = Modifier.padding(14.dp))
+        listed.forEach { addon ->
+            val index = addons.indexOf(addon)
             val name = addon.manifest["name"]?.jsonPrimitive?.contentOrNull ?: addon.manifestId
             val logo = addon.manifest["logo"]?.jsonPrimitive?.contentOrNull
             val version = addon.manifest["version"]?.jsonPrimitive?.contentOrNull
@@ -563,10 +565,10 @@ private fun TvAddonManager(model: TvShellModel) {
                     }
                 }
                 if (!linked) {
-                    if (index > 0) TvIconButton(Icons.Rounded.ArrowUpward, "Move $name up", size = 38.dp, onClick = {
+                    if (addon != listed.first()) TvIconButton(Icons.Rounded.ArrowUpward, "Move $name up", size = 38.dp, onClick = {
                         if (!busy) runMutation { base, token, id -> model.api.moveAddon(base, token, id, addon.id, index - 1) }
                     })
-                    if (index < addons.lastIndex) TvIconButton(Icons.Rounded.ArrowDownward, "Move $name down", size = 38.dp, onClick = {
+                    if (addon != listed.last()) TvIconButton(Icons.Rounded.ArrowDownward, "Move $name down", size = 38.dp, onClick = {
                         if (!busy) runMutation { base, token, id -> model.api.moveAddon(base, token, id, addon.id, index + 1) }
                     })
                     TvIconButton(Icons.Rounded.Refresh, "Refresh $name", size = 38.dp, onClick = {

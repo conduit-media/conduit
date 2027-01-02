@@ -41,6 +41,8 @@ impl Fallback {
     }
 
     /// The source most like `failed` that has not failed yet, counted as a try.
+    /// A media server that failed is probably down, so its other qualities
+    /// come last.
     pub fn next(
         &mut self,
         streams: &[StreamCandidate],
@@ -52,9 +54,15 @@ impl Fallback {
             return None;
         }
         let like = playback_source(failed.addon_id.clone(), &failed.stream);
-        let next = rank_streams_with_p2p(streams, Some(&like), None, p2p)
-            .into_iter()
-            .find(|index| !self.has_failed(&streams[*index].stream));
+        let servers: HashSet<&str> = streams
+            .iter()
+            .filter(|it| it.media_server && self.has_failed(&it.stream))
+            .map(|it| it.addon_id.as_str())
+            .collect();
+        let mut left = rank_streams_with_p2p(streams, Some(&like), None, p2p);
+        left.retain(|index| !self.has_failed(&streams[*index].stream));
+        let on_others = |index: &&usize| !servers.contains(streams[**index].addon_id.as_str());
+        let next = left.iter().find(on_others).or(left.first()).copied();
         self.tries += u32::from(next.is_some());
         self.none_left = next.is_none();
         next
@@ -89,6 +97,7 @@ mod tests {
         StreamCandidate {
             addon_id: "addon".into(),
             addon_name: "Add-on".into(),
+            media_server: false,
             stream: serde_json::from_value(stream).unwrap(),
         }
     }
@@ -111,6 +120,21 @@ mod tests {
         assert!(fallback.has_failed(&streams[0].stream));
         fallback.follow("another video");
         assert!(!fallback.has_failed(&streams[0].stream));
+    }
+
+    #[test]
+    fn a_media_server_that_failed_comes_last() {
+        let on_server = |name: &str| StreamCandidate {
+            addon_id: "jellyfin".into(),
+            media_server: true,
+            ..source(name, "jellyfin")
+        };
+        let streams = [on_server("1080p"), on_server("720p"), source("a", "")];
+        let mut fallback = Fallback::default();
+        fallback.fail(&streams[0].stream);
+        assert_eq!(fallback.next(&streams, &streams[0], 5, false), Some(2));
+        fallback.fail(&streams[2].stream);
+        assert_eq!(fallback.next(&streams, &streams[2], 5, false), Some(1));
     }
 
     #[test]

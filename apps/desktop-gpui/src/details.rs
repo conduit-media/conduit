@@ -30,8 +30,8 @@ use conduit_core::{
     CatalogItem, PlaybackSource, StreamCandidate,
     media::{continue_watching, episode_progress},
     playback::{
-        is_playable_stream_url, playback_source, rank_streams_with_p2p,
-        select_saved_stream_with_p2p, select_single_stream_with_p2p,
+        is_playable_stream_url, order_streams, playback_source, rank_streams_with_p2p,
+        select_resumed_stream, select_saved_stream_with_p2p, select_single_stream_with_p2p,
     },
 };
 use futures::{StreamExt as _, stream::FuturesUnordered};
@@ -84,8 +84,10 @@ pub struct Playback {
 #[derive(Clone, Copy, PartialEq)]
 enum StartedBy {
     Click,
-    /// The next video, one from the queue, or one picked in the player.
+    /// The next video, or one from the queue.
     Autoplay,
+    /// Another episode's source was picked in the player.
+    EpisodePick,
     /// The saved source, or the one that takes its place.
     Resume,
     /// Another source was picked in the player.
@@ -166,6 +168,8 @@ pub struct Details {
     auto_selected: Option<String>,
     /// The source being played. The next video prefers one like it.
     playing: Option<StreamCandidate>,
+    /// What is remembered about it.
+    playing_source: Option<PlaybackSource>,
     /// Counts automatic starts, so a canceled one does not start late.
     transition: u64,
     /// An automatic start is looking for sources.
@@ -241,6 +245,7 @@ impl Details {
             resume: Resume::Off,
             auto_selected: None,
             playing: None,
+            playing_source: None,
             transition: 0,
             starting: false,
         };
@@ -476,11 +481,10 @@ impl Details {
                 this.starting = false;
                 this.episode = episode;
                 this.sources_scroll = ScrollHandle::new();
-                let playing = this.playing.as_ref();
-                let playing = playing.map(|it| playback_source(it.addon_id.clone(), &it.stream));
+                let streams = ordered(streams, this.chosen_source());
                 let ranked = rank_streams_with_p2p(
                     &streams,
-                    playing.as_ref(),
+                    this.playing_source(),
                     this.saved_source(),
                     torrent::available(),
                 );
@@ -534,7 +538,7 @@ impl Details {
         self.episode = Some(picked.episode);
         self.streams = Some(picked.streams.clone());
         self.sources_scroll = ScrollHandle::new();
-        self.play(&picked.source, StartedBy::Autoplay, cx);
+        self.play(&picked.source, StartedBy::EpisodePick, cx);
         cx.notify();
     }
 
@@ -634,7 +638,7 @@ impl Details {
         {
             return;
         }
-        let Some(source) = self.saved_source() else {
+        let Some(source) = self.saved_source().filter(|source| !source.automatic) else {
             return;
         };
         let found = select_saved_stream_with_p2p(streams, Some(source), torrent::available())
@@ -665,6 +669,11 @@ impl Details {
     pub fn player_closed(&mut self, cx: &mut Context<Self>) {
         self.transition += 1;
         self.browse();
+        // Another source may have been picked, which can change the order.
+        if let Some(mut streams) = self.streams.take() {
+            by_addon(&mut streams, &self.addons);
+            self.streams = Some(ordered(streams, self.chosen_source()));
+        }
         self.playing = None;
         self.resume = Resume::Off;
         self.fallback = Fallback::default();
@@ -746,25 +755,46 @@ impl Details {
     }
 
     /// The source last used for this video, or else for the nearest earlier
-    /// episode, as `playbackSourceForMediaVideo` does.
+    /// episode, as `playbackSourceForMediaVideo` does. One the viewer picked
+    /// goes before one that conduit picked.
     fn saved_source(&self) -> Option<&PlaybackSource> {
-        if let Some(source) = self
+        let last = self
             .progress_for(self.video_id())
-            .and_then(|row| row.playback_source.as_ref())
-        {
-            return Some(source);
+            .and_then(|row| row.playback_source.as_ref());
+        if last.is_some_and(|source| !source.automatic) {
+            return last;
         }
-        let video = &self.video()?.core;
-        let target = (video.season?, video.episode?);
-        self.progress
-            .iter()
-            .filter_map(|row| {
-                let position = (row.core.season?, row.core.episode?);
-                Some((position, row.playback_source.as_ref()?))
-            })
-            .filter(|(position, _)| *position < target)
-            .max_by_key(|(position, _)| *position)
-            .map(|(_, source)| source)
+        let earlier = || {
+            let video = &self.video()?.core;
+            let target = (video.season?, video.episode?);
+            self.progress
+                .iter()
+                .filter_map(|row| {
+                    let position = (row.core.season?, row.core.episode?);
+                    Some((position, row.playback_source.as_ref()?))
+                })
+                .filter(|(position, _)| *position < target)
+                .max_by_key(|(position, source)| (!source.automatic, *position))
+                .map(|(_, source)| source)
+        };
+        match earlier() {
+            Some(source) if last.is_none() || !source.automatic => Some(source),
+            _ => last,
+        }
+    }
+
+    /// What is remembered about the source being played.
+    fn playing_source(&self) -> Option<&PlaybackSource> {
+        self.playing.as_ref().and(self.playing_source.as_ref())
+    }
+
+    /// The source the viewer picked for this title, if any.
+    fn chosen_source(&self) -> Option<&PlaybackSource> {
+        let sources = [self.playing_source(), self.saved_source()];
+        sources
+            .into_iter()
+            .flatten()
+            .find(|source| !source.automatic)
     }
 
     /// "Resume" was picked in Continue Watching or the offer at the start, so there is nothing to ask.
@@ -819,7 +849,7 @@ impl Details {
                 if this.video_id() != video_id {
                     return;
                 }
-                this.streams = Some(streams);
+                this.streams = Some(ordered(streams, this.chosen_source()));
                 this.resume_playback(cx);
                 cx.notify();
             });
@@ -831,8 +861,20 @@ impl Details {
         let Some(url) = torrent::playback_url(&candidate.stream) else {
             return;
         };
-        let source = playback_source(candidate.addon_id.clone(), &candidate.stream);
+        let source = match by {
+            StartedBy::Click | StartedBy::Switch | StartedBy::EpisodePick => {
+                playback_source(candidate.addon_id.clone(), &candidate.stream)
+            }
+            _ => {
+                let sources = [self.playing_source(), self.saved_source()];
+                let mut sources = sources.into_iter().flatten();
+                candidate.automatic_source(
+                    sources.find(|it| !it.automatic && it.addon_id == candidate.addon_id),
+                )
+            }
+        };
         self.playing = Some(candidate.clone());
+        self.playing_source = Some(source.clone());
         let video_id = self.video_id().to_owned();
         self.fallback.follow(&video_id);
         self.message = None;
@@ -939,12 +981,14 @@ impl Details {
     ) -> impl Future<Output = Vec<StreamCandidate>> + use<> {
         let video = self.meta.as_ref().and_then(|meta| meta.videos.get(index));
         let video_id = video.map(|video| video.core.id.clone());
-        find_streams(
+        let chosen = self.chosen_source().cloned();
+        let streams = find_streams(
             self.addons.clone(),
             self.open.item.media_type.clone(),
             video_id.unwrap_or_default(),
             |_| {},
-        )
+        );
+        async move { ordered(streams.await, chosen.as_ref()) }
     }
 
     pub fn video_title(&self) -> &str {
@@ -1719,8 +1763,8 @@ fn pick(
     saved: Option<&PlaybackSource>,
     p2p: bool,
 ) -> Option<(usize, bool)> {
-    if let Some(index) = select_saved_stream_with_p2p(streams, saved, p2p) {
-        return Some((index, true));
+    if let Some(index) = select_resumed_stream(streams, saved, p2p) {
+        return Some((index, saved.is_some_and(|source| !source.automatic)));
     }
     let index = select_single_stream_with_p2p(streams, None, p2p)?;
     Some((index, false))
@@ -1737,6 +1781,12 @@ fn suggest(
         let ranked = rank_streams_with_p2p(streams, None, saved, p2p);
         Some((*ranked.first()?, false))
     })
+}
+
+/// Media servers go first once the viewer `chose` one for the title.
+fn ordered(streams: Vec<StreamCandidate>, chose: Option<&PlaybackSource>) -> Vec<StreamCandidate> {
+    let order = order_streams(&streams, chose);
+    order.into_iter().map(|it| streams[it].clone()).collect()
 }
 
 /// Every source the add-ons have for a video. `arrived` sees what there is
@@ -1759,6 +1809,7 @@ async fn find_streams(
             streams.into_iter().map(|stream| StreamCandidate {
                 addon_id: addon.id.clone(),
                 addon_name: addon.manifest.name.clone(),
+                media_server: addon.media_server.is_some(),
                 stream,
             })
         })
@@ -1768,8 +1819,12 @@ async fn find_streams(
         found.extend(streams);
         arrived(&found);
     }
-    found.sort_by_key(|source| addons.iter().position(|addon| addon.id == source.addon_id));
+    by_addon(&mut found, &addons);
     found
+}
+
+fn by_addon(streams: &mut [StreamCandidate], addons: &[Addon]) {
+    streams.sort_by_key(|source| addons.iter().position(|addon| addon.id == source.addon_id));
 }
 
 fn heading(text: String) -> Div {
@@ -1902,6 +1957,7 @@ mod tests {
         StreamCandidate {
             addon_id: "addon".into(),
             addon_name: "Add-on".into(),
+            media_server: false,
             stream: serde_json::from_value(json!({ "url": format!("https://a.test/{name}") }))
                 .unwrap(),
         }
@@ -1918,6 +1974,7 @@ mod tests {
                 manifest_url: String::new(),
                 manifest: serde_json::from_value(manifest).unwrap(),
                 enabled: true,
+                media_server: None,
             }
         };
         let (a, b) = (addon("a"), addon("b"));

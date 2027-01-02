@@ -14,6 +14,7 @@ import {
   type AnyPgColumn,
 } from "drizzle-orm/pg-core"
 import { sql } from "drizzle-orm"
+import type { ServerLibrary } from "../media-servers/server.js"
 import type { PlaybackSource } from "../playback-source.js"
 
 export const users = pgTable(
@@ -490,6 +491,42 @@ export const integrationConnections = pgTable(
     check(
       "integration_connection_provider_check",
       sql`${table.provider} in ('trakt', 'simkl', 'mdblist')`,
+    ),
+  ],
+)
+
+export type MediaServerKind = "jellyfin" | "plex" | "emby" | "silo"
+
+/** A Jellyfin, Plex, Emby, or Silo account that one profile uses. It is never part of an export. */
+export const mediaServerConnections = pgTable(
+  "media_server_connection",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    profileId: uuid("profile_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<MediaServerKind>().notNull(),
+    /** The media server's own id, so the ids of its titles survive a reconnect. */
+    serverId: text("server_id").notNull(),
+    name: text("name").notNull(),
+    accountName: text("account_name").notNull(),
+    /** The address, the token, and the user, as an encrypted JSON blob. */
+    credentialsEncrypted: text("credentials_encrypted").notNull(),
+    /** Whether its sources and library rows come before those of the add-ons. */
+    listedFirst: boolean("listed_first").notNull().default(false),
+    syncProgress: boolean("sync_progress").notNull().default(true),
+    libraries: jsonb("libraries").$type<ServerLibrary[]>().notNull().default([]),
+    /** What the media server remembered at the last sync, by item. Null before the first one. */
+    syncedStates: jsonb("synced_states").$type<Record<string, string>>(),
+    lastSyncedAt: timestamp("last_synced_at", { withTimezone: true }),
+    lastError: text("last_error"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("media_server_profile_server_idx").on(table.profileId, table.kind, table.serverId),
+    check(
+      "media_server_connection_kind_check",
+      sql`${table.kind} in ('jellyfin', 'plex', 'emby', 'silo')`,
     ),
   ],
 )

@@ -72,9 +72,14 @@ import { refreshHistory } from "../lib/library"
 import { applyProgressOperation, progressIdentity } from "../lib/progress"
 import {
   AUTO_SELECTION_STARTUP_TIMEOUT_MS,
+  type PlaybackSource,
+  chosenSource,
   isPlayableStreamUrl,
+  orderStreams,
+  pickedAutomatically,
   playbackSourceForStream,
   rankAutomaticStreams,
+  selectResumedStream,
   selectSavedStream,
   selectSingleAutoStream,
   streamPlaybackUrl,
@@ -117,6 +122,8 @@ interface ResolvedStream extends Stream {
   key: string
   addonId: string
   addonName: string
+  mediaServer: boolean
+  automatic?: boolean
 }
 
 type AutoResumeStage = "inactive" | "resolving" | "starting" | "picker"
@@ -180,6 +187,8 @@ export function MediaDetails({
   )
   const [selectedSeason, setSelectedSeason] = useState<number>()
   const [playing, setPlaying] = useState<ResolvedStream>()
+  /** The last source picked by hand here, before the page reads it back from progress. */
+  const [pickedSource, setPickedSource] = useState<PlaybackSource>()
   const [streamResolutionError, setStreamResolutionError] = useState<string>()
   const [streamAddonId, setStreamAddonId] = useState<string | undefined>(
     () => readPreferences().lastStreamAddonId,
@@ -351,6 +360,10 @@ export function MediaDetails({
     staleTime: tuneLive ? 0 : 5 * 60 * 1000,
     gcTime: tuneLive ? 0 : undefined,
   })
+  const listedStreams = useMemo(
+    () => orderStreams(streams.data ?? [], pickedSource ?? savedPlaybackSource),
+    [pickedSource, savedPlaybackSource, streams.data],
+  )
   useQuery({
     queryKey: ["streams", item.type, nextEpisode?.id, addonIds, "automatic"],
     enabled: Boolean(playing && nextEpisode),
@@ -444,6 +457,7 @@ export function MediaDetails({
         autoRecoveryFailurePending.current
       )
         return
+      if (savedPlaybackSource.automatic) return
       const saved = selectSavedStream(partial, savedPlaybackSource)
       // A partial result can safely win early only when the saved provider has
       // answered. Otherwise a later provider could make a cross-provider group
@@ -468,7 +482,10 @@ export function MediaDetails({
           return
         }
         if (autoRecoveryCandidate.current) return
-        const saved = selectSavedStream(resolved, savedPlaybackSource)
+        const saved = selectResumedStream(
+          orderStreams(resolved, savedPlaybackSource),
+          savedPlaybackSource,
+        )
         autoRecoveryUsedSavedSource.current = Boolean(saved)
         const candidate = saved ?? selectSingleAutoStream(resolved)
         if (!candidate) {
@@ -483,7 +500,7 @@ export function MediaDetails({
         }
         automaticSource.current = true
         setStreamResolutionError(undefined)
-        setPlaying(candidate)
+        setPlaying(pickedAutomatically(candidate, savedPlaybackSource))
         setAutoResumeStage("starting")
       })
       .catch(() => {
@@ -593,16 +610,18 @@ export function MediaDetails({
     )
       return
     partyStreamHandoffKey.current = key
-    const firstPlayableStream = streams.data.find((stream) => streamPlaybackUrl(stream))
+    const firstPlayableStream = listedStreams.find((stream) => streamPlaybackUrl(stream))
     setStreamResolutionError(
       firstPlayableStream ? undefined : "No playable source found. Choose a source below.",
     )
-    if (firstPlayableStream) setPlaying(firstPlayableStream)
+    if (firstPlayableStream)
+      setPlaying(pickedAutomatically(firstPlayableStream, savedPlaybackSource))
   }, [
     activeVideoId,
     initialWatchPartyParty,
     initialWatchPartySession,
-    streams.data,
+    listedStreams,
+    savedPlaybackSource,
     streams.isSuccess,
   ])
 
@@ -736,7 +755,12 @@ export function MediaDetails({
 
   /** Goes on with the source most like the failed one, or back to the list when none is left. */
   const playNextSource = useEffectEvent((resolved: ResolvedStream[], failed: ResolvedStream) => {
-    const next = fallback.current.next(resolved, failed, readPreferences().sourceFallbackTries)
+    const chosen = chosenSource(playbackSourceForStream(failed), savedPlaybackSource)
+    const next = fallback.current.next(
+      orderStreams(resolved, chosen),
+      failed,
+      readPreferences().sourceFallbackTries,
+    )
     if (!next) {
       setPlaying(undefined)
       setStartingAutomatically(false)
@@ -748,7 +772,7 @@ export function MediaDetails({
     setStreamResolutionError(undefined)
     setPlayerNotice(`Source failed. Trying ${sourceLabel(next)}`)
     setStartingAutomatically(true)
-    setPlaying(next)
+    setPlaying(pickedAutomatically(next, chosen))
   })
 
   /** [fresh] asks add-ons again, because links can expire while a video plays. */
@@ -799,6 +823,28 @@ export function MediaDetails({
     return true
   }
 
+  const playPicked = (stream: ResolvedStream) => {
+    setPickedSource(playbackSourceForStream(stream))
+    setPlaying(stream)
+  }
+
+  // A media server offers its copy in full quality and converted, which is worth switching between.
+  const sameServer = (streams.data ?? []).filter((stream) => stream.addonId === playing?.addonId)
+  const qualities =
+    sameServer.length > 1 && addons.find(({ id }) => id === playing?.addonId)?.mediaServer
+      ? sameServer.map((stream) => ({
+          key: stream.key,
+          label: sourceLabel(stream),
+          detail: stream.description?.split("\n")[0] ?? "",
+          selected: stream.key === playing?.key,
+          onSelect: (position?: number) => {
+            cancelPendingAutoResume()
+            keepPosition(position)
+            playPicked(stream)
+          },
+        }))
+      : undefined
+
   const openEpisodeSources = (video: Video) => {
     episodeTransition.current += 1
     cancelPendingAutoResume()
@@ -837,9 +883,11 @@ export function MediaDetails({
         videoId,
         video,
       )
+      const previousSource = playing ? playbackSourceForStream(playing) : undefined
+      const chosen = chosenSource(savedSource, previousSource)
       const candidate = rankAutomaticStreams(
-        resolved,
-        playing ? playbackSourceForStream(playing) : undefined,
+        orderStreams(resolved, chosen),
+        previousSource,
         savedSource,
       )[0]
       if (!candidate) {
@@ -855,7 +903,7 @@ export function MediaDetails({
         automaticSource.current = true
         setStartingAutomatically(true)
       }
-      setPlaying(candidate)
+      setPlaying(pickedAutomatically(candidate, chosen))
     } catch {
       if (transition !== episodeTransition.current) return
       showSources("The next source could not be resolved. Choose a source below.")
@@ -1060,7 +1108,7 @@ export function MediaDetails({
             />
           ) : (
             <StreamRail
-              streams={streams.data ?? []}
+              streams={listedStreams}
               loading={streams.isFetching}
               error={streamResolutionError}
               videoTitle={selectedVideo?.title ?? meta.name}
@@ -1075,7 +1123,7 @@ export function MediaDetails({
               onPlay={(stream) => {
                 cancelPendingAutoResume()
                 setStreamResolutionError(undefined)
-                setPlaying(stream)
+                playPicked(stream)
               }}
               onOpenExternally={(url) => {
                 setStreamResolutionError(undefined)
@@ -1179,6 +1227,7 @@ export function MediaDetails({
           onAutoRecoveryStarted={handleAutoRecoveryStarted}
           onAutoRecoveryFailed={handleAutoRecoveryFailed}
           onSourceFailed={handleSourceFailed}
+          qualities={qualities}
           startPosition={startPosition}
           notice={playerNotice}
           onClose={() => {
@@ -1984,7 +2033,9 @@ async function resolveStreamsProgressively(
     onUpdate(resolved, pending.length)
   }
 
-  return resolved
+  // Add-ons answer in any order, but their sources are listed in the profile's.
+  const order = candidates.map(({ id }) => id)
+  return resolved.sort((a, b) => order.indexOf(a.addonId) - order.indexOf(b.addonId))
 }
 
 function resolvedStreamsForAddon(addon: InstalledAddon, streams: Stream[]): ResolvedStream[] {
@@ -1994,6 +2045,7 @@ function resolvedStreamsForAddon(addon: InstalledAddon, streams: Stream[]): Reso
     externalUrl: safeExternalUrl(stream.externalUrl),
     key: `${addon.id}:${index}:${stream.url ?? stream.infoHash ?? stream.externalUrl ?? "stream"}`,
     addonName: addon.manifest.name,
+    mediaServer: Boolean(addon.mediaServer),
   }))
 }
 
