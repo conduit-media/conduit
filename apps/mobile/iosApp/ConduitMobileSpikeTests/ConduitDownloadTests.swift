@@ -85,7 +85,7 @@ final class ConduitDownloadTests: XCTestCase {
             id: id, account: "test", profileId: "test", mediaType: "movie", mediaId: id, videoId: id, name: "Test",
             source: PlaybackSource(
                 addonId: "test", sourceKey: "test", kind: "direct", infoHash: nil, fileIdx: nil,
-                name: nil, title: nil, filename: nil, bingeGroup: nil
+                name: nil, title: nil, filename: nil, bingeGroup: nil, automatic: false
             ),
             url: "\(base)/\(path)", headers: [FileServer.header: "test"], torrent: nil,
             videoTitle: nil, season: nil, episode: nil, aliases: [], poster: nil, artwork: nil, logo: nil,
