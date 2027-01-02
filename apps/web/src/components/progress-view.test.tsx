@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { InstalledAddon, WatchProgress } from "../lib/api"
 import type { MetaItem } from "../lib/core"
+import { defaultPreferences, writePreferences } from "../lib/preferences"
 import { ContinueWatching, ContinueWatchingView } from "./progress-view"
 
 const mocks = vi.hoisted(() => ({
@@ -76,6 +77,7 @@ describe("Continue Watching lists", () => {
     act(() => root.unmount())
     client.clear()
     element.remove()
+    localStorage.clear()
     vi.resetAllMocks()
   })
   async function render(children: ReactNode) {
@@ -169,5 +171,74 @@ describe("Continue Watching lists", () => {
       series,
       "resume",
     )
+  })
+
+  it("shows posters, an upcoming row, and blurred episodes when they are on", async () => {
+    const show = async (settings: Partial<typeof defaultPreferences>) => {
+      writePreferences({ ...defaultPreferences, ...settings })
+      await render(
+        <ContinueWatching
+          key={JSON.stringify(settings)}
+          items={[
+            {
+              ...progress("started", false),
+              positionMs: 30_000,
+              updatedAt: "2026-10-03T12:00:00Z",
+            },
+            { ...progress("ready"), updatedAt: "2026-10-02T12:00:00Z" },
+            progress("waiting"),
+          ]}
+          addons={addons}
+          profileId="profile"
+          onSelect={() => {}}
+          onSeeMore={() => {}}
+        />,
+      )
+      const name = (image: Element) => image.getAttribute("src")?.split("/").pop()
+      const sections = [...element.querySelectorAll("section")]
+      return {
+        rows: sections.map((section) => [
+          section.querySelector("h2")!.textContent,
+          section.querySelectorAll("article").length,
+        ]),
+        pictures: [...element.querySelectorAll("img")].map(name),
+        blurred: [...element.querySelectorAll("img.blur-xl")].map(name),
+      }
+    }
+    mocks.loadMeta.mockImplementation(async (_url, _type, id) => ({
+      id,
+      type: "series",
+      name: id,
+      poster: `https://a.example/${id}-poster.jpg`,
+      videos: [
+        { ...finale, thumbnail: `https://a.example/${id}-2.jpg` },
+        {
+          id: "next",
+          season: 1,
+          episode: 3,
+          thumbnail: `https://a.example/${id}-3.jpg`,
+          ...(id === "waiting" ? { available: false, released: "2099-01-01" } : {}),
+        },
+      ],
+    }))
+    const stills = ["started-2.jpg", "ready-3.jpg", "waiting-3.jpg"]
+    expect(await show({})).toEqual({
+      rows: [["Continue Watching", 3]],
+      pictures: stills,
+      blurred: [],
+    })
+    expect(await show({ upcomingRow: true, blurEpisodes: true })).toEqual({
+      rows: [
+        ["Continue Watching", 2],
+        ["Upcoming", 1],
+      ],
+      pictures: stills,
+      blurred: stills.slice(1),
+    })
+    expect(await show({ continuePosters: true, blurEpisodes: true })).toEqual({
+      rows: [["Continue Watching", 3]],
+      pictures: ["started-poster.jpg", "ready-poster.jpg", "waiting-poster.jpg"],
+      blurred: [],
+    })
   })
 })

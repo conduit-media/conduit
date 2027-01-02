@@ -12,6 +12,7 @@ use crate::{
     meta::{Meta, Video, continue_badge, now_ms, today},
     page::{self, PADDING},
     posters::{self, OpenTitle, Posters, Start, menu_button, open_item},
+    preferences,
     queue::{self, QueueItem},
     scrollbar::scrollbar,
     select::{self, select},
@@ -48,6 +49,11 @@ pub struct ContinueCard {
     queue_item: Option<QueueItem>,
     /// The first of these that loads is shown.
     images: Vec<String>,
+    /// A picture of an episode that was not started, so it may spoil it.
+    spoiler: Option<String>,
+    /// When an episode that is not out yet comes out, or nothing if that is not
+    /// known. `None` is for what can be watched.
+    upcoming: Option<String>,
     badge: String,
     episode: Option<String>,
     title: Option<String>,
@@ -104,6 +110,16 @@ pub fn cards(library: &Entity<Library>, cx: &mut App) -> Vec<ContinueCard> {
         });
         cards.collect()
     })
+}
+
+/// Puts the episodes that are not out yet last, the soonest first and those
+/// without a date at the end. Returns how many can be watched.
+pub fn split_upcoming(cards: &mut [ContinueCard]) -> usize {
+    cards.sort_by_cached_key(|card| {
+        let date = card.upcoming.clone();
+        date.map(|date| (date.is_empty(), date))
+    });
+    cards.partition_point(|card| card.upcoming.is_none())
 }
 
 /// The part of a title's details that its card takes: pictures, the episode
@@ -187,7 +203,7 @@ fn continue_card(
     video: Option<&Video>,
     kind: ContinueWatchingKind,
 ) -> ContinueCard {
-    use ContinueWatchingKind::{InProgress, NewEpisode, NextUp};
+    use ContinueWatchingKind::{CaughtUp, InProgress, NewEpisode, NextUp, Scheduled};
     let progress = &entry.core;
     let series = progress.media_type == "series";
     let mut item = catalog_item(entry);
@@ -206,6 +222,8 @@ fn continue_card(
         _ => None,
     };
     let in_progress = kind == InProgress && progress.duration_ms > 0;
+    let started = kind == InProgress && progress.position_ms > 0;
+    let thumbnail = video.and_then(|video| video.thumbnail.clone());
     ContinueCard {
         row: entry.clone(),
         kind,
@@ -213,14 +231,14 @@ fn continue_card(
             artwork: queued.artwork.or_else(|| item.background.clone()),
             ..queued
         }),
-        images: [
-            video.and_then(|video| video.thumbnail.clone()),
-            item.background.clone(),
-            item.poster.clone(),
-        ]
-        .into_iter()
-        .flatten()
-        .collect(),
+        spoiler: thumbnail.clone().filter(|_| series && !started),
+        upcoming: video
+            .filter(|_| matches!(kind, Scheduled | CaughtUp))
+            .map(|video| video.core.released.clone().unwrap_or_default()),
+        images: [thumbnail, item.background.clone(), item.poster.clone()]
+            .into_iter()
+            .flatten()
+            .collect(),
         badge: continue_badge(
             progress,
             kind,
@@ -252,11 +270,56 @@ fn continue_card(
     }
 }
 
+fn badge(card: &ContinueCard) -> Div {
+    div()
+        .absolute()
+        .top(px(10.))
+        .right(px(10.))
+        .px(px(10.))
+        .py(px(6.))
+        .rounded(px(6.))
+        .bg(if card.kind == ContinueWatchingKind::NewEpisode {
+            theme::blue_600()
+        } else {
+            alpha(theme::zinc_950(), 0.8)
+        })
+        .text_size(px(11.))
+        .line_height(px(16.))
+        .font_weight(theme::BOLD)
+        .child(card.badge.clone())
+}
+
+/// A card on Home with the title's poster, `width` wide.
+pub fn poster_view(
+    index: usize,
+    card: &ContinueCard,
+    width: f32,
+    dots: Stateful<Div>,
+) -> Stateful<Div> {
+    let episode = [card.episode.as_deref(), card.title.as_deref()];
+    let episode: Vec<_> = episode.into_iter().flatten().collect();
+    let below = div()
+        .truncate()
+        .text_size(px(12.))
+        .line_height(px(BADGE_LINE))
+        .text_color(theme::zinc_400())
+        .child(episode.join(" · "));
+    let badge = (!card.badge.is_empty()).then(|| {
+        // Smaller, because a poster is narrow.
+        let badge = badge(card).top(px(8.)).right(px(8.));
+        badge.px(px(8.)).py(px(4.))
+    });
+    posters::continuing(&card.open.item, width, card.fraction, badge, dots, below)
+        .id(("continue", index))
+        .flex_none()
+}
+
 /// A card on Home, with a picture of the episode.
 pub fn card_view(index: usize, card: &ContinueCard, cx: &App) -> Stateful<Div> {
     let height = CARD_WIDTH * 9. / 16.;
     let mut images = card.images.iter();
     let image = images.find(|url| !images::failed(url, cx)).cloned();
+    let blurs = preferences::blur_episodes();
     let text = |text: String, size: f32| {
         div()
             .truncate()
@@ -285,22 +348,6 @@ pub fn card_view(index: usize, card: &ContinueCard, cx: &App) -> Stateful<Div> {
                 .font_weight(theme::MEDIUM)
                 .text_color(theme::zinc_300())
         }));
-    let badge = div()
-        .absolute()
-        .top(px(10.))
-        .right(px(10.))
-        .px(px(10.))
-        .py(px(6.))
-        .rounded(px(6.))
-        .bg(if card.kind == ContinueWatchingKind::NewEpisode {
-            theme::blue_600()
-        } else {
-            alpha(theme::zinc_950(), 0.8)
-        })
-        .text_size(px(11.))
-        .line_height(px(16.))
-        .font_weight(theme::BOLD)
-        .child(card.badge.clone());
     div()
         .id(("continue", index))
         .relative()
@@ -312,7 +359,12 @@ pub fn card_view(index: usize, card: &ContinueCard, cx: &App) -> Stateful<Div> {
         .bg(theme::zinc_900())
         .cursor_pointer()
         .children(image.map(|url| {
-            artwork(url, (CARD_WIDTH, height))
+            let picture = if blurs && card.spoiler.as_ref() == Some(&url) {
+                images::blurred
+            } else {
+                artwork
+            };
+            picture(url, (CARD_WIDTH, height))
                 .absolute()
                 .inset_0()
                 .size_full()
@@ -320,7 +372,7 @@ pub fn card_view(index: usize, card: &ContinueCard, cx: &App) -> Stateful<Div> {
         }))
         .child(div().absolute().inset_0().rounded(px(16.)).bg(scrim))
         .child(caption)
-        .when(!card.badge.is_empty(), |view| view.child(badge))
+        .when(!card.badge.is_empty(), |view| view.child(badge(card)))
         .when(card.fraction > 0., |view| {
             view.child(progress_edge(card.fraction, 4., 16.))
         })
@@ -550,6 +602,40 @@ mod tests {
         assert_eq!(names(None, 1), ["a", "b", "C"]);
         assert_eq!(names(None, 2), ["C", "b", "a"]);
         assert_eq!(names(Some("movie"), 0), ["b", "a"]);
+    }
+
+    #[test]
+    fn episodes_that_are_not_out_yet_come_last() {
+        use ContinueWatchingKind::{CaughtUp, InProgress, NextUp, Scheduled};
+        let card = |name: &str, kind, released: Option<&str>| {
+            let row: WatchProgress = serde_json::from_value(json!({
+                "videoId": "e1", "mediaType": "series", "mediaId": name, "name": name,
+                "positionMs": 30, "durationMs": 100, "watched": kind != InProgress,
+            }))
+            .unwrap();
+            let raw = json!({ "videos": [{
+                "id": "e2", "season": 1, "episode": 2, "released": released,
+                "thumbnail": "https://a.example/e2.png",
+            }] });
+            let meta = crate::meta::normalize_meta(&raw, &catalog_item(&row));
+            continue_card(&row, Some(&meta), meta.videos.first(), kind)
+        };
+        let mut cards = vec![
+            card("undated", CaughtUp, None),
+            card("later", Scheduled, Some("2099-02-01")),
+            card("watching", InProgress, Some("2020-01-01")),
+            card("sooner", Scheduled, Some("2099-01-01T01:00:00Z")),
+            card("next", NextUp, Some("2020-01-01")),
+        ];
+        assert_eq!(split_upcoming(&mut cards), 2);
+        let names = cards.iter().map(|card| &*card.row.name);
+        assert_eq!(
+            names.collect::<Vec<_>>(),
+            ["watching", "next", "sooner", "later", "undated"]
+        );
+        // What was started has been seen.
+        assert_eq!(cards[0].spoiler, None);
+        assert!(cards[1..].iter().all(|card| card.spoiler.is_some()));
     }
 
     #[test]

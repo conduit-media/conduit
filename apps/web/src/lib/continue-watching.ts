@@ -44,6 +44,32 @@ export function continueWatchingState(
   return { kind: "caught-up", video }
 }
 
+/** Whether the next episode is not out yet. Without a date it has a "Caught up" badge. */
+function isUpcoming(state: ContinueWatchingState): boolean {
+  return state.kind === "scheduled" || (state.kind === "caught-up" && !!state.video)
+}
+
+/** Takes the episodes that are not out yet out of the list. The soonest is first, and ones without a date are last. */
+export function splitUpcoming<T extends { state: ContinueWatchingState }>(
+  entries: T[],
+): { ready: T[]; upcoming: T[] } {
+  const date = ({ state }: T) => (state.kind === "scheduled" && state.video.released) || "9999"
+  return {
+    ready: entries.filter(({ state }) => !isUpcoming(state)),
+    upcoming: entries
+      .filter(({ state }) => isUpcoming(state))
+      .sort((a, b) => (date(a) < date(b) ? -1 : date(a) > date(b) ? 1 : 0)),
+  }
+}
+
+/** Whether the picture of an episode can spoil it. One that was started has been seen. */
+export function isUnseenEpisode(
+  item: Pick<WatchProgress, "mediaType" | "positionMs">,
+  state: ContinueWatchingState,
+): boolean {
+  return item.mediaType === "series" && !(state.kind === "in-progress" && item.positionMs > 0)
+}
+
 export function continueWatchingBadge(
   item: WatchProgress,
   state: ContinueWatchingState,

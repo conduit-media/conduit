@@ -5,8 +5,11 @@ import {
   continueWatchingBadge,
   continueWatchingState,
   groupContinueWatching,
+  isUnseenEpisode,
   releaseDateLabel,
   remainingTimeLabel,
+  splitUpcoming,
+  type ContinueWatchingState,
 } from "./continue-watching"
 
 const NOW = new Date(2026, 7, 12, 12)
@@ -158,5 +161,37 @@ describe("Continue Watching state", () => {
       continueWatchingBadge(progress({ watched: false, durationMs: 0 }), { kind: "in-progress" }),
     ).toBe("Next Up")
     expect(continueWatchingBadge(progress(), { kind: "caught-up" }, false)).toBe("Next Up")
+  })
+})
+
+describe("continue watching display options", () => {
+  const video = { id: "next", season: 1, episode: 3 }
+  const entry = (name: string, state: ContinueWatchingState) => ({ name, state })
+
+  it("moves episodes that are not out yet to their own list, the soonest first", () => {
+    const scheduled = (released: string): ContinueWatchingState => ({
+      kind: "scheduled",
+      video: { ...video, released },
+      label: released,
+    })
+    const { ready, upcoming } = splitUpcoming([
+      entry("undated", { kind: "caught-up", video }),
+      entry("later", scheduled("2026-09-20")),
+      entry("watching", { kind: "in-progress" }),
+      entry("sooner", scheduled("2026-08-02T01:00:00Z")),
+      entry("next", { kind: "next-up", video }),
+      // Its details could not be loaded, so nothing says that an episode is missing.
+      entry("unknown", { kind: "caught-up" }),
+    ])
+    expect(ready.map(({ name }) => name)).toEqual(["watching", "next", "unknown"])
+    expect(upcoming.map(({ name }) => name)).toEqual(["sooner", "later", "undated"])
+  })
+
+  it("only treats episodes that were not started as unseen", () => {
+    const series = { mediaType: "series", positionMs: 0 }
+    expect(isUnseenEpisode(series, { kind: "in-progress" })).toBe(true)
+    expect(isUnseenEpisode({ ...series, positionMs: 1 }, { kind: "in-progress" })).toBe(false)
+    expect(isUnseenEpisode({ ...series, positionMs: 1 }, { kind: "next-up", video })).toBe(true)
+    expect(isUnseenEpisode({ ...series, mediaType: "movie" }, { kind: "in-progress" })).toBe(false)
   })
 })
