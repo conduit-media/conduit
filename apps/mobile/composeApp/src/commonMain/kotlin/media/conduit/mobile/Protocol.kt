@@ -151,6 +151,8 @@ data class PlaybackState(
     /** Playback should be moving, but the source has not sent enough. Never true while paused. */
     val waitingForData: Boolean = false,
     @kotlinx.serialization.Transient val streamDetails: PlaybackStreamDetails? = null,
+    /** In the order they play. Empty for most files, and always with Media3. */
+    @kotlinx.serialization.Transient val chapters: List<PlayerChapter> = emptyList(),
 )
 
 data class PlaybackStreamDetails(

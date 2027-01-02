@@ -35,6 +35,7 @@ internal data class MpvPlaybackSnapshot(
     val bufferedPositionMs: Long = 0,
     val streamDetails: PlaybackStreamDetails? = null,
     val waitingForData: Boolean = false,
+    val chapters: List<PlayerChapter> = emptyList(),
 )
 
 internal data class MpvTrack(
@@ -125,6 +126,7 @@ internal class ConduitMpvView(
     private var pendingLoadRequest: MpvLoadRequest? = null
     private var snapshotRefreshQueued = false
     @Volatile private var cachedTracks: Map<String, List<MpvTrack>> = emptyMap()
+    @Volatile private var cachedChapters: List<PlayerChapter> = emptyList()
     @Volatile private var cachedSnapshot = MpvPlaybackSnapshot(
         loading = true,
         buffering = false,
@@ -225,6 +227,7 @@ internal class ConduitMpvView(
                         Log.d("ConduitMpv", "event start-file")
                         fileLoadStarted = true
                         loaded = false
+                        cachedChapters = emptyList()
                         initialVideoOutputReady = false
                         ended = false
                         errorMessage = null
@@ -347,6 +350,7 @@ internal class ConduitMpvView(
                 firstFrameRendered = false,
                 error = null,
                 playbackSpeed = currentPlaybackSpeed,
+                chapters = emptyList(),
             )
             snapshotLoadId = loadId
         }
@@ -577,6 +581,7 @@ internal class ConduitMpvView(
             )
         }
         cachedTracks = nextTracks
+        cachedChapters = parseMpvChapters(mpv.getPropertyString("chapter-list"))
         trackCacheRefreshRequested = false
     }
 
@@ -817,6 +822,7 @@ internal class ConduitMpvView(
                         subtitle = subtitle?.let { playbackTrackName(it.label, it.language) },
                     )
                 } else null,
+                chapters = if (loaded) cachedChapters else emptyList(),
             )
         }.getOrElse {
             cachedSnapshot.copy(

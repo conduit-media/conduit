@@ -1,5 +1,6 @@
 //! The player page: mpv below, controls on top.
 
+mod chapters;
 mod track_menu;
 
 use crate::{
@@ -235,11 +236,15 @@ pub struct PlayerView {
     controls_opacity: f32,
     controls_faded: Instant,
     menus: TrackMenus,
+    /// The arrow at the end of the controls is open.
+    more: bool,
     dragging: Option<Slider>,
     /// Where the seek bar is held during a drag.
     seek_target: Option<f64>,
     /// Seeks once the bar is held still.
     preview: Option<Task<()>>,
+    /// Shows the chapter's name until the task ends.
+    chapter_name: Option<Task<()>>,
     /// Whether the window was fullscreen before there was a player.
     pub was_fullscreen: bool,
     muted_volume: f64,
@@ -359,9 +364,11 @@ impl PlayerView {
             controls_opacity: 1.,
             controls_faded: Instant::now(),
             menus: TrackMenus::new(delay),
+            more: false,
             dragging: None,
             seek_target: None,
             preview: None,
+            chapter_name: None,
             was_fullscreen: false,
             muted_volume: 100.0,
             scale: source.scale,
@@ -1087,6 +1094,7 @@ impl PlayerView {
             self.command("seek", &[&seconds.to_string(), "relative+exact"]);
             let position = self.position() + f64::from(seconds);
             self.command_party(Command::Seek(position), cx);
+            self.show_chapter_name(cx);
         }
         self.show_controls(cx);
     }
@@ -1542,6 +1550,7 @@ impl PlayerView {
             thumb: 12. * zoom,
             color: theme::zinc_100(),
             buffered: 0.,
+            marks: Vec::new(),
             ring: false,
         };
         let seek_look = Look {
@@ -1549,6 +1558,7 @@ impl PlayerView {
             thumb: 15. * zoom,
             color: theme::amber_400(),
             buffered: part(buffered),
+            marks: self.chapter_marks(),
             ring: false,
         };
         let fraction = (volume / 100.) as f32;
@@ -1591,6 +1601,7 @@ impl PlayerView {
                 .when(open == Some(menu), |button| button.bg(active_fill()))
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_menu(menu, cx)))
         };
+        let has_chapters = self.can_choose_chapter(cx);
         let normal = rate == 1.;
         let speed_color = if normal {
             theme::zinc_100()
@@ -1656,7 +1667,25 @@ impl PlayerView {
             .child(
                 button("scale", "scaling", "Video scale".into())
                     .on_click(cx.listener(|this, _, _, cx| this.change_scale(cx))),
-            );
+            )
+            .when(self.more && has_chapters, |buttons| {
+                buttons.child(menu_button("chapters", "film", "Chapters", Menu::Chapters))
+            })
+            .when(has_chapters, |buttons| {
+                let (glyph, label) = if self.more {
+                    ("chevron-left", "Fewer controls")
+                } else {
+                    ("chevron-right", "More controls")
+                };
+                buttons.child(button("more", glyph, label.into()).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.more = !this.more;
+                        this.menus.close();
+                        this.show_controls(cx);
+                        cx.notify();
+                    },
+                )))
+            });
         div()
             .id("bottom-bar")
             .absolute()
@@ -1677,7 +1706,13 @@ impl PlayerView {
                     .items_center()
                     .gap(size(12.))
                     .child(time(format_time(position)).text_right())
-                    .child(div().flex_1().child(seek_slider))
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .child(seek_slider)
+                            .children(self.chapter_name(position, zoom)),
+                    )
                     .child(end),
             )
             .child(buttons)

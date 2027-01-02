@@ -15,6 +15,8 @@ pub struct Look {
     pub color: Rgba,
     /// A second, paler part of the track, from 0 to 1.
     pub buffered: f32,
+    /// Places marked on the track, from 0 to 1.
+    pub marks: Vec<f32>,
     /// A dark edge around the thumb.
     pub ring: bool,
 }
@@ -34,6 +36,7 @@ pub fn slider(
         thumb,
         color,
         buffered,
+        marks,
         ring,
     } = look;
     let part = |width: f32, color: Rgba| {
@@ -60,7 +63,16 @@ pub fn slider(
                 .rounded_full()
                 .bg(alpha(theme::white(), 0.28))
                 .child(part(buffered, alpha(theme::white(), 0.4)))
-                .child(part(fraction, color)),
+                .child(part(fraction, color))
+                .children(marks.into_iter().map(|place| {
+                    div()
+                        .absolute()
+                        .left(relative(place))
+                        .ml(px(-track * 0.2))
+                        .w(px(track * 0.4))
+                        .h_full()
+                        .bg(theme::black())
+                })),
         )
         .child(
             div()
@@ -133,6 +145,7 @@ mod tests {
                 thumb: 16.,
                 color: theme::white(),
                 buffered: 0.,
+                marks: Vec::new(),
                 ring: false,
             };
             slider(self.dragging, 0., look, move |_, done, cx| {

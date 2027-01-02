@@ -189,11 +189,12 @@ internal class TvPlayerModel(
 internal class PlayerEngineBridge {
     var openAudio: () -> Unit = {}
     var openSubtitles: () -> Unit = {}
+    var openChapters: () -> Unit = {}
     var cycleSpeed: () -> Unit = {}
     var cycleScale: () -> Unit = {}
     var speedLabel by mutableStateOf("1.0×")
     var scaleLabel by mutableStateOf("Fit")
-    /** True while the audio or subtitle panel is open and holds focus. */
+    /** True while the audio, subtitle, or chapter panel is open and holds focus. */
     var panelOpen by mutableStateOf(false)
     /** Set by the host while its controls cover the bottom of the video, so subtitles move above them. */
     var controlsShown by mutableStateOf(false)

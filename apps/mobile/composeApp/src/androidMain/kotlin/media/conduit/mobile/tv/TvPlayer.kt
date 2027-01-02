@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.Theaters
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -72,6 +73,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -79,14 +81,17 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import media.conduit.mobile.ChapterMarks
 import media.conduit.mobile.PlaybackCommand
 import media.conduit.mobile.PlaybackRequest
+import media.conduit.mobile.PlayerChapter
 import media.conduit.mobile.PlayerOpeningOverlay
 import media.conduit.mobile.TvPlayerModel
 import media.conduit.mobile.TvStreamsModel
 import media.conduit.mobile.account.PlaybackQueueItem
 import media.conduit.mobile.account.ProfileMutation
 import media.conduit.mobile.account.VideoItem
+import media.conduit.mobile.indexAt
 import media.conduit.mobile.queueAfterSkip
 import media.conduit.mobile.removeFromQueue
 import media.conduit.mobile.skipSegmentLabel
@@ -287,6 +292,8 @@ internal fun BoxScope.TvPlayerOverlays(model: TvPlayerModel) {
                 TvSeekBar(
                     fraction = if (playback.durationMs > 0) position.toFloat() / playback.durationMs else 0f,
                     focusable = controlsVisible && !controller.partyGuest,
+                    chapters = playback.chapters,
+                    durationMs = playback.durationMs,
                     onNudge = seek::nudge,
                     // Without this, Down picks whichever button is nearest the middle of the bar.
                     modifier = Modifier.fillMaxWidth().focusProperties { down = playFocus }.tvRememberFocus(barFocus, "seek"),
@@ -320,9 +327,22 @@ internal fun BoxScope.TvPlayerOverlays(model: TvPlayerModel) {
                                 TvPlayerButton("Playback speed", model.engine.cycleSpeed, Modifier.tvRememberFocus(barFocus, "speed"), value = model.engine.speedLabel)
                             }
                             TvPlayerButton("Video scale", model.engine.cycleScale, Modifier.tvRememberFocus(barFocus, "scale"), value = model.engine.scaleLabel)
+                            if (playback.chapters.isNotEmpty() && !controller.partyGuest) {
+                                Action("chapters", Icons.Rounded.Theaters, "Chapters", onClick = model.engine.openChapters)
+                            }
                         }
                     }
-                    Spacer(Modifier.weight(1f))
+                    val chapter = seek.pending?.let { playback.chapters.getOrNull(playback.chapters.indexAt(it)) }
+                    Text(
+                        chapter?.title.orEmpty(),
+                        Modifier.weight(1f),
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.End,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
                     Text("${formatTvTime(position)} / ${formatTvTime(playback.durationMs)}", color = Color.White, style = MaterialTheme.typography.bodyLarge)
                 }
             }
@@ -403,7 +423,14 @@ private fun TvPlayerButton(
 
 /** The amber timeline. Focused, Left and Right scrub through [onNudge]. */
 @Composable
-private fun TvSeekBar(fraction: Float, focusable: Boolean, onNudge: (Long) -> Unit, modifier: Modifier = Modifier) {
+private fun TvSeekBar(
+    fraction: Float,
+    focusable: Boolean,
+    chapters: List<PlayerChapter>,
+    durationMs: Long,
+    onNudge: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     var focused by remember { mutableStateOf(false) }
     Box(
         modifier
@@ -425,6 +452,7 @@ private fun TvSeekBar(fraction: Float, focusable: Boolean, onNudge: (Long) -> Un
         val played = fraction.coerceIn(0f, 1f)
         Box(Modifier.fillMaxWidth().height(height).background(Color.White.copy(alpha = .28f), CircleShape))
         Box(Modifier.fillMaxWidth(played).height(height).background(TvColors.Amber, CircleShape))
+        ChapterMarks(chapters, durationMs, Modifier.fillMaxWidth().height(height))
         if (focused) {
             Box(Modifier.align(BiasAlignment(played * 2 - 1, 0f)).size(16.dp).background(TvColors.Focus, CircleShape))
         }

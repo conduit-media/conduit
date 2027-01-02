@@ -462,6 +462,7 @@ impl SettingsPage {
             thumb: 16.,
             color: theme::amber_400(),
             buffered: 0.,
+            marks: Vec::new(),
             ring: true,
         };
         let slider = slider(dragging, fraction, look, move |fraction, done, cx| {

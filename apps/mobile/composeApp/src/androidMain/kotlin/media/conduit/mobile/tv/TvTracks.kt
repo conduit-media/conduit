@@ -25,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,8 +41,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import media.conduit.mobile.LocalInitialFocus
+import media.conduit.mobile.PlayerChapter
 import media.conduit.mobile.PlayerTrack
 import media.conduit.mobile.firstPlayable
+import media.conduit.mobile.indexAt
 import media.conduit.mobile.initialFocus
 import media.conduit.mobile.requestFocusWhenReady
 import media.conduit.mobile.subtitleLanguages
@@ -72,6 +75,25 @@ internal fun BoxScope.TvAudioDrawer(tracks: List<PlayerTrack>, onDismiss: () -> 
     TvDrawerTitle("Audio")
     if (tracks.isEmpty()) Text("Loading audio tracks…", color = TvColors.Muted, modifier = Modifier.padding(8.dp))
     TvTrackList(tracks) { track -> track.onSelect(); onDismiss() }
+}
+
+/** Starts on the current chapter. Select jumps to one. */
+@Composable
+internal fun BoxScope.TvChapterDrawer(chapters: List<PlayerChapter>, positionMs: Long, onSeek: (Long) -> Unit, onDismiss: () -> Unit) {
+    val current = chapters.indexAt(positionMs)
+    val start = remember { FocusRequester() }
+    val drawer = remember { FocusRequester() }
+    LaunchedEffect(Unit) { if (!start.requestFocusWhenReady()) drawer.requestFocus() }
+    CompositionLocalProvider(LocalInitialFocus provides start) {
+        TvDrawer(Modifier.focusRequester(drawer).tvFocusTrap()) {
+            TvDrawerTitle("Chapters")
+            TvTrackList(
+                chapters.mapIndexed { index, chapter ->
+                    PlayerTrack("$index", "", "", chapter.title, formatTvTime(chapter.startMs), selected = index == current) { onSeek(chapter.startMs) }
+                },
+            ) { chapter -> chapter.onSelect(); onDismiss() }
+        }
+    }
 }
 
 /** Languages across the top, that language's subtitles below, and [style] on its own page. */

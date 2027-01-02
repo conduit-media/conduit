@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Theaters
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Info
@@ -196,9 +197,11 @@ actual fun NativePlayer(
     var playbackSpeed by remember(bridge, loadId) { mutableFloatStateOf(1f) }
     var resizeMode by remember(bridge, loadId) { mutableIntStateOf(0) }
     var showRemainingTime by remember(bridge, loadId) { mutableStateOf(false) }
+    var chapters by remember(bridge, loadId) { mutableStateOf<List<PlayerChapter>>(emptyList()) }
+    var chaptersOpen by remember(bridge, loadId) { mutableStateOf(false) }
     var trackPanel by remember(bridge, loadId) { mutableStateOf<Int?>(null) }
     var syncByEarOpen by remember(bridge, loadId) { mutableStateOf(false) }
-    LaunchedEffect(trackPanel) { onOverlayVisibilityChanged(trackPanel != null) }
+    LaunchedEffect(trackPanel, chaptersOpen) { onOverlayVisibilityChanged(trackPanel != null || chaptersOpen) }
     var speedMenuOpen by remember(bridge, loadId) { mutableStateOf(false) }
     var playbackReady by remember(bridge, loadId) { mutableStateOf(false) }
     var audioTracks by remember(bridge, loadId) { mutableStateOf<List<IosTrack>>(emptyList()) }
@@ -350,6 +353,7 @@ actual fun NativePlayer(
                 videoWidth = bridge.getVideoWidth(),
                 videoHeight = bridge.getVideoHeight(),
                 streamDetails = if (readStreamDetails && !bridge.getIsLoading()) bridge.streamDetails() else null,
+                chapters = if (live || bridge.getIsLoading()) emptyList() else parseMpvChapters(bridge.getChaptersJson()),
                 ended = bridge.getIsEnded(),
                 error = bridge.getErrorMessage().ifBlank { null },
                 engine = NativePlaybackEngine.MPVKit,
@@ -369,6 +373,7 @@ actual fun NativePlayer(
             }
             if (!dragging) positionMs = next.positionMs
             durationMs = next.durationMs
+            chapters = next.chapters
             bufferedPositionMs = next.bufferedPositionMs
             playbackReady = playbackReady || (
                 !next.loading &&
@@ -413,7 +418,7 @@ actual fun NativePlayer(
         controlsVisible = presentation != PlaybackPresentation.Mini
     }
 
-    val playerPanelOpen = LocalAppPlayerPanelOpen.current || trackPanel != null
+    val playerPanelOpen = LocalAppPlayerPanelOpen.current || trackPanel != null || chaptersOpen
     LaunchedEffect(controlsVisible, playing, playerPanelOpen, speedMenuOpen, optionsExpanded, compactControls && dragging, presentation, screenReader) {
         if (!playerPanelOpen && !screenReader && presentation == PlaybackPresentation.FullScreen && controlsVisible && playing && !speedMenuOpen && !optionsExpanded && (!compactControls || !dragging)) {
             delay(4_000)
@@ -556,6 +561,8 @@ actual fun NativePlayer(
                         compact = compactControls,
                         bufferedPositionMs = bufferedPositionMs,
                         enabled = !compactControls || transportEnabled,
+                        chapters = chapters,
+                        seeking = dragging,
                         value = (if (dragging) draggedPosition else positionMs).toFloat(),
                         onValueChange = {
                             dragging = true
@@ -686,6 +693,13 @@ actual fun NativePlayer(
                         val episodes: PlayerOption = {
                             IosPlayerBottomAction(if (compactControls) Icons.Rounded.VideoLibrary else Icons.Rounded.PlaylistPlay, "Episodes", showLabel, onClick = onEpisodes)
                         }
+                        val chapterList: PlayerOption = {
+                            IosPlayerBottomAction(Icons.Rounded.Theaters, "Chapters", showLabel) {
+                                chaptersOpen = true
+                                controlsVisible = true
+                            }
+                        }
+                        val hasChapters = chapters.isNotEmpty() && transportEnabled
                         val actions = buildList {
                             if (compactControls) {
                                 add(subtitlesOption)
@@ -713,6 +727,7 @@ actual fun NativePlayer(
                             onExpandedChange = { optionsExpanded = it },
                             time = { if (live) IosPlayerTimePill("● Live") else CompactPlayerTime(elapsed, end, showRemainingTime, toggleTime) },
                             actions = actions,
+                            hidden = if (hasChapters) listOf(chapterList) else emptyList(),
                         )
                     }
                 }
@@ -763,6 +778,11 @@ actual fun NativePlayer(
                     )
                 }
             }
+        }
+
+        if (chaptersOpen) {
+            val dismiss = { chaptersOpen = false }
+            PlayerPanel("Chapters", dismiss) { PlayerChapterSheet(chapters, positionMs, seekTo, dismiss) }
         }
 
         if (syncByEarOpen && !playerPanelOpen) {
@@ -913,18 +933,6 @@ private fun iosSubtitleLanguageKey(language: String, label: String): String =
 /** Language a stored preference asks for on this device; blank when it names none. */
 private fun iosPreferredLanguageCode(preference: String): String =
     preferredLanguageCode(preference, NSLocale.currentLocale.languageCode).orEmpty()
-
-private fun formatPlayerTime(milliseconds: Long): String {
-    val totalSeconds = (milliseconds / 1_000).coerceAtLeast(0)
-    val hours = totalSeconds / 3_600
-    val minutes = (totalSeconds % 3_600) / 60
-    val seconds = totalSeconds % 60
-    return if (hours > 0) {
-        "$hours:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}"
-    } else {
-        "$minutes:${seconds.toString().padStart(2, '0')}"
-    }
-}
 
 private fun IosPlayerBridge.streamDetails(): PlaybackStreamDetails {
     val audio = readAudioTracks().firstOrNull(IosTrack::selected)
