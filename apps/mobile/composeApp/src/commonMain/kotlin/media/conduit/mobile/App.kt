@@ -1176,6 +1176,9 @@ private fun AppShell(
         selectedMediaOpenMode = MediaOpenMode.Details
     }
     val latestPreferences by rememberUpdatedState(preferences)
+    val latestDestination by rememberUpdatedState(state.destination)
+    // The page and title that linked to Downloads, for Back. Null when it was opened from Library.
+    var downloadsOrigin by remember(activeProfile?.id) { mutableStateOf<Triple<AppDestination, CatalogItem, String?>?>(null) }
     val profileDownloads = remember(downloads, activeProfile?.id, account.session.token, ageLimit) {
         if (downloads == null || activeProfile == null) return@remember null
         ProfileDownloads(
@@ -1185,11 +1188,18 @@ private fun AppShell(
             preferences = { latestPreferences },
             openScreen = {
                 // The list of sources links here too, and its screen covers every page.
+                if (latestDestination != AppDestination.Downloads) {
+                    downloadsOrigin = selectedMedia?.let { Triple(latestDestination, it, selectedVideoId) }
+                }
                 selectedMedia = null
                 selectedMediaReturnsToOrigin = false
                 selectedMediaOpenMode = MediaOpenMode.Details
-                browseQuery = ""
                 dispatch(AppAction.Navigate(AppDestination.Downloads))
+            },
+            closeScreen = {
+                val origin = downloadsOrigin
+                origin?.let { (_, item, videoId) -> selectMedia(item, videoId) }
+                dispatch(AppAction.Navigate(origin?.first ?: AppDestination.Library))
             },
         )
     }
@@ -1904,6 +1914,7 @@ private fun DestinationContent(
             onProfileDataChanged()
         }
     }
+    val profileDownloads = LocalDownloads.current
     val title = screens.current.title
     // The page being left stays below the new screen until that covers it, or above while it slides away.
     val lastPage = screens.last?.takeIf { it.title == null }?.page
@@ -1945,7 +1956,7 @@ private fun DestinationContent(
                     snapshot = profileSync.snapshot, api = api, onMutation = onProfileMutation,
                     onOpenHistory = onOpenHistoryFromLibrary,
                     onOpenCalendar = { dispatch(AppAction.Navigate(AppDestination.Calendar)) },
-                    onOpenDownloads = { dispatch(AppAction.Navigate(AppDestination.Downloads)) },
+                    onOpenDownloads = { profileDownloads?.openScreen() },
                     onSelect = { onSelectMedia(it, null) }, onSelectVideo = onSelectLibraryEntry,
                     gridState = libraryGridState, modifier = tabModifier,
                     syncState = profileSync, onRetry = onProfileDataChanged,
@@ -1964,8 +1975,6 @@ private fun DestinationContent(
                 )
                 AppDestination.Downloads -> DownloadsScreen(
                     active = active,
-                    onBack = { dispatch(AppAction.Navigate(AppDestination.Library)) },
-                    onBackCancelled = { dispatch(AppAction.Navigate(AppDestination.Downloads)) },
                     onOpenTitle = { onSelectMedia(CatalogItem(it.mediaId, it.mediaType, it.name, poster = it.poster), it.videoId) },
                     modifier = tabModifier,
                 )

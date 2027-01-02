@@ -39,6 +39,7 @@ class ScreenMotionTest {
     fun aTitleFadesToWhatIsNotBelowIt() {
         assertMotion(ScreenMotion.Fade, home.copy(title = title()), home.copy(title = title("tt2")))
         assertMotion(ScreenMotion.Fade, home.copy(title = title()), AppScreen(AppDestination.Search))
+        assertMotion(ScreenMotion.Fade, AppScreen(AppDestination.Downloads), home.copy(title = title()))
     }
 
     @Test

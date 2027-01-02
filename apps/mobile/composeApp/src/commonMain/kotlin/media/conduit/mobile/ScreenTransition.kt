@@ -67,8 +67,8 @@ internal data class AppScreen(
 internal fun appScreenMotion(from: AppScreen, to: AppScreen): ScreenMotion = when {
     to.title != null -> when {
         from.title == to.title -> ScreenMotion.None
-        // Every other mode starts playback, which is not a step deeper into the app.
-        from.title == null && to.title.openMode == MediaOpenMode.Details -> ScreenMotion.Push
+        // Every other mode starts playback, which is not a step deeper into the app. Nor is Back from Downloads to a title.
+        from.title == null && from.page == to.page && to.title.openMode == MediaOpenMode.Details -> ScreenMotion.Push
         else -> ScreenMotion.Fade
     }
     from.title != null -> if (from.page == to.page) ScreenMotion.Pop else ScreenMotion.Fade
