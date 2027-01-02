@@ -116,6 +116,7 @@ export interface Stream {
     filename?: string
     videoSize?: number
   }
+  subtitles?: Subtitle[]
 }
 
 export interface Subtitle {
@@ -126,6 +127,8 @@ export interface Subtitle {
   languageCode?: string
   locale?: string
   label?: string
+  /** A copy of what is inside the video, from a media server. */
+  embedded?: boolean
 }
 
 export async function loadCatalog(

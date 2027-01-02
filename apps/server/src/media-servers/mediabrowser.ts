@@ -11,6 +11,7 @@ import {
   send,
   sendJson,
   SERVER_NAMES,
+  subtitleLabel,
   withQuery,
   type Fetch,
   type MediaServer,
@@ -81,6 +82,9 @@ interface Item {
       IsTextSubtitleStream?: boolean
       Language?: string
       DisplayTitle?: string
+      Title?: string
+      IsForced?: boolean
+      IsHearingImpaired?: boolean
     }>
   }>
 }
@@ -276,9 +280,8 @@ export function createMediaBrowser(
               .filter(Boolean)
               .join(" "),
           ].filter((detail): detail is string => Boolean(detail)),
-          // Players read the subtitles inside the file themselves.
           subtitles: streams
-            .filter((stream) => stream.Type === "Subtitle" && stream.IsExternal)
+            .filter((stream) => stream.Type === "Subtitle")
             .filter((stream) => stream.IsTextSubtitleStream !== false)
             .map((stream) => {
               const format = ["ass", "ssa", "vtt"].includes(stream.Codec ?? "") ? stream.Codec : "srt"
@@ -288,7 +291,8 @@ export function createMediaBrowser(
                   `${path}/${encodeURIComponent(source.Id)}/Subtitles/${stream.Index}/0/Stream.${format}`,
                 ),
                 language: stream.Language,
-                label: stream.DisplayTitle,
+                label: subtitleLabel(stream.Title, stream.IsForced, stream.IsHearingImpaired),
+                embedded: !stream.IsExternal,
               }
             }),
         }

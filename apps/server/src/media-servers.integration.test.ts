@@ -221,8 +221,9 @@ describe("media servers", () => {
     expect((await resource("stream/series/tt1748166:1:9.json")).json().streams).toEqual([])
     expect((await resource(`stream/movie/${own}11.json`)).json().streams).toHaveLength(1)
     expect((await resource("subtitles/movie/tt1727587.json")).json().subtitles).toMatchObject([
-      { lang: "eng", label: "English (SRT External)" },
+      { lang: "eng", label: "Forced" },
     ])
+    expect((await resource("stream/movie/tt1727587.json")).json().streams[0].subtitles).toHaveLength(1)
     expect((await resource(`meta/movie/${own}11.json`)).json().meta.name).toBe("Café Holiday")
     expect((await resource(`meta/movie/${own}999.json`)).statusCode).toBe(404)
 
@@ -488,6 +489,7 @@ describe("media servers", () => {
             { Type: "Audio", Index: 1, Codec: "eac3", Channels: 6 },
             { Type: "Subtitle", Index: 2, IsTextSubtitleStream: true, Language: "eng", DisplayTitle: 'The "best"' },
             { Type: "Subtitle", Index: 3, IsTextSubtitleStream: false, Language: "eng" },
+            { Type: "Subtitle", Index: 4, IsExternal: true, Language: "fre", IsHearingImpaired: true },
           ],
         },
       ],
@@ -536,6 +538,18 @@ describe("media servers", () => {
       expect(streams.map(({ name }: { name: string }) => name)).toEqual(
         ["1080p", "Auto", "720p", "480p", "360p", "240p"].map((quality) => `Jellyfin ${quality}`),
       )
+      const languages = async (agent: string) => {
+        const { pathname } = new URL((await addons()).at(-1)!.manifestUrl)
+        const url = pathname.replace("manifest.json", "stream/movie/tt1727587.json")
+        const { streams } = (await app.inject({ url, headers: { "user-agent": agent } })).json()
+        return streams
+          .slice(0, 2)
+          .map(({ subtitles }: { subtitles: Array<{ lang: string }> }) => subtitles.map(({ lang }) => lang))
+      }
+      // Only browsers miss what is inside the file, and Jellyfin's playlist has it.
+      expect(await languages("libmpv")).toEqual([["fre"], ["fre"]])
+      expect(await languages("Mozilla/5.0")).toEqual([["eng", "fre"], ["fre"]])
+      expect(streams[0].subtitles).toMatchObject([{ lang: "fre", label: "SDH" }])
       // Another group each, so that the next episode keeps the choice.
       const groups = JSON.stringify(streams).match(/"bingeGroup":"[^"]+"/g)
       expect(new Set(groups).size).toBe(6)
@@ -575,6 +589,9 @@ describe("media servers", () => {
       expect(views.map(({ emby }) => emby)).toContain("secret-token")
       // Without this, Emby does not say when something was played.
       await expect.poll(() => seen.map(({ fields }) => fields)).toContain("UserDataLastPlayedDate")
+      // Emby's playlist leaves them out, so every player gets them.
+      film.MediaSources[0]!.SupportsTranscoding = true
+      expect(await languages("libmpv")).toEqual([["fre"], ["eng", "fre"]])
       expect(JSON.stringify(warn.mock.calls)).not.toContain("secret-token")
     } finally {
       await new Promise((resolve) => server.close(resolve))

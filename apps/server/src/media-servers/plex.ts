@@ -9,6 +9,7 @@ import {
   RECENT_SIZE,
   send,
   sendJson,
+  subtitleLabel,
   withQuery,
   type Fetch,
   type MediaServer,
@@ -63,7 +64,9 @@ interface Metadata {
         key?: string
         codec?: string
         languageCode?: string
-        displayTitle?: string
+        title?: string
+        forced?: boolean
+        hearingImpaired?: boolean
         colorTrc?: string
         DOVIPresent?: boolean
       }>
@@ -321,14 +324,15 @@ export function createPlex(
               video?.DOVIPresent ? "Dolby Vision" : video?.colorTrc === "smpte2084" ? "HDR10" : undefined,
               [media.audioCodec?.toUpperCase(), channels(media.audioChannels)].filter(Boolean).join(" "),
             ].filter((detail): detail is string => Boolean(detail)),
-            // Only subtitles in files of their own have a key. Players read the others themselves.
+            // Plex only hands out subtitles in files of their own, which have a key.
             subtitles: streams
               .filter((stream) => stream.streamType === 3 && stream.key)
               .map((stream) => ({
                 id: `${part.id}-${stream.id}`,
                 url: fileUrl(stream.key!),
                 language: stream.languageCode,
-                label: stream.displayTitle,
+                label: subtitleLabel(stream.title, stream.forced, stream.hearingImpaired),
+                embedded: false,
               })),
           }
         }),

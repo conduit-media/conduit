@@ -89,6 +89,8 @@ export interface ResourceContext {
   artwork: (itemId: string) => string
   /** The address of a playlist with lower qualities. */
   playlist: (itemId: string, sourceId: string) => string
+  /** Browsers do not show the subtitles inside a video file. */
+  browser: boolean
 }
 
 /** Answers an add-on request, or undefined when there is no such resource. */
@@ -116,7 +118,7 @@ export async function addonResource(
       const sources = await sourcesFor(context, type, id)
       return {
         streams: sources.flatMap(({ item, ...source }) => [
-          stream(context.server, source),
+          stream(context.server, source, context.browser),
           ...(source.converted
             ? convertedStreams(
                 context.server,
@@ -131,12 +133,7 @@ export async function addonResource(
     case "subtitles": {
       const sources = await sourcesFor(context, type, id)
       return {
-        subtitles: sources.flatMap((source) =>
-          source.subtitles.map(({ language, ...subtitle }) => ({
-            ...subtitle,
-            lang: language ?? "und",
-          })),
-        ),
+        subtitles: sources.flatMap((source) => subtitlesOf(source, false)),
       }
     }
   }
@@ -229,12 +226,27 @@ function plain(text: string) {
     .trim()
 }
 
-function stream(server: AddonServer, source: ServerSource) {
+/** The embedded ones only for a player that cannot find them in the video. */
+function subtitlesOf({ subtitles }: ServerSource, withEmbedded: boolean) {
+  return subtitles
+    .filter(({ embedded }) => withEmbedded || !embedded)
+    .map(({ id, url, language, label, embedded }) => ({
+      id,
+      url,
+      lang: language ?? "und",
+      label,
+      // Lets a browser that does find them in the video skip these.
+      ...(embedded && { embedded }),
+    }))
+}
+
+function stream(server: AddonServer, source: ServerSource, browser: boolean) {
   const facts = ["Full quality", ...source.details, source.size && fileSize(source.size)].filter(Boolean)
   return {
     name: [SERVER_NAMES[server.kind], label(resolution(source))].filter(Boolean).join(" "),
     description: [facts.join(" · "), source.filename].filter(Boolean).join("\n"),
     url: source.url,
+    subtitles: subtitlesOf(source, browser),
     behaviorHints: {
       // Keeps the next episode on this server.
       bingeGroup: ownIdPrefix(server).slice(0, -1),
@@ -250,6 +262,8 @@ function convertedStreams(server: AddonServer, source: ServerSource, url: string
     name: `${SERVER_NAMES[server.kind]} ${quality}`,
     description: [description, source.filename].filter(Boolean).join("\n"),
     url: address,
+    // Jellyfin's playlist has the embedded ones. Emby leaves them out.
+    subtitles: subtitlesOf(source, server.kind === "emby"),
     // Of its own, so that the next episode keeps the choice.
     behaviorHints: { bingeGroup: ownIdPrefix(server) + quality.toLowerCase() },
   })

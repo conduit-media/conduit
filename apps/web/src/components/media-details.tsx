@@ -1165,6 +1165,8 @@ export function MediaDetails({
           videoId={activeVideoId!}
           profileId={profileId}
           playbackSource={playbackSourceForStream(playing)}
+          sourceSubtitles={playing.subtitles}
+          sourceName={playing.addonName}
           progressMetadata={{
             mediaType: item.type,
             mediaId: item.id,

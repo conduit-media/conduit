@@ -6,7 +6,7 @@ import Foundation
 import Libmpv
 import UIKit
 
-fileprivate struct ConduitSubtitle {
+struct ConduitSubtitle {
     let url: String
     let language: String
     let name: String?
@@ -20,6 +20,44 @@ private struct ConduitPendingLoad {
     let hardwareDecoding: Bool
     let headers: [String: String]
     let subtitles: [ConduitSubtitle]
+}
+
+/// Subtitles in files of their own. The menu lists them at once, but each is only downloaded when it is
+/// picked, because add-ons can offer hundreds and every download takes about a second.
+struct ExternalSubtitles {
+    var all: [ConduitSubtitle]
+    /// Not worth choosing automatically, but a viewer can still try them again.
+    private(set) var failed = Set<String>()
+    private var downloading = Set<String>()
+    /// The one to show once it is downloaded.
+    private(set) var requested: String?
+
+    init(all: [ConduitSubtitle] = []) { self.all = all }
+
+    /// Those mpv has not loaded yet. Their ids are below -1, which turns subtitles off.
+    func waiting(loaded: Set<String>) -> [(id: Int, subtitle: ConduitSubtitle)] {
+        all.enumerated()
+            .filter { !loaded.contains($0.element.url) }
+            .map { (id: -2 - $0.offset, subtitle: $0.element) }
+    }
+
+    /// Returns whether the download still has to start.
+    mutating func request(_ url: String) -> Bool {
+        requested = url
+        failed.remove(url)
+        return downloading.insert(url).inserted
+    }
+
+    mutating func cancelRequest() { requested = nil }
+
+    /// Returns whether the download is still the one to show.
+    mutating func finish(_ url: String, succeeded: Bool) -> Bool {
+        downloading.remove(url)
+        if !succeeded { failed.insert(url) }
+        guard requested == url else { return false }
+        requested = nil
+        return true
+    }
 }
 
 fileprivate struct ConduitTrack {
@@ -490,7 +528,8 @@ final class ConduitMPVPlayerViewController: UIViewController {
     private let eventQueue = DispatchQueue(label: "media.conduit.mpv-events", qos: .userInitiated)
     private let playbackStateQueue = DispatchQueue(label: "media.conduit.mpv-state", qos: .userInitiated)
     private let playbackStateRefreshLock = NSLock()
-    private let subtitleQueue = DispatchQueue(label: "media.conduit.mpv-subtitles", qos: .utility)
+    /// Concurrent, so that a host that does not answer cannot hold up the next pick.
+    private let subtitleQueue = DispatchQueue(label: "media.conduit.mpv-subtitles", qos: .utility, attributes: .concurrent)
     private let subtitleLock = NSLock()
     private let errorLock = NSLock()
     fileprivate let pictureInPictureClock = ConduitPipPlaybackClock()
@@ -516,7 +555,6 @@ final class ConduitMPVPlayerViewController: UIViewController {
     private var subtitleDelayMs: Int64 = 0
     private var subtitleLookupResolved = false
     private var manualSubtitleSelection = false
-    private var activeExternalSubtitleLoads = 0
     private var subtitleSizePercent = 100
     private var subtitleOffsetPercent = 0
     private var subtitleControlsClearance: CGFloat = 0
@@ -551,8 +589,7 @@ final class ConduitMPVPlayerViewController: UIViewController {
     private var recentErrors: [String] = []
     private var playbackError: String?
     private var waitingForInitialVideoFrame = false
-    private var pendingExternalSubtitles: [ConduitSubtitle] = []
-    private var loadedExternalSubtitleURLs = Set<String>()
+    private var externalSubtitles = ExternalSubtitles()
     private var subtitleLoadGeneration = 0
     private var loadStartedAtUptime: TimeInterval = 0
     /// When the current load first reported configured video output.
@@ -882,10 +919,8 @@ final class ConduitMPVPlayerViewController: UIViewController {
     fileprivate func updateExternalSubtitles(_ subtitles: [ConduitSubtitle]) {
         runOnMain { [weak self] in
             guard let self, self.mpv != nil else { return }
-            self.pendingExternalSubtitles = subtitles
-            if self.hasLoadedFile && !self.waitingForInitialVideoFrame {
-                self.loadPendingExternalSubtitles()
-            }
+            self.externalSubtitles.all = subtitles
+            self.refreshTracks()
         }
     }
 
@@ -1107,11 +1142,14 @@ final class ConduitMPVPlayerViewController: UIViewController {
             self.manualSubtitleSelection = true
             self.preferredSubtitleApplied = true
             self.setStringProperty("secondary-sid", "no")
+            self.externalSubtitles.cancelRequest()
             if trackId < 0 {
                 self.setStringProperty("sid", "no")
+                if let track = self.subtitleTracks.first(where: { $0.id == trackId }) {
+                    self.loadExternalSubtitle(track)
+                }
             } else {
-                var id = Int64(trackId)
-                checkError(mpv_set_property(self.mpv, "sid", MPV_FORMAT_INT64, &id))
+                self.setSubtitleTrack(trackId)
             }
             self.refreshTracks()
         }
@@ -1249,7 +1287,7 @@ final class ConduitMPVPlayerViewController: UIViewController {
 #if DEBUG
                 print(String(format: "[Conduit MPV][startup] first video frame in %.2fs", elapsed))
 #endif
-                loadPendingExternalSubtitles()
+                refreshTracks()
                 scheduleVideoOutputWatchdog()
                 pictureInPicture?.schedulePrewarm()
             }
@@ -1379,8 +1417,7 @@ final class ConduitMPVPlayerViewController: UIViewController {
         destroyStarted = true
         emitDiagnostic(level: "info", category: "ios/player", message: "destroy")
         debugLog(
-            "destroy player id=\(ObjectIdentifier(self)) subtitleGeneration=\(subtitleLoadGeneration) " +
-            "pendingSubtitles=\(pendingExternalSubtitles.count)"
+            "destroy player id=\(ObjectIdentifier(self)) subtitleGeneration=\(subtitleLoadGeneration)"
         )
 
         lifecycleObservers.forEach(NotificationCenter.default.removeObserver)
@@ -1410,7 +1447,7 @@ final class ConduitMPVPlayerViewController: UIViewController {
             // teardown off the main thread so leaving the player can update
             // the UI immediately.
             DispatchQueue.global(qos: .userInitiated).async { [self] in
-                subtitleQueue.sync {}
+                subtitleQueue.sync(flags: .barrier) {}
                 eventQueue.sync {}
                 playbackStateQueue.sync {}
                 mpv_terminate_destroy(context)
@@ -1934,15 +1971,13 @@ final class ConduitMPVPlayerViewController: UIViewController {
         isPlayerLoading = true
         isPlayerEnded = false
         waitingForInitialVideoFrame = true
-        loadedExternalSubtitleURLs.removeAll(keepingCapacity: true)
         preferredSubtitleApplied = false
         preferredAudioApplied = false
         manualSubtitleSelection = false
-        activeExternalSubtitleLoads = 0
         setStringProperty("sid", "no")
         setStringProperty("secondary-sid", "no")
-        pendingExternalSubtitles = request.subtitles
-        invalidateExternalSubtitleLoads(clearPending: false)
+        externalSubtitles = ExternalSubtitles(all: request.subtitles)
+        invalidateExternalSubtitleLoads()
         loadStartedAtUptime = ProcessInfo.processInfo.systemUptime
         initialVideoOutputUptime = nil
 #if DEBUG
@@ -1987,51 +2022,47 @@ final class ConduitMPVPlayerViewController: UIViewController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: work)
     }
 
-    private func addSubtitle(_ subtitle: ConduitSubtitle) {
-        guard mpv != nil else { return }
-        command(
-            "sub-add",
-            args: [subtitle.url, "auto", subtitle.name ?? subtitle.language, subtitle.language],
-            checkForErrors: false
-        )
-    }
-
-    /// External subtitle URLs can take seconds each to open. Loading them only
-    /// after video startup keeps them off the first-frame path and off the UI thread.
-    private func loadPendingExternalSubtitles() {
-        let subtitles = pendingExternalSubtitles.filter {
-            !loadedExternalSubtitleURLs.contains($0.url)
-        }
-        pendingExternalSubtitles.removeAll(keepingCapacity: true)
-        guard !subtitles.isEmpty else { return }
-        loadedExternalSubtitleURLs.formUnion(subtitles.map(\.url))
-        activeExternalSubtitleLoads += 1
-
+    /// Downloads a separate subtitle file and then shows it, unless something else was picked by then.
+    private func loadExternalSubtitle(_ track: ConduitTrack) {
+        let url = track.externalFilename
+        guard externalSubtitles.request(url) else { return }
         subtitleLock.lock()
         let generation = subtitleLoadGeneration
         subtitleLock.unlock()
         subtitleQueue.async { [weak self] in
             guard let self else { return }
-            for subtitle in subtitles {
-                self.subtitleLock.lock()
-                let isCurrentLoad = self.subtitleLoadGeneration == generation
-                self.subtitleLock.unlock()
-                guard isCurrentLoad else { return }
-                self.addSubtitle(subtitle)
-            }
+            self.subtitleLock.lock()
+            let isCurrentLoad = self.subtitleLoadGeneration == generation
+            self.subtitleLock.unlock()
+            guard isCurrentLoad else { return }
+            let added = self.command(
+                "sub-add", args: [url, "auto", track.title, track.language], checkForErrors: false
+            )
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.subtitleLoadGeneration == generation else { return }
-                self.activeExternalSubtitleLoads -= 1
+                let isWanted = self.externalSubtitles.finish(url, succeeded: added)
+                self.refreshTracks()
+                guard isWanted else { return }
+                if let loaded = self.subtitleTracks.first(where: { $0.id >= 0 && $0.externalFilename == url }) {
+                    self.setSubtitleTrack(loaded.id)
+                } else if !self.manualSubtitleSelection {
+                    // Go on with the next best one.
+                    self.preferredSubtitleApplied = false
+                }
                 self.refreshTracks()
             }
         }
     }
 
-    private func invalidateExternalSubtitleLoads(clearPending: Bool = true) {
+    private func setSubtitleTrack(_ trackId: Int) {
+        var id = Int64(trackId)
+        checkError(mpv_set_property(mpv, "sid", MPV_FORMAT_INT64, &id))
+    }
+
+    private func invalidateExternalSubtitleLoads() {
         subtitleLock.lock()
         subtitleLoadGeneration += 1
         subtitleLock.unlock()
-        if clearPending { pendingExternalSubtitles.removeAll(keepingCapacity: true) }
     }
 
     private func layoutMetalLayer() {
@@ -2368,6 +2399,26 @@ final class ConduitMPVPlayerViewController: UIViewController {
             }
         }
 
+        if hasLoadedFile {
+            let loaded = Set(subtitles.map(\.externalFilename))
+            subtitles += externalSubtitles.waiting(loaded: loaded).map { id, subtitle in
+                ConduitTrack(
+                    id: id,
+                    title: subtitle.name ?? subtitle.language,
+                    language: subtitle.language,
+                    codec: "",
+                    channels: "",
+                    channelCount: 0,
+                    sampleRate: 0,
+                    bitrate: 0,
+                    external: true,
+                    externalFilename: subtitle.url,
+                    forced: false,
+                    selected: subtitle.url == externalSubtitles.requested
+                )
+            }
+        }
+
         audioTracks = audio
         subtitleTracks = subtitles
         chaptersJson = getString("chapter-list") ?? ""
@@ -2389,7 +2440,7 @@ final class ConduitMPVPlayerViewController: UIViewController {
 
     private func applyPreferredSubtitleSelection() {
         guard mpv != nil, hasLoadedFile, !manualSubtitleSelection, !preferredSubtitleApplied else { return }
-        let candidates = subtitleTracks.map {
+        let candidates = subtitleTracks.filter { !externalSubtitles.failed.contains($0.externalFilename) }.map {
             SubtitleSelectionCandidate(
                 track: $0, language: $0.language, title: $0.title, embedded: !$0.external, forced: $0.forced
             )
@@ -2397,24 +2448,28 @@ final class ConduitMPVPlayerViewController: UIViewController {
         switch preferredSubtitle(
             candidates: candidates, primary: preferredSubtitleLanguage, secondary: secondarySubtitleLanguage,
             systemLanguage: Locale.preferredLanguages.first ?? "en", embeddedReady: true,
-            addonsReady: subtitleLookupResolved && pendingExternalSubtitles.isEmpty && activeExternalSubtitleLoads == 0,
+            addonsReady: subtitleLookupResolved,
             forcedOnly: forcedSubtitlesOnly
         ) {
         case .wait: return
         case .off:
             setStringProperty("sid", "no")
         case .select(let track):
-            if !track.selected {
-                var id = Int64(track.id)
-                checkError(mpv_set_property(mpv, "sid", MPV_FORMAT_INT64, &id))
+            if track.id < 0 {
+                // A download must not hold up the first frame, after which this runs again.
+                guard !waitingForInitialVideoFrame else { return }
+                loadExternalSubtitle(track)
+            } else if !track.selected {
+                setSubtitleTrack(track.id)
             }
         }
         setStringProperty("secondary-sid", "no")
         preferredSubtitleApplied = true
     }
 
-    private func command(_ name: String, args: [String?] = [], checkForErrors: Bool = true) {
-        guard let mpv else { return }
+    @discardableResult
+    private func command(_ name: String, args: [String?] = [], checkForErrors: Bool = true) -> Bool {
+        guard let mpv else { return false }
         var values = args
         values.insert(name, at: 0)
         values.append(nil)
@@ -2428,6 +2483,7 @@ final class ConduitMPVPlayerViewController: UIViewController {
         }
         let status = mpv_command(mpv, &cargs)
         if checkForErrors { checkError(status) }
+        return status >= 0
     }
 
     /// Reads `time-pos` now; `positionMs` only updates when playback state refreshes.

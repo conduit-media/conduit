@@ -54,7 +54,18 @@ export interface ServerSource {
   height?: number
   /** Codecs and the like, ready to show. */
   details: string[]
-  subtitles: Array<{ id: string; url: string; language?: string; label?: string }>
+  subtitles: ServerSubtitle[]
+}
+
+/** Subtitles as text, which the server takes out of the video when they are inside it. */
+export interface ServerSubtitle {
+  id: string
+  url: string
+  language?: string
+  /** What sets it apart from others in its language. */
+  label?: string
+  /** Inside the video file, where most players find it themselves. */
+  embedded: boolean
 }
 
 /** What the server remembers about one movie or episode for the connected user. */
@@ -175,6 +186,15 @@ export function withQuery(url: string, query: Record<string, string | number | u
 /** The file's name without its folders, which say how the server is set up. */
 export function fileName(path: string | undefined) {
   return path?.split(/[\\/]/).at(-1) || undefined
+}
+
+export function subtitleLabel(title?: string, forced?: boolean, hearingImpaired?: boolean) {
+  const facts = [
+    title,
+    forced && !/forced/i.test(title ?? "") && "Forced",
+    hearingImpaired && !/sdh|hearing/i.test(title ?? "") && "SDH",
+  ]
+  return facts.filter(Boolean).join(" · ") || undefined
 }
 
 export function channels(count: number | undefined) {

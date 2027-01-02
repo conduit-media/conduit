@@ -144,7 +144,7 @@ export async function startFakePlex({
                     { id: 1, streamType: 1, codec: "h264" },
                     { id: 2, streamType: 3, codec: "srt", displayTitle: "English (SRT)" },
                     ...(item.subtitles
-                      ? [{ id: 3, streamType: 3, codec: "srt", key: "/library/streams/3", languageCode: "eng", displayTitle: "English (SRT External)" }]
+                      ? [{ id: 3, streamType: 3, codec: "srt", key: "/library/streams/3", languageCode: "eng", displayTitle: "English (SRT External)", forced: true }]
                       : []),
                   ],
                 },

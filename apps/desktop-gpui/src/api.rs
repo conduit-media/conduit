@@ -624,6 +624,14 @@ pub struct Subtitle {
     pub url: String,
     #[serde(default)]
     pub lang: String,
+    /// What sets it apart from others in its language.
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+/// The ones that a source brings itself.
+pub fn source_subtitles(stream: &Stream) -> Vec<Subtitle> {
+    entries(json!({ "subtitles": stream.subtitles }), "subtitles")
 }
 
 #[derive(Clone)]

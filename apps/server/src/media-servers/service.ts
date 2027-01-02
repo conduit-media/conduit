@@ -256,7 +256,7 @@ export class MediaServers {
   }
 
   /** Answers an add-on request. The key in the address is all that grants access. */
-  async resource(accessKey: string, path: string) {
+  async resource(accessKey: string, path: string, browser = false) {
     const connection = await this.byAccessKey(accessKey)
     if (!connection) return undefined
     if (path === "manifest.json") return manifestFor(connection)
@@ -270,6 +270,7 @@ export class MediaServers {
         cache,
         artwork: (item) => this.artworkUrl(connection.id, item),
         playlist: (item, source) => this.playlistUrl(connection.id, item, source),
+        browser,
       },
       request,
     )

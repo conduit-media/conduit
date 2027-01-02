@@ -2,7 +2,7 @@
 //! right.
 
 use crate::{
-    api::{Addon, WatchProgress, Watching},
+    api::{Addon, Subtitle, WatchProgress, Watching, source_subtitles},
     cinemeta,
     discover::BrowseTarget,
     episodes::{EpisodeList, Picked, rail},
@@ -68,6 +68,8 @@ pub enum DetailsEvent {
 #[derive(Clone)]
 pub struct Playback {
     pub source: Source,
+    /// Subtitles that belong to this source.
+    pub subtitles: Vec<Subtitle>,
     pub watching: Watching,
     /// Nobody picked this source, so it may not take long to start.
     pub automatic: bool,
@@ -888,6 +890,7 @@ impl Details {
                 start: self.resume_seconds(),
                 ..Default::default()
             },
+            subtitles: source_subtitles(&candidate.stream),
             watching: Watching {
                 canonical_title_id: None,
                 media_type: self.open.item.media_type.clone(),

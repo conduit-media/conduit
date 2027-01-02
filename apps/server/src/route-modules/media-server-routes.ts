@@ -187,9 +187,10 @@ export function registerMediaServerRoutes(app: FastifyInstance, context: RouteCo
     const { key } = request.params as { key: string }
     // The router decodes the path, which would mix up "&" in a search with the one between extras.
     const path = request.url.split("?")[0]!.split("/").slice(4).join("/")
+    const browser = request.headers["user-agent"]?.startsWith("Mozilla")
     return answer(
       reply,
-      async () => (await mediaServers.resource(key, path)) ?? reply.notFound(),
+      async () => (await mediaServers.resource(key, path, browser)) ?? reply.notFound(),
     )
   })
 
