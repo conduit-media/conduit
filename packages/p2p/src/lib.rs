@@ -1,5 +1,6 @@
 mod cache;
 mod disk;
+mod download;
 mod http;
 mod source;
 mod storage;
@@ -65,6 +66,10 @@ pub struct StartRequest {
     pub cache_bytes: u64,
     #[serde(default)]
     pub connections: Connections,
+    /// Save the whole video here instead of serving it to a player. The cache directory
+    /// keeps what an earlier session downloaded and must belong to this video alone.
+    #[serde(default)]
+    pub save_to: Option<PathBuf>,
 }
 
 /// How hard to try to get a torrent.
@@ -130,6 +135,8 @@ pub enum Phase {
     Resolving,
     Ready,
     Paused,
+    /// The video is at `save_to` and the torrent is no longer shared.
+    Finished,
     Failed,
     Closed,
 }
@@ -150,10 +157,17 @@ impl Engine {
         // Only our generated session directories are reclaimed.
         let ownership = disk::own(&request.cache_directory)?;
         disk::sweep(&request.cache_directory)?;
-        let directory = tempfile::Builder::new()
-            .prefix("conduit-p2p-")
-            .tempdir_in(&request.cache_directory)?;
-        let budget = fs2::available_space(directory.path())?.saturating_sub(FREE_RESERVE);
+        let (directory, temporary) = if request.save_to.is_some() {
+            let directory = request.cache_directory.join(download::PARTIAL);
+            std::fs::create_dir_all(&directory)?;
+            (directory, None)
+        } else {
+            let temporary = tempfile::Builder::new()
+                .prefix("conduit-p2p-")
+                .tempdir_in(&request.cache_directory)?;
+            (temporary.path().to_path_buf(), Some(temporary))
+        };
+        let budget = fs2::available_space(&directory)?.saturating_sub(FREE_RESERVE);
         let status = Arc::new(Mutex::new(Status {
             disk_budget: budget,
             ..Default::default()
@@ -174,7 +188,7 @@ impl Engine {
                     runtime.block_on(run(
                         request,
                         magnet,
-                        directory.path().to_path_buf(),
+                        directory,
                         worker_status.clone(),
                         worker_cancel.clone(),
                         pause_rx,
@@ -189,11 +203,11 @@ impl Engine {
                     if state.error.is_none() {
                         state.error = Some("p2p_session_failed");
                     }
-                } else {
+                } else if !matches!(state.phase, Phase::Finished) {
                     state.phase = Phase::Closed;
                 }
                 drop(state);
-                drop(directory);
+                drop(temporary);
                 drop(ownership);
             })?;
         Ok(Self {
@@ -342,13 +356,14 @@ async fn serve(
     let rolling = {
         let mut state = state.lock().unwrap();
         let capacity = cache_bytes.min(state.disk_budget);
-        let rolling = full_size > capacity && cache::can_free(&directory);
+        let saving = request.save_to.is_some();
+        let rolling = !saving && full_size > capacity && cache::can_free(&directory);
         let required = if rolling {
             MIN_CACHE.min(cache_bytes)
         } else {
             full_size
         };
-        if required > state.disk_budget {
+        if !saving && required > state.disk_budget {
             state.error = Some("p2p_storage_limit");
             anyhow::bail!("not enough free space");
         }
@@ -366,6 +381,8 @@ async fn serve(
                     ..Default::default()
                 }),
                 sub_folder: Some("video".into()),
+                // Continues what an earlier session saved, after checking it.
+                overwrite: request.save_to.is_some(),
                 storage_factory: Some(
                     storage::SelectedFileStorage {
                         selected,
@@ -379,6 +396,19 @@ async fn serve(
         .await?
         .into_handle()
         .context("torrent not added")?;
+    if let Some(target) = &request.save_to {
+        // Checking a large unfinished video takes a while.
+        tokio::select! { _=cancel.cancelled()=>return Ok(()), result=torrent.wait_until_initialized()=>result? }
+        if download::run(session, &torrent, selected, &state, cancel, pause).await? {
+            let video = torrent.with_metadata(|metadata| {
+                let name = &metadata.file_infos[selected].relative_filename;
+                directory.join("video").join(name)
+            })?;
+            tokio::task::block_in_place(|| download::keep(&video, &directory, target))?;
+            state.lock().unwrap().phase = Phase::Finished;
+        }
+        return Ok(());
+    }
     tokio::select! { _=cancel.cancelled()=>return Ok(()), result=tokio::time::timeout(Duration::from_secs(30),torrent.wait_until_initialized())=>result?? }
     let cache = torrent.with_metadata(|metadata| {
         let file = &metadata.file_infos[selected];

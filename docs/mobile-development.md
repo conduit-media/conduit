@@ -57,8 +57,9 @@ synchronizes account and profile data but does not proxy video.
 
 On phones and tablets, **Download** on a source saves the movie or
 episode for offline viewing, with its subtitles. Downloads are listed under
-Library and Settings. Only links to a single file can be saved: torrents and segmented
-streams (HLS, DASH) are marked as such, and so are unencrypted `http://` links.
+Library and Settings. Links to a single file can be saved, and torrents in
+[builds with P2P](#optional-p2p-builds). Other sources say why they can't be: segmented
+streams (HLS, DASH), and unencrypted `http://` links.
 Live TV playlists and channels may use `http://`. Transfers continue in the background, wait
 for a connection, and pick up where they stopped when the source supports range
 requests. Files live in private app storage, are left out of backups, and belong
@@ -80,7 +81,7 @@ has to ask for `ACCESS_LOCAL_NETWORK` before it can find Cast devices.
 
 The following are deliberately outside the current mobile release scope:
 
-- downloads on Android TV, and downloading torrents or segmented streams;
+- downloads on Android TV, and downloading segmented streams;
 - casting from Android TV, and using one device to control another;
 - PiP validation across the physical-device matrix;
 - connecting Trakt, Simkl, or MDBList in the app: that is done on web or desktop,
@@ -551,6 +552,15 @@ cancellation, or turning off P2P sources stops the engine and deletes its sessio
 directory. An app that is killed leaves its directory behind. The next engine start,
 or **Clear** in the settings, sweeps those under an exclusive cache lock. Clearing never
 touches the torrent that is open.
+
+A download uses the same engine with `saveTo` (`packages/p2p/src/download.rs`). It saves
+the whole selected file in the download's own folder, so neither the cache size nor **Clear**
+affects it. It follows **Torrent connections**, and like other downloads runs on any network.
+Pausing ends the session and keeps the unfinished file, which the next session checks before
+it continues. The video is moved into place once it is complete, after the engine has left
+the swarm. A download fails, and can be tried again, when no peer sends anything for five
+minutes or P2P sources are turned off. iOS has no system service for torrents, so there they
+only continue while the app is open and no torrent is playing.
 
 For a local, owned-video integration fixture:
 

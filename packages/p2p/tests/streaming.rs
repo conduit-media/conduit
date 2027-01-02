@@ -56,6 +56,7 @@ async fn a_video_larger_than_the_cache_plays_within_it() {
         public_peers: false,
         cache_bytes: 16 * MIB as u64,
         connections: Default::default(),
+        save_to: None,
     })
     .unwrap();
     let url = stream_url(&engine).await;
@@ -147,6 +148,7 @@ async fn local_swarm_streams_ranges_before_completion_and_closes_without_leaks()
         public_peers: false,
         cache_bytes: 2 << 30,
         connections: Default::default(),
+        save_to: None,
     })
     .unwrap();
     let url = stream_url(&engine).await;
@@ -245,6 +247,7 @@ fn unresolved_metadata_can_be_cancelled_promptly() {
         public_peers: false,
         cache_bytes: 2 << 30,
         connections: Default::default(),
+        save_to: None,
     })
     .unwrap();
     let start = std::time::Instant::now();
@@ -282,6 +285,7 @@ fn cache_ownership_preserves_active_sessions_and_sweeps_orphans() {
         public_peers: false,
         cache_bytes: 2 << 30,
         connections: Default::default(),
+        save_to: None,
     };
     let mut engine = Engine::start(request.clone()).unwrap();
     assert!(!orphan.exists());
@@ -298,4 +302,97 @@ fn cache_ownership_preserves_active_sessions_and_sweeps_orphans() {
     assert_eq!(cache_used(cache.path()), 0);
     assert!(unrelated.exists());
     clear_cache(&cache.path().join("never-used")).unwrap();
+}
+
+/// A pack, paused partway and continued by a new session.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_saved_video_continues_and_leaves_only_itself() {
+    const MIB: usize = 1024 * 1024;
+    let seed_dir = tempfile::tempdir().unwrap();
+    let pack = seed_dir.path().join("pack");
+    std::fs::create_dir(&pack).unwrap();
+    let bytes = (0..6 * MIB as u32 + 1234)
+        .map(|i| (i.wrapping_mul(2654435761) >> 24) as u8)
+        .collect::<Vec<_>>();
+    std::fs::write(pack.join("a.mp4"), vec![1; MIB + 5]).unwrap();
+    std::fs::write(pack.join("b.mp4"), &bytes).unwrap();
+    std::fs::write(pack.join("c.mp4"), vec![3; 9 * MIB]).unwrap();
+    let swarm = support::swarm(
+        &pack,
+        "127.0.0.1".parse().unwrap(),
+        0,
+        NonZeroU32::new(2 * MIB as u32),
+    )
+    .await
+    .unwrap();
+    let saved = tempfile::tempdir().unwrap();
+    let target = saved.path().join("video");
+    let torrent = saved.path().join("torrent");
+    let request = |file_index| StartRequest {
+        source: Source {
+            info_hash: None,
+            magnet: Some(swarm.magnet.clone()),
+            file_index,
+            sources: vec![],
+        },
+        cache_directory: torrent.clone(),
+        public_peers: false,
+        // Ignored: a download is always whole.
+        cache_bytes: MIB as u64,
+        connections: Default::default(),
+        save_to: Some(target.clone()),
+    };
+    async fn until(engine: &Engine, done: impl Fn(&conduit_p2p::Status) -> bool) {
+        tokio::time::timeout(Duration::from_secs(40), async {
+            loop {
+                let status = engine.status();
+                if done(&status) {
+                    return;
+                }
+                assert!(!matches!(status.phase, Phase::Failed), "{:?}", status.error);
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .unwrap()
+    }
+    // The order of files in a pack is up to whoever made it.
+    let mut probe = Engine::start(request(None)).unwrap();
+    until(&probe, |status| !status.files.is_empty()).await;
+    let index = probe
+        .status()
+        .files
+        .iter()
+        .find(|file| file.name.ends_with("b.mp4"))
+        .unwrap()
+        .index;
+    tokio::task::spawn_blocking(move || probe.close())
+        .await
+        .unwrap();
+    std::fs::remove_dir_all(&torrent).unwrap();
+
+    let mut first = Engine::start(request(Some(index))).unwrap();
+    until(&first, |status| status.verified_bytes > 2 * MIB as u64).await;
+    let before = first.status().verified_bytes;
+    assert!(before < bytes.len() as u64, "stopped before the end");
+    assert!(first.status().stream_url.is_none());
+    tokio::task::spawn_blocking(move || first.close())
+        .await
+        .unwrap();
+    assert!(!target.exists(), "an unfinished video is not in place");
+
+    let mut second = Engine::start(request(Some(index))).unwrap();
+    until(&second, |status| status.file_index.is_some()).await;
+    assert!(
+        second.status().verified_bytes >= before,
+        "starts where it stopped"
+    );
+    until(&second, |status| matches!(status.phase, Phase::Finished)).await;
+    assert!(std::fs::read(&target).unwrap() == bytes);
+    assert!(!torrent.join("partial").exists());
+    tokio::task::spawn_blocking(move || second.close())
+        .await
+        .unwrap();
+    swarm.server.abort();
+    swarm.seed.stop().await;
 }

@@ -2010,8 +2010,7 @@ internal fun MediaDetailsScreen(
         playbackReloadKey,
     ) {
         val sourceStream = selectedStream ?: return@LaunchedEffect
-        val torrent = sourceStream.url?.startsWith("magnet:", ignoreCase = true) == true ||
-            (sourceStream.infoHash != null && !media.conduit.mobile.account.isPlayableStream(sourceStream.copy(infoHash = null)))
+        val torrent = sourceStream.isTorrent
         if (playbackAttemptId != null && !playbackSession.isCurrentAttempt(playbackAttemptId)) return@LaunchedEffect
         val identity = requestIdentity ?: return@LaunchedEffect
         val callbacks = sessionCallbacks ?: return@LaunchedEffect
@@ -3630,7 +3629,8 @@ private fun StreamSourceCard(
     modifier: Modifier = Modifier,
     detailMaxLines: Int = 1,
     onDownload: ((StreamSource) -> Unit)? = null,
-    cannotDownload: Boolean = false,
+    /** Why this source can't be saved. */
+    downloadObstacle: String? = null,
     /** The download made from this source. */
     saved: Download? = null,
     onSelect: (StreamSource) -> Unit,
@@ -3650,7 +3650,7 @@ private fun StreamSourceCard(
             verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
             // As tall as the download button, so the list stays put when a download starts and the buttons go.
-            val height = if (LocalDownloads.current != null && !cannotDownload) 32.dp else 0.dp
+            val height = if (LocalDownloads.current != null && downloadObstacle == null) 32.dp else 0.dp
             Row(Modifier.heightIn(min = height), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     copy.headline,
@@ -3664,7 +3664,7 @@ private fun StreamSourceCard(
                 if (saved != null) {
                     SourceDownloadProgress(saved, source, onDownload)
                     Spacer(Modifier.width(8.dp))
-                } else if (onDownload != null && !cannotDownload) {
+                } else if (onDownload != null && downloadObstacle == null) {
                     SourceDownloadButton(source, onDownload)
                     Spacer(Modifier.width(8.dp))
                 }
@@ -3688,7 +3688,7 @@ private fun StreamSourceCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
                     source.addonName,
@@ -3698,9 +3698,10 @@ private fun StreamSourceCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                if (cannotDownload) {
+                // A download that failed says why itself.
+                downloadObstacle?.takeIf { saved?.error == null }?.let {
                     Text(
-                        "Can't be downloaded",
+                        it,
                         color = TertiaryText,
                         style = MaterialTheme.typography.labelSmall,
                     )
@@ -4064,7 +4065,7 @@ private fun StreamSelectionScreen(
                         modifier = Modifier.padding(horizontal = 16.dp),
                         // One copy per video. A failed one can be renewed from any source.
                         onDownload = onDownload.takeIf { saved == null || saved.state == DownloadState.Failed },
-                        cannotDownload = onDownload != null && downloads?.canSave(source.stream) == false,
+                        downloadObstacle = onDownload?.let { downloads?.obstacle(source.stream) },
                         saved = saved.takeIf { source === savedSource },
                         onSelect = onSelect,
                     )
@@ -4726,7 +4727,7 @@ internal fun PlaybackSettingsScreen(platform: PlatformInfo, preferences: DeviceP
             SettingsToggle("Ask if I'm still watching", "Stop after three episodes in a row with no input", preferences.askIfStillWatching) { update(preferences.copy(askIfStillWatching = it)) }
         }
         SettingsGroup("P2P streaming") {
-            SettingsToggle("Allow P2P sources", if (p2pAvailable) "Master permission for peer-to-peer playback on this device" else "Not available in this build", preferences.p2pEnabled && p2pAvailable, enabled = p2pAvailable) { update(preferences.copy(p2pEnabled = it)) }
+            SettingsToggle("Allow P2P sources", if (p2pAvailable) "Master permission for peer-to-peer playback and downloads on this device" else "Not available in this build", preferences.p2pEnabled && p2pAvailable, enabled = p2pAvailable) { update(preferences.copy(p2pEnabled = it)) }
             if (p2pAvailable) TorrentSettings(preferences, update)
             if (!p2pAvailable) Text("This distribution does not include a P2P engine. Builds that permit P2P can expose this switch without changing the rest of the playback settings.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 12.dp))
         }

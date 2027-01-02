@@ -13,7 +13,7 @@ import platform.UIKit.UIApplicationState.UIApplicationStateActive
 import platform.UIKit.UIDevice
 import platform.UIKit.UIUserInterfaceIdiomPad
 
-private class AppleSettingsStore(private val defaults: NSUserDefaults) : SettingsStore {
+internal class AppleSettingsStore(private val defaults: NSUserDefaults) : SettingsStore {
     override fun get(key: String): String? = defaults.stringForKey(key)
     override fun put(key: String, value: String) { defaults.setObject(value, key) }
     override fun remove(key: String) { defaults.removeObjectForKey(key) }

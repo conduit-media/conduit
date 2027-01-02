@@ -15,15 +15,21 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import media.conduit.mobile.R
+import media.conduit.mobile.foundation.AndroidSettingsStore
+import media.conduit.mobile.foundation.DevicePreferencesRepository
+import media.conduit.mobile.initializeP2pPlatform
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -47,7 +53,7 @@ internal class DownloadWorker(context: Context, parameters: WorkerParameters) : 
                 downloads.transferring(setOf(next.id))
                 showInForeground()
                 coroutineScope {
-                    val transfer = launch { transfer(next.id) }
+                    val transfer = launch { if (next.torrent != null) transferTorrent(next.id) else transfer(next.id) }
                     val stopped = launch {
                         downloads.items.first { items -> items.none { it.id == next.id && it.state == DownloadState.Queued } }
                         transfer.cancel()
@@ -63,6 +69,27 @@ internal class DownloadWorker(context: Context, parameters: WorkerParameters) : 
             notifications?.cancel(NotificationId)
         }
     }
+
+    private suspend fun transferTorrent(id: String) = coroutineScope {
+        val video = files.file(id, Downloads.VideoFile)
+        // The engine only puts a complete video there, so after a restart just the extras can be missing.
+        if (video.length() == 0L) {
+            // Android may have started the app for this, without its screen and what that sets up.
+            initializeP2pPlatform(applicationContext)
+            val preferences = DevicePreferencesRepository(AndroidSettingsStore(applicationContext.getSharedPreferences("conduit_device", 0)))
+            val progress = launch {
+                downloads.savedBytes.map { it[id] ?: 0 }.distinctUntilChanged()
+                    .collect { notifications?.notify(NotificationId, notification(it, downloads.find(id)?.totalBytes)) }
+            }
+            val complete = downloads.transferTorrent(id, checkNotNull(video.parent), preferences::load)
+            progress.cancel()
+            if (!complete) return@coroutineScope
+        }
+        finish(id, video)
+    }
+
+    private suspend fun finish(id: String, video: File) =
+        downloads.finish(id, video.length(), ::fetch) { name, data -> files.file(id, name).writeBytes(data) }
 
     private suspend fun transfer(id: String) {
         val file = files.file(id, Downloads.VideoFile)
@@ -83,7 +110,7 @@ internal class DownloadWorker(context: Context, parameters: WorkerParameters) : 
                 },
             )
             when (result) {
-                TransferResult.Complete -> return downloads.finish(id, file.length(), ::fetch) { name, data -> files.file(id, name).writeBytes(data) }
+                TransferResult.Complete -> return finish(id, file)
                 is TransferResult.Failed -> return fail(id, result.message)
                 TransferResult.Interrupted -> {
                     // A connection that keeps dropping is fine while it gets further each time.

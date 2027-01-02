@@ -215,6 +215,7 @@ internal fun downloadStatus(download: Download, savedBytes: Long, transferring: 
         DownloadState.Paused -> if (download.canResume) "Paused · $amount" else "Paused · this source starts over when resumed"
         DownloadState.Queued -> when {
             !transferring -> if (idle) "Waiting for a connection" else "Waiting"
+            download.torrent != null && download.totalBytes == null -> "Finding peers"
             download.canResume || savedBytes == 0L -> amount
             else -> "$amount · can't be paused without starting over"
         }

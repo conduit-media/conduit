@@ -47,7 +47,10 @@ fn play() {
     let mut stdout = std::io::stdout().lock();
     loop {
         let status = engine.status();
-        let finished = matches!(status.phase, Phase::Failed | Phase::Closed);
+        let finished = matches!(
+            status.phase,
+            Phase::Finished | Phase::Failed | Phase::Closed
+        );
         if write_status(&mut stdout, &status).is_err() || finished {
             break;
         }

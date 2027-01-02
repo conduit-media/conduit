@@ -11,6 +11,10 @@ internal object DownloadProblem {
     const val NotAFile = "This source can't be saved as a file. Choose another source."
     const val StorageFull = "Storage is full. Free up space, then try again."
     const val StoppedResponding = "The source stopped responding. Try again, or choose another source."
+    const val TorrentsOff = "P2P sources are turned off. Allow them in Playback settings, then try again."
+    const val NoEngine = "This version of the app can't download torrents. Choose another source."
+    const val NoPeers = "Nobody is sharing this torrent right now. Try again later, or choose another source."
+    const val NoVideo = "This torrent has no video that can be saved. Choose another source."
 
     fun notEnoughStorage(missingBytes: Long) = "Not enough storage. Free up ${formatBytes(missingBytes)}, then try again."
 

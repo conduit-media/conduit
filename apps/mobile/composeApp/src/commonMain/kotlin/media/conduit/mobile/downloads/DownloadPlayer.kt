@@ -28,6 +28,8 @@ import media.conduit.mobile.account.requestHeaders
 import media.conduit.mobile.account.sourceSubtitles
 import media.conduit.mobile.displayTitle
 import media.conduit.mobile.foundation.DevicePreferences
+import media.conduit.mobile.isTorrent
+import media.conduit.mobile.p2pSource
 import media.conduit.mobile.playbackResumeDecision
 import media.conduit.mobile.playbackStartPosition
 import media.conduit.mobile.rated
@@ -105,6 +107,7 @@ internal class ProfileDownloads(
     ) {
         val languages = preferences().let { listOf(it.preferredSubtitleLanguage, it.secondarySubtitleLanguage) }
         val offered = source.stream.sourceSubtitles()
+        val torrent = if (source.stream.isTorrent) source.stream.p2pSource() else null
         val added = downloads.add(
             Download(
                 id = Uuid.random().toString(),
@@ -115,8 +118,9 @@ internal class ProfileDownloads(
                 videoId = videoId,
                 name = meta?.name ?: item.name,
                 source = playbackSourceForStream(source.addonId, source.stream),
-                url = checkNotNull(source.stream.url),
-                headers = source.stream.requestHeaders(),
+                url = source.stream.url.orEmpty(),
+                headers = if (torrent == null) source.stream.requestHeaders() else emptyMap(),
+                torrent = torrent,
                 videoTitle = video?.displayTitle,
                 season = video?.season,
                 episode = video?.episode,

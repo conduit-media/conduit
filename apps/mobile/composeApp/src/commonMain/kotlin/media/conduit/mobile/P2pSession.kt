@@ -15,6 +15,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import media.conduit.mobile.account.StreamItem
+import media.conduit.mobile.account.isPlayableStream
 
 @Serializable
 data class P2pSource(
@@ -23,6 +24,16 @@ data class P2pSource(
     val fileIndex: Int? = null,
     val sources: List<String> = emptyList(),
 )
+
+/** Whether only the torrent engine can play this. */
+internal val StreamItem.isTorrent: Boolean
+    get() = url?.startsWith("magnet:", ignoreCase = true) == true || (infoHash != null && !isPlayableStream(copy(infoHash = null)))
+
+internal fun StreamItem.p2pSource(): P2pSource {
+    val index = fileIdx?.jsonPrimitive?.intOrNull
+    require(fileIdx == null || (index != null && index >= 0)) { "Invalid torrent file index" }
+    return P2pSource(infoHash, url?.takeIf { it.startsWith("magnet:", ignoreCase = true) }, index, sources)
+}
 
 @Serializable
 data class P2pMediaFile(val index: Int, val name: String, val size: Long)
@@ -112,8 +123,7 @@ internal class P2pSessionController {
                 check(environment.appActive()) { "Open the app to start torrent playback" }
                 val id = mutex.withLock {
                     closeLocked()
-                    val index = stream.fileIdx?.jsonPrimitive?.intOrNull
-                    require(stream.fileIdx == null || (index != null && index >= 0)) { "Invalid torrent file index" }
+                    val source = stream.p2pSource()
                     val engine = checkNotNull(createP2pEngine())
                     client = engine
                     val id = "p2p-${++sequence}"
@@ -123,7 +133,7 @@ internal class P2pSessionController {
                     val response = p2pCacheLock.withLock { engine.dispatch(EngineAction.StartP2p(
                         requestId = id,
                         cacheDirectory = environment.cacheDirectory,
-                        source = P2pSource(stream.infoHash, stream.url?.takeIf { it.startsWith("magnet:", ignoreCase = true) }, index, stream.sources),
+                        source = source,
                         metered = environment.metered(),
                         cacheBytes = p2pCacheSize.bytes,
                         connections = p2pConnections.id,
