@@ -329,6 +329,21 @@ GPLv3; see [`apps/mobile/iosApp/LICENSE`](https://github.com/conduit-media/condu
 [`THIRD_PARTY_NOTICES.md`](https://github.com/conduit-media/conduit/blob/main/THIRD_PARTY_NOTICES.md) before distributing a
 release.
 
+## Playback read-ahead
+
+**Settings > Advanced settings > Network read-ahead** takes 10 to 120 seconds (on a TV,
+it is in Settings under Playback tuning).
+The player buffers until it reaches that duration or a memory limit, whichever comes first:
+
+- libmpv on Android and iOS keeps the read-ahead and the video behind the position
+  within an eighth of the device's memory. Read-ahead gets at least 64 MiB (32 MiB on
+  Android 8.0) and at most 512 MiB.
+- Media3 keeps its buffer on the Java heap, so it uses an eighth of the device's memory
+  or half of the heap, whichever is less. The app requests a large heap for this.
+  Coil's image cache keeps the size it would have with a standard heap.
+
+**Automatic** leaves each engine's own limits in place.
+
 ## Mobile authentication and storage
 
 The app stores the selected server and device preferences in platform settings.

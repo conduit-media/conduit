@@ -1,5 +1,6 @@
 package media.conduit.mobile
 
+import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
 import android.util.AttributeSet
@@ -146,7 +147,6 @@ internal class ConduitMpvView(
         // native window on Android. Copying decoded frames keeps the GPU VO
         // path intact and lets mpv fall back to software decoding quickly.
         mpv.setOptionString("hwdec", if (playbackTuning.hardwareDecoding) "auto-copy" else "no")
-        playbackTuning.mpvBufferOptions().forEach { (name, value) -> mpv.setOptionString(name, value) }
         mpv.setOptionString("hwdec-software-fallback", "yes")
         // Match the iOS subtitle treatment: centered text, slightly above the
         // bottom edge, at iOS's 54 scaled-pixel size. Media3's text size is
@@ -160,8 +160,12 @@ internal class ConduitMpvView(
         mpv.setOptionString("msg-level", "all=warn")
         mpv.setOptionString("tls-verify", "yes")
         mpv.setOptionString("tls-ca-file", "${context.filesDir.path}/cacert.pem")
-        mpv.setOptionString("demuxer-max-bytes", libmpvCacheBytes().toString())
-        mpv.setOptionString("demuxer-max-back-bytes", libmpvCacheBytes().toString())
+        val cacheBytes = libmpvCacheBytes()
+        mpv.setOptionString("demuxer-max-bytes", cacheBytes.toString())
+        mpv.setOptionString("demuxer-max-back-bytes", cacheBytes.toString())
+        // After the defaults above, so a custom read-ahead replaces them.
+        playbackTuning.mpvBufferOptions(mpvReadAheadBytes(context.deviceMemoryBytes(), backBytes = cacheBytes, minBytes = cacheBytes))
+            .forEach { (name, value) -> mpv.setOptionString(name, value) }
         mpv.setPropertyBoolean("keep-open", true)
         mpv.setPropertyBoolean("input-default-bindings", true)
         mpv.setPropertyBoolean("audio-fallback-to-null", true)
@@ -980,7 +984,10 @@ internal class ConduitMpvView(
     }
 }
 
-private fun libmpvCacheBytes(): Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) 64 * 1024 * 1024 else 32 * 1024 * 1024
+private fun libmpvCacheBytes(): Long = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) 64L * 1024 * 1024 else 32L * 1024 * 1024
+
+internal fun Context.deviceMemoryBytes(): Long =
+    ActivityManager.MemoryInfo().also(getSystemService(ActivityManager::class.java)::getMemoryInfo).totalMem
 
 private fun Double?.toMillis(): Long = this?.takeIf { it.isFinite() && it > 0.0 }?.let { (it * 1000.0).toLong() } ?: 0L
 

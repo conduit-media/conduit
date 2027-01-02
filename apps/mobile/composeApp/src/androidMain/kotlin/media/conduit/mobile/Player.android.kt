@@ -245,7 +245,7 @@ actual fun NativePlayer(
                             androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS,
                             androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
                         )
-                        .setTargetBufferBytes(64 * 1024 * 1024)
+                        .setTargetBufferBytes(media3ReadAheadBytes(Runtime.getRuntime().maxMemory(), context.deviceMemoryBytes()))
                         .setPrioritizeTimeOverSizeThresholds(false)
                         .build())
                 }
