@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -147,7 +148,16 @@ internal fun TvPicker(
     ) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(label, color = TvColors.Muted, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-            Text(value, color = if (enabled) Color.White else TvColors.Dim, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            Text(
+                value,
+                color = if (enabled) Color.White else TvColors.Dim,
+                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                // A long catalog name would leave no room for the next picker.
+                modifier = Modifier.widthIn(max = 200.dp),
+            )
         }
     }
     if (open) {
