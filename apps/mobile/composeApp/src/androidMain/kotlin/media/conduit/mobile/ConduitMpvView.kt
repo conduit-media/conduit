@@ -110,6 +110,9 @@ internal class ConduitMpvView(
     @Volatile private var pendingExternalSubtitles: List<SubtitleItem> = emptyList()
     @Volatile private var loadedExternalSubtitleKeys: Set<String> = emptySet()
     @Volatile private var externalSubtitleLoadQueued = false
+    /** The one that loads now, and those that were picked before their turn. Guarded by [nativeLock]. */
+    private var loadingExternalSubtitleKey: String? = null
+    private var pickedExternalSubtitleKeys: Set<String> = emptySet()
     @Volatile private var loadGeneration = 0L
     @Volatile private var activeLoadGeneration = 0L
     @Volatile private var lastLoadSignature: String? = null
@@ -388,9 +391,12 @@ internal class ConduitMpvView(
     }
 
     fun updateExternalSubtitles(subtitles: List<SubtitleItem>) {
+        val changed = subtitles != currentSubtitles
         currentSubtitles = subtitles
         pendingExternalSubtitles = subtitles.filter { subtitleSelectionKey(it) !in loadedExternalSubtitleKeys }
         trackCacheRefreshRequested = true
+        // An open menu lists them at once, before they are loaded.
+        if (changed) enqueueNative { trackRevision += 1 }
         if (initialVideoOutputReady) {
             enqueueNative { queueExternalSubtitlesNative(activeLoadGeneration) }
         }
@@ -514,7 +520,8 @@ internal class ConduitMpvView(
     }
 
     fun tracks(type: String): List<MpvTrack> {
-        val loadedTracks = cachedTracks[type].orEmpty()
+        // A file that was added twice is still one row.
+        val loadedTracks = cachedTracks[type].orEmpty().distinctBy { it.selectionKey ?: it.id }
         if (type != "sub") return loadedTracks
 
         val loadedKeys = loadedTracks.mapNotNull(MpvTrack::selectionKey).toSet()
@@ -606,7 +613,14 @@ internal class ConduitMpvView(
             if (trackId == null) {
                 mpv.setPropertyString("sid", "no")
             } else if (trackId < 0 && selectionKey != null) {
+                // It may have arrived since the menu was drawn, or be on its way. Then it is selected on arrival.
+                refreshTrackCacheNative()
+                val arrived = cachedTracks["sub"].orEmpty().any { it.selectionKey == selectionKey }
+                if (arrived || loadingExternalSubtitleKey == selectionKey) return@enqueueNative
+                // The others can wait.
+                pickedExternalSubtitleKeys = pickedExternalSubtitleKeys + selectionKey
                 currentSubtitles.firstOrNull { subtitleSelectionKey(it) == selectionKey }?.let { subtitle ->
+                    loadedExternalSubtitleKeys = loadedExternalSubtitleKeys + selectionKey
                     mpv.command(
                         "sub-add",
                         subtitle.url,
@@ -662,7 +676,9 @@ internal class ConduitMpvView(
         } + currentSubtitles.filter {
             externalSubtitleLoadQueued || subtitleSelectionKey(it) !in loadedExternalSubtitleKeys
         }.map { SubtitleCandidate(subtitleSelectionKey(it), it.lang, it.addonName, embedded = false) }
-        return preferredSubtitle(candidates, currentPreferredSubtitle, currentSecondarySubtitle,
+        // They load in the order that add-ons answered, which must not decide.
+        val order = currentSubtitles.map(::subtitleSelectionKey)
+        return preferredSubtitle(candidates.sortedBy { order.indexOf(it.track) }, currentPreferredSubtitle, currentSecondarySubtitle,
             java.util.Locale.getDefault().language, embeddedReady = loaded, addonsReady = subtitlesResolved,
             forcedOnly = currentForcedSubtitlesOnly)
     }
@@ -701,6 +717,8 @@ internal class ConduitMpvView(
         activeLoadGeneration = request.generation
         pendingExternalSubtitles = request.subtitles
         externalSubtitleLoadQueued = false
+        loadingExternalSubtitleKey = null
+        pickedExternalSubtitleKeys = emptySet()
         fileLoadStarted = false
         initialVideoOutputReady = false
         applyRequestHeaders(request.requestHeaders)
@@ -850,7 +868,13 @@ internal class ConduitMpvView(
         Log.d("ConduitMpv", "external subtitle load started count=${subtitles.size}")
         subtitleScope.launch {
             subtitles.forEach { subtitle ->
-                if (destroyed || generation != activeLoadGeneration) return@launch
+                val key = subtitleSelectionKey(subtitle)
+                val picked = synchronized(nativeLock) {
+                    if (destroyed || generation != activeLoadGeneration) return@launch
+                    loadingExternalSubtitleKey = key
+                    key in pickedExternalSubtitleKeys
+                }
+                if (picked) return@forEach
                 runCatching {
                     mpv.command(
                         "sub-add",
@@ -866,6 +890,7 @@ internal class ConduitMpvView(
                 if (generation == activeLoadGeneration) {
                     trackCacheRefreshRequested = true
                     externalSubtitleLoadQueued = false
+                    loadingExternalSubtitleKey = null
                     Log.d("ConduitMpv", "external subtitle load finished count=${subtitles.size}")
                     if (pendingExternalSubtitles.isNotEmpty()) {
                         queueExternalSubtitlesNative(generation)
@@ -1024,4 +1049,5 @@ private fun embeddedSubtitleSelectionKey(
     forced,
 ).joinToString("|")
 
-internal fun subtitleSelectionKey(subtitle: SubtitleItem): String = subtitle.id ?: subtitle.url
+/** Not the id, because two add-ons can use the same one. */
+internal fun subtitleSelectionKey(subtitle: SubtitleItem): String = subtitle.url

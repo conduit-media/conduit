@@ -21,6 +21,16 @@ class PlayerPanelsTest {
     }
 
     @Test
+    fun whatAnOpenMenuListsStaysInPlace() {
+        val places = mutableMapOf<String, Int>()
+        val first = listOf(track("fr", "B add-on", external = true), track("fr", "C add-on", external = true))
+        fun menu(tracks: List<PlayerTrack>) = subtitleLanguages(tracks, "en").keepPlaces(places).map { (language, rows) -> language to rows.map(PlayerTrack::name) }
+        assertEquals(listOf("fr" to listOf("B add-on", "C add-on")), menu(first))
+        val later = listOf(track("en", "A add-on", external = true), track("fr", "A add-on", external = true)) + first
+        assertEquals(listOf("fr" to listOf("B add-on", "C add-on", "A add-on"), "en" to listOf("A add-on")), menu(later))
+    }
+
+    @Test
     fun audioRowsAlwaysShowTheLanguage() {
         assertEquals("Hungarian · 5.1, AC-3", audio("Dolby Digital", "Hungarian", "ac3", 6).detail)
         val commentary = audio("English (Commentary)", "English", "mp4a.40.2", 2)

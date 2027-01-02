@@ -134,6 +134,60 @@ describe("browser subtitle selection", () => {
     await act(async () => lookup.resolve([]))
     expect(nativeTracks[0]!.mode).toBe("showing")
   })
+  it("lists what each add-on found without waiting for the others", async () => {
+    const answers = { slow: deferred<core.Subtitle[]>(), fast: deferred<core.Subtitle[]>() }
+    vi.spyOn(core, "loadSubtitles").mockImplementation((url) =>
+      url.includes("slow") ? answers.slow.promise : answers.fast.promise,
+    )
+    const providers = (["slow", "fast"] as const).map((id) => ({
+      ...addon,
+      id,
+      manifestUrl: `https://${id}.test/manifest.json`,
+      manifest: { ...addon.manifest, name: id },
+    }))
+    const fetched = vi.mocked(fetch).mockResolvedValue(new Response("WEBVTT"))
+    await render([], providers)
+    click(/^Subtitles:/)
+    const languages = () =>
+      [...host.querySelectorAll('[aria-label="Subtitle languages"] button')].map(
+        (button) => button.textContent,
+      )
+    await act(async () =>
+      answers.fast.resolve([
+        { id: "1", url: "https://fast.test/fr", lang: "fr" },
+        { id: "2", url: "https://fast.test/en", lang: "en" },
+      ]),
+    )
+    expect(languages()).toEqual(["Off", "English1", "French1"])
+    expect(fetched, "the first add-on may still have a better one").not.toHaveBeenCalled()
+    await act(async () =>
+      answers.slow.resolve([
+        // Odd entries must not cost the others.
+        null as unknown as core.Subtitle,
+        { id: "1", url: "https://slow.test/da", lang: "da" },
+        { id: "2", url: "https://slow.test/en", lang: "en" },
+      ]),
+    )
+    expect(languages(), "listed rows stay in place").toEqual(["Off", "English2", "French1", "Danish1"])
+    expect(fetched.mock.calls).toEqual([["https://slow.test/en"]])
+  })
+  it("keeps a picked subtitle when a slower add-on finds the preferred language", async () => {
+    const slow = deferred<core.Subtitle[]>()
+    vi.spyOn(core, "loadSubtitles").mockImplementation((url) =>
+      url.includes("slow")
+        ? slow.promise
+        : Promise.resolve([{ id: "1", url: "https://fast.test/fr", lang: "fr" }]),
+    )
+    const fetched = vi.mocked(fetch).mockResolvedValue(new Response("WEBVTT"))
+    await render([], [
+      { ...addon, id: "slow", manifestUrl: "https://slow.test/manifest.json" },
+      addon,
+    ])
+    click(/^Subtitles:/)
+    click("French1")
+    await act(async () => slow.resolve([{ id: "1", url: "https://slow.test/en", lang: "en" }]))
+    expect(fetched.mock.calls).toEqual([["https://fast.test/fr"]])
+  })
   it("preserves explicit Off when lookup finishes", async () => {
     const lookup = deferred<core.Subtitle[]>()
     vi.spyOn(core, "loadSubtitles").mockReturnValue(lookup.promise)
@@ -154,6 +208,19 @@ describe("browser subtitle selection", () => {
     )
     expect(nativeTracks[0]!.mode).toBe("showing")
     expect(fetch).not.toHaveBeenCalled()
+  })
+  it("lists odd results from an add-on without breaking", async () => {
+    const odd = [
+      null,
+      { id: "1", url: 7, lang: "en" },
+      { id: "2", url: "https://example.test/2.vtt", lang: 5, label: {} },
+      { id: "3", url: "https://example.test/3.vtt", lang: "da" },
+    ]
+    vi.spyOn(core, "loadSubtitles").mockResolvedValue(odd as unknown as core.Subtitle[])
+    await render([nativeTracks[0]!], [addon])
+    click(/^Subtitles:/)
+    expect(host.textContent).toContain("Danish1")
+    expect(host.textContent).toContain("Unknown")
   })
   it("discards an automatic subtitle download completed after manual Off", async () => {
     vi.spyOn(core, "loadSubtitles").mockResolvedValue([

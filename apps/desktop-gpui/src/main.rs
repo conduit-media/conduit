@@ -80,7 +80,7 @@ use crate::zoom::px;
 use add_to_collection::{AddEvent, AddToCollection};
 use addons_page::{AddonsEvent, AddonsPage};
 use anyhow::Result;
-use api::{Accounts, Addon, Api, Checkpoint, Profile, ProfileValues, Session, Watching};
+use api::{Accounts, Addon, Api, Checkpoint, Profile, ProfileValues, Session, Subtitle, Watching};
 use app_update::AppUpdate;
 use calendar::Calendar;
 use collections::Collection;
@@ -88,7 +88,7 @@ use conduit_core::{CatalogItem, media::is_playback_complete, playback::is_playab
 use continuing::ContinuePage;
 use details::{Details, DetailsEvent, Playback};
 use discover::{BrowseTarget, Discover};
-use futures::future::join_all;
+use futures::{StreamExt as _, stream::FuturesUnordered};
 use gpui::{
     App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, Focusable as _, IntoElement,
     MouseButton, PromptLevel, Render, SharedString, Task, TaskExt as _, TitlebarOptions, Window,
@@ -1363,8 +1363,8 @@ impl Conduit {
         cx.notify();
     }
 
-    /// Offers the source's own subtitles, and those from add-ons once they answer. Playback does not
-    /// wait.
+    /// Offers the source's own subtitles, and those from each add-on once it answers. Playback does
+    /// not wait.
     fn load_subtitles(&self, playback: &Playback, cx: &mut Context<Self>) {
         let (Page::Home(_, account), Some(player)) = (&self.page, &self.player) else {
             return;
@@ -1379,16 +1379,30 @@ impl Conduit {
         });
         let player = player.downgrade();
         cx.spawn(async move |_, cx| {
-            let requests = addons
+            let mut requests: FuturesUnordered<_> = addons
                 .iter()
                 .filter(|addon| addon.manifest.supports("subtitles", &media_type, &video_id))
-                .map(|addon| addon.subtitles(&media_type, &video_id));
-            let found = join_all(requests).await.into_iter();
-            for subtitle in found.flat_map(Result::unwrap_or_default) {
-                if is_playable_stream_url(Some(&subtitle.url))
-                    && !subtitles.iter().any(|known| known.url == subtitle.url)
-                {
-                    subtitles.push(subtitle);
+                .enumerate()
+                .map(async |(index, addon)| {
+                    (index + 1, addon.subtitles(&media_type, &video_id).await)
+                })
+                .collect();
+            while let Some((provider, found)) = requests.next().await {
+                for subtitle in found.unwrap_or_default() {
+                    if is_playable_stream_url(Some(&subtitle.url))
+                        && !subtitles.iter().any(|known| known.url == subtitle.url)
+                    {
+                        subtitles.push(Subtitle {
+                            provider,
+                            ..subtitle
+                        });
+                    }
+                }
+                let offer = subtitles.clone();
+                let shown =
+                    player.update(cx, |player, cx| player.offer_subtitles(offer, false, cx));
+                if shown.is_err() {
+                    return;
                 }
             }
             let _ = player.update(cx, |player, cx| player.offer_subtitles(subtitles, true, cx));

@@ -355,16 +355,14 @@ class PlaybackSessionTest {
             mediaName = "Show",
         )
         val controller = PlaybackSessionController(this)
-        controller.start(
-            request,
-            PlaybackSessionCallbacks(
-                persist = { _, _ -> },
-                playNext = {},
-                openEpisodes = {},
-                minimized = {},
-                closed = {},
-            ),
+        val noCallbacks = PlaybackSessionCallbacks(
+            persist = { _, _ -> },
+            playNext = {},
+            openEpisodes = {},
+            minimized = {},
+            closed = {},
         )
+        controller.start(request, noCallbacks)
         val sessionId = controller.state.sessionId
         val subtitle = media.conduit.mobile.account.SubtitleItem(
             id = "english",
@@ -377,9 +375,8 @@ class PlaybackSessionTest {
         assertEquals(sessionId, controller.state.sessionId)
         assertEquals(listOf(subtitle), controller.state.request?.subtitles)
         assertTrue(controller.state.request!!.subtitlesResolved)
+        // A later lookup that stops halfway must not leave it waiting.
         controller.addSubtitles(identity, emptyList(), false)
-        assertFalse(controller.state.request!!.subtitlesResolved)
-        controller.addSubtitles(identity, emptyList(), true)
         assertTrue(controller.state.request!!.subtitlesResolved)
         assertEquals(sessionId, controller.state.sessionId)
 
@@ -387,8 +384,15 @@ class PlaybackSessionTest {
         controller.addSubtitles(identity.copy(videoId = "stale"), listOf(found), false)
         assertTrue(controller.state.request!!.subtitlesResolved)
         assertEquals(listOf(subtitle), controller.state.request?.subtitles)
+        // Looking again, in which a faster add-on answers first, keeps the order.
         controller.addSubtitles(identity, listOf(found, subtitle))
         assertEquals(listOf(subtitle, found), controller.state.request?.subtitles)
+
+        // A slower add-on goes before a faster one that comes after it, but never before the source's own.
+        val own = subtitle.copy(url = "https://example.test/own.vtt")
+        controller.start(request.copy(subtitles = listOf(own, found), sourceSubtitles = listOf(own)), noCallbacks)
+        controller.addSubtitles(identity, listOf(subtitle, found), false)
+        assertEquals(listOf(own, subtitle, found), controller.state.request?.subtitles)
     }
 
     @Test

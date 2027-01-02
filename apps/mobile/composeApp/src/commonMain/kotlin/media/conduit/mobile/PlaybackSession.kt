@@ -42,6 +42,8 @@ data class PlaybackRequest(
     val p2pRequestId: String? = null,
     val requestHeaders: Map<String, String> = emptyMap(),
     val subtitles: List<SubtitleItem> = emptyList(),
+    /** The ones among [subtitles] that came with the source, which stay first. */
+    val sourceSubtitles: List<SubtitleItem> = emptyList(),
     val subtitlesResolved: Boolean = false,
     val title: String,
     val mediaName: String,
@@ -341,14 +343,18 @@ class PlaybackSessionController(
         }
     }
 
-    /** Adds what add-ons found to what the playing source brought. */
+    /** Adds what add-ons found so far, in their order, to what the playing source brought. */
     fun addSubtitles(identity: PlaybackIdentity, found: List<SubtitleItem>, resolved: Boolean = true) {
         val request = state.request ?: return
         // A download brings its own subtitles, which add-ons can't replace without a connection.
         if (request.isDownload) return
-        val subtitles = (request.subtitles + found).distinctBy { it.url }
-        if (request.identity != identity || (request.subtitles == subtitles && request.subtitlesResolved == resolved)) return
-        state = state.copy(request = request.copy(subtitles = subtitles, subtitlesResolved = resolved))
+        // Once every add-on has answered, the order stays, so that an automatic choice does too.
+        val ordered = if (request.subtitlesResolved) request.subtitles + found else request.sourceSubtitles + found + request.subtitles
+        val subtitles = ordered.distinctBy { it.url }
+        // A second lookup, which may never finish, does not make the first one incomplete.
+        val complete = resolved || request.subtitlesResolved
+        if (request.identity != identity || (request.subtitles == subtitles && request.subtitlesResolved == complete)) return
+        state = state.copy(request = request.copy(subtitles = subtitles, subtitlesResolved = complete))
     }
 
     fun minimize(notifyOwner: Boolean = true) {

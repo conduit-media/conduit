@@ -29,6 +29,7 @@ import media.conduit.mobile.account.PlexUser
 import media.conduit.mobile.account.PlexUsers
 import media.conduit.mobile.account.ServerRequestException
 import media.conduit.mobile.account.StreamItem
+import media.conduit.mobile.account.SubtitleItem
 import media.conduit.mobile.account.sourceSubtitles
 
 class MediaServersTest {
@@ -73,13 +74,31 @@ class MediaServersTest {
             val body = """{"subtitles":[{"id":"2","url":"http://den/2.srt","lang":"eng","label":"SDH"}]}"""
             respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
         }) { install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) } })
-        val addons = listOf("slow", "jellyfin").map { name ->
-            val manifest = """{"id":"$name","name":"$name","version":"1.0.0","resources":["subtitles"],"types":["movie"],"catalogs":[]}"""
-            InstalledAddonSummary(name, name, "http://$name/manifest.json", Json.parseToJsonElement(manifest).jsonObject, 0, true)
-        }
+        val addons = listOf("slow", "jellyfin").map(::subtitleAddon)
         // In real time, because the test clock would not wait for the answer.
         val found = withContext(Dispatchers.Default) { api.loadSubtitles(addons, "movie", "tt1", timeoutMs = 2_000) }
         assertEquals(listOf("SDH · jellyfin"), found.map { it.addonName })
+    }
+
+    @Test
+    fun subtitlesShowAsEachAddOnAnswersInTheOrderOfTheAddOns() = runTest {
+        val api = ConduitApi(HttpClient(MockEngine { request ->
+            val name = request.url.host
+            delay(when (name) { "first" -> 600; "second" -> 300; else -> 0 })
+            val body = if (name == "none") """{"subtitles":[]}""" else """{"subtitles":[{"id":"1","url":"http://$name/1.srt","lang":"eng"}]}"""
+            respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+        }) { install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) } })
+        val seen = mutableListOf<List<String?>>()
+        val found = withContext(Dispatchers.Default.limitedParallelism(1)) {
+            api.loadSubtitles(listOf("first", "second", "third", "none").map(::subtitleAddon), "movie", "tt1") { seen.add(it.map(SubtitleItem::addonName)) }
+        }
+        assertEquals(listOf<List<String?>>(listOf("third"), listOf("second", "third"), listOf("first", "second", "third")), seen.toList())
+        assertEquals(seen.last(), found.map { it.addonName })
+    }
+
+    private fun subtitleAddon(name: String): InstalledAddonSummary {
+        val manifest = """{"id":"$name","name":"$name","version":"1.0.0","resources":["subtitles"],"types":["movie"],"catalogs":[]}"""
+        return InstalledAddonSummary(name, name, "http://$name/manifest.json", Json.parseToJsonElement(manifest).jsonObject, 0, true)
     }
 
     @Test

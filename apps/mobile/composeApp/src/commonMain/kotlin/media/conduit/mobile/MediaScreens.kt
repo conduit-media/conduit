@@ -1036,6 +1036,7 @@ internal fun MediaDetailsScreen(
     var currentAddonId by remember(item.id) { mutableStateOf<String?>(null) }
     var currentAddonName by remember(item.id) { mutableStateOf<String?>(null) }
     var externalSubtitles by remember(item.id) { mutableStateOf<List<SubtitleItem>>(emptyList()) }
+    var externalSubtitlesVideo by remember(item.id) { mutableStateOf<String?>(null) }
     var externalSubtitlesLoaded by remember(item.id) { mutableStateOf(false) }
     var selectedSeason by remember(item.id) { mutableStateOf<Int?>(null) }
     var detailsSeasonManuallySelected by remember(item.id) { mutableStateOf(false) }
@@ -1614,7 +1615,14 @@ internal fun MediaDetailsScreen(
     }
     LaunchedEffect(playingVideoId, addons, playbackReloadKey) {
         externalSubtitlesLoaded = false
-        val found = runCatching { api.loadSubtitles(addons, item.type, playingVideoId) }.getOrDefault(emptyList())
+        // Another episode starts without those of the last one.
+        if (externalSubtitlesVideo != playingVideoId) externalSubtitles = emptyList()
+        externalSubtitlesVideo = playingVideoId
+        // Asking again must not take away what is already listed.
+        val known = externalSubtitles
+        val found = runCatching {
+            api.loadSubtitles(addons, item.type, playingVideoId) { externalSubtitles = (it + known).distinctBy(SubtitleItem::url) }
+        }.getOrDefault(emptyList())
         // A cancelled lookup must not answer for the one that replaced it.
         ensureActive()
         externalSubtitles = found
@@ -2134,6 +2142,7 @@ internal fun MediaDetailsScreen(
             p2pRequestId = prepared?.requestId,
             requestHeaders = requestHeaders,
             subtitles = (sourceStream.sourceSubtitles(currentAddonName) + externalSubtitles).distinctBy { it.url },
+            sourceSubtitles = sourceStream.sourceSubtitles(currentAddonName),
             subtitlesResolved = externalSubtitlesLoaded,
             title = playerContentTitle,
             mediaName = mediaName,
@@ -2169,8 +2178,10 @@ internal fun MediaDetailsScreen(
         openingPlayback = false
     }
     LaunchedEffect(requestIdentity, externalSubtitlesLoaded, externalSubtitles) {
-        // Until they load, a video this screen returned to keeps the subtitles it already has.
-        if (externalSubtitlesLoaded) requestIdentity?.let { playbackSession.addSubtitles(it, externalSubtitles) }
+        // Until an add-on answers, a video this screen returned to keeps the subtitles it already has.
+        if (externalSubtitlesLoaded || externalSubtitles.isNotEmpty()) requestIdentity?.let {
+            playbackSession.addSubtitles(it, externalSubtitles, externalSubtitlesLoaded)
+        }
     }
     val playbackOwner = remember { Any() }
     SideEffect {

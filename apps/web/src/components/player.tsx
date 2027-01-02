@@ -66,7 +66,7 @@ import {
 import type { PlayerUpNext } from "../lib/queue"
 import { QueueIcon, QueueNotice } from "./queue"
 import { VideoScaleControl } from "./video-scale-control"
-import { preferredSubtitle, subtitleLookupResults } from "../lib/subtitle-selection"
+import { preferredSubtitle, subtitleLookup } from "../lib/subtitle-selection"
 import { configuredTrackLanguage, matchesTrackLanguage } from "../lib/track-preference"
 import { noteAutoplayedEpisode, shouldAskStillWatching } from "../lib/still-watching"
 import {
@@ -101,15 +101,19 @@ function separateSubtitle(
   provider: string,
   addonName = "",
 ): PlayerSubtitle {
-  const language =
-    subtitle.lang ??
-    subtitle.language ??
-    subtitle.languageCode ??
-    subtitle.locale ??
-    subtitle.label
-  const label = typeof subtitle.label === "string" ? subtitle.label : undefined
+  // Any add-on can send these, so odd values must not break the player.
+  const text = (value: unknown) => (typeof value === "string" ? value : undefined)
+  const label = text(subtitle.label)
+  const lang =
+    text(subtitle.lang) ??
+    text(subtitle.language) ??
+    text(subtitle.languageCode) ??
+    text(subtitle.locale)
+  const language = lang ?? label
   return {
     ...subtitle,
+    lang,
+    language: undefined,
     label,
     key: `${provider}:${subtitle.id || index}`,
     display: [languageName(language) || language || "Unknown", label !== language && label, addonName]
@@ -386,7 +390,7 @@ function WebPlayer({
     const inVideo = foundSubtitles.some((subtitle) => subtitle.embedded && !subtitle.captions)
     const own = (Array.isArray(sourceSubtitles) ? sourceSubtitles : [])
       // Any add-on can send these, so odd ones must not break the player.
-      .filter((subtitle) => subtitle?.url)
+      .filter((subtitle) => subtitle?.url && typeof subtitle.url === "string")
       .map((subtitle, index) => separateSubtitle(subtitle, index, "source", sourceName))
       // The one that is showing stays.
       .filter((subtitle) => !(inVideo && subtitle.copy) || subtitle.key === selectedSubtitle)
@@ -718,28 +722,33 @@ function WebPlayer({
     setSubtitleLoading(true)
     setSubtitleError(undefined)
     const candidates = addonsForResource(addons, "subtitles", type, videoId)
-    void subtitleLookupResults(
-      candidates.map(async (addon) => ({
-        addon,
-        subtitles: await loadSubtitles(addon.manifestUrl, type, videoId),
-      })),
-    ).then((results) => {
-      if (cancelled) return
-      const found = results.flatMap((result) => {
-        if (result.status === "rejected") return []
-        return result.value.subtitles
-          .filter((subtitle) => subtitle.url)
+    // In the order of the add-ons, whichever answers first.
+    const answers = candidates.map((): PlayerSubtitle[] => [])
+    let failed = 0
+    const lookups = candidates.map(async (addon, position) => {
+      try {
+        const found = await subtitleLookup(loadSubtitles(addon.manifestUrl, type, videoId))
+        answers[position] = found
+          .filter((subtitle) => subtitle?.url && typeof subtitle.url === "string")
           .map((subtitle, index) =>
-            separateSubtitle(
-              subtitle,
-              index,
-              result.value.addon.id,
-              result.value.addon.manifest.name,
-            ),
+            separateSubtitle(subtitle, index, addon.id, addon.manifest.name),
           )
-      })
+      } catch {
+        failed += 1
+      }
+      if (cancelled || !answers[position]!.length) return
+      const found = answers.flat()
+      const keys = new Set(found.map((subtitle) => subtitle.key))
+      setSubtitles((current) => [
+        ...found,
+        // What an earlier lookup found stays until this one is complete.
+        ...current.filter((subtitle) => subtitle.embedded || !keys.has(subtitle.key)),
+      ])
+    })
+    void Promise.all(lookups).then(() => {
+      if (cancelled) return
+      const found = answers.flat()
       setSubtitles((current) => [...found, ...current.filter((subtitle) => subtitle.embedded)])
-      const failed = results.filter((result) => result.status === "rejected").length
       if (failed) {
         setSubtitleError(
           found.length

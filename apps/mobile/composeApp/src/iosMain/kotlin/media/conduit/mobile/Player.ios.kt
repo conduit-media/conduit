@@ -748,7 +748,8 @@ actual fun NativePlayer(
                     PlayerSubtitlePanel(
                         tracks = subtitleTracks.map { track ->
                             PlayerTrack(
-                                track.id.toString(), track.languageKey, track.languageName, track.variantName,
+                                // An add-on subtitle gets another id once it is downloaded.
+                                track.url.ifBlank { track.id.toString() }, track.languageKey, track.languageName, track.variantName,
                                 selected = track.selected, external = track.external,
                             ) { select(track.id) }
                         },

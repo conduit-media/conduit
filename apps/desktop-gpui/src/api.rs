@@ -627,6 +627,9 @@ pub struct Subtitle {
     /// What sets it apart from others in its language.
     #[serde(default)]
     pub label: Option<String>,
+    /// The place of the add-on that found it. 0 is for the source itself.
+    #[serde(skip)]
+    pub provider: usize,
 }
 
 /// The ones that a source brings itself.
