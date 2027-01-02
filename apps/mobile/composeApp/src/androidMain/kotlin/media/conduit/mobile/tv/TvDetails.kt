@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -34,6 +35,8 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -44,6 +47,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -118,6 +122,7 @@ internal fun TvDetails(model: TvDetailsModel) {
 
     val videos = meta?.videos.orEmpty()
     val showPanel = streamsOpen || videos.isNotEmpty()
+    val movie = item.type == "movie"
     Box(Modifier.fillMaxSize()) {
         TvBackdrop(model.artwork)
         Row(
@@ -157,7 +162,9 @@ internal fun TvDetails(model: TvDetailsModel) {
                     Text(it, color = Color(0xFFD4D4D8), style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 500.dp))
                 }
                 FlowRow(
-                    Modifier.padding(top = 6.dp),
+                    // A movie's buttons reach into the free space, so they stay on one line.
+                    Modifier.padding(top = 6.dp)
+                        .then(if (movie) Modifier.wrapContentWidth(Alignment.Start, unbounded = true).widthIn(max = 640.dp) else Modifier),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -169,12 +176,17 @@ internal fun TvDetails(model: TvDetailsModel) {
                         modifier = Modifier.focusRequester(playFocus).tvRememberFocus(memory, PlayFocusKey),
                     )
                     TvButton(
-                        if (model.saved) "In library" else "Add to library",
+                        when {
+                            model.saved -> "In library"
+                            // Leaves room for the rating next to the episodes.
+                            model.rating.offered && !movie -> "Library"
+                            else -> "Add to library"
+                        },
                         onClick = { scope.launch { model.onMutation(ProfileMutation.SetLibrary(item, !model.saved, meta?.runtime)) } },
                         icon = if (model.saved) Icons.Rounded.BookmarkAdded else Icons.Rounded.BookmarkAdd,
                         modifier = Modifier.tvRememberFocus(memory, "library"),
                     )
-                    if (item.type == "movie") {
+                    if (movie) {
                         val progress = model.snapshot?.progress.orEmpty().firstOrNull { it.videoId == item.id }
                         val watched = progress?.watched == true
                         TvButton(
@@ -190,6 +202,15 @@ internal fun TvDetails(model: TvDetailsModel) {
                             onClick = { uriHandler.openUri("https://www.youtube.com/watch?v=$id") },
                             icon = Icons.Rounded.PlayCircleOutline,
                             modifier = Modifier.tvRememberFocus(memory, "trailer"),
+                        )
+                    }
+                    if (model.rating.offered) {
+                        TvButton(
+                            model.rating.label,
+                            onClick = model.rating::show,
+                            icon = if (model.rating.saved.rating != null) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                            // The sources cover the end of a movie's buttons.
+                            modifier = Modifier.tvRememberFocus(memory, "rating").alpha(if (streamsOpen && movie) 0f else 1f),
                         )
                     }
                 }

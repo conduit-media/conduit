@@ -142,6 +142,7 @@ internal class TvDetailsModel(
     val streams: TvStreamsModel?,
     /** Non-null while a saved source is resolving or playback is starting. */
     val openingStatus: String?,
+    val rating: TitleRating,
     val onMutation: suspend (ProfileMutation) -> Result<Unit>,
     val onBrowse: (MobileBrowseTarget) -> Unit,
     /** Steps back one level: closes streams, cancels opening, or leaves details. */

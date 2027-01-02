@@ -16,10 +16,13 @@ export function Dialog({
 }) {
   useEffect(() => {
     const dismiss = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busy) onClose()
+      if (event.key !== "Escape") return
+      // The page below also closes on Escape.
+      event.stopPropagation()
+      if (!busy) onClose()
     }
-    window.addEventListener("keydown", dismiss)
-    return () => window.removeEventListener("keydown", dismiss)
+    window.addEventListener("keydown", dismiss, true)
+    return () => window.removeEventListener("keydown", dismiss, true)
   }, [busy, onClose])
 
   return createPortal(

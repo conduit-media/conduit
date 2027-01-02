@@ -14,7 +14,7 @@ import {
   progressSyncState,
   watchProgress,
 } from "./db/schema.js"
-import type { Credentials, Provider } from "./integrations/providers.js"
+import { ProviderError, type Credentials, type Provider } from "./integrations/providers.js"
 import { IntegrationSync } from "./integrations/service.js"
 import type { RouteContext } from "./route-modules/context.js"
 import { registerIntegrationRoutes } from "./route-modules/integration-routes.js"
@@ -33,7 +33,7 @@ const householdId = "00000000-0000-4000-8000-000000000002"
 
 function fakeProvider() {
   return {
-    id: "trakt",
+    id: "trakt" as Provider["id"],
     name: "Trakt",
     device: {
       start: vi.fn(async () => ({
@@ -61,6 +61,8 @@ function fakeProvider() {
     scrobble: vi.fn<Provider["scrobble"]>(async () => undefined),
     setWatched: vi.fn<Provider["setWatched"]>(async () => undefined),
     setListed: vi.fn<Provider["setListed"]>(async () => undefined),
+    rating: vi.fn<Provider["rating"]>(async () => 7),
+    setRating: vi.fn<Provider["setRating"]>(async () => undefined),
     activity: vi.fn<Provider["activity"]>(async () => "marker-1"),
     pull: vi.fn<Provider["pull"]>(async () => ({ watched: [], watchlist: [], playback: [] })),
   } satisfies Provider
@@ -70,6 +72,7 @@ describe("tracking service sync", () => {
   let databaseUrl: string
   let database: ReturnType<typeof createDatabase>
   let provider: ReturnType<typeof fakeProvider>
+  let simkl: ReturnType<typeof fakeProvider>
   let sync: IntegrationSync
   let app: FastifyInstance
 
@@ -88,8 +91,9 @@ describe("tracking service sync", () => {
     await database.db.delete(watchProgress)
     await database.db.delete(libraryItems)
     provider = fakeProvider()
+    simkl = { ...fakeProvider(), id: "simkl", name: "Simkl" }
     sync = new IntegrationSync(database.db, key, {
-      providers: { trakt: provider },
+      providers: { trakt: provider, simkl },
       log: { warn: vi.fn() },
       // Runtime lookups stay offline; local durations cover these tests.
       fetch: async () => {
@@ -114,10 +118,13 @@ describe("tracking service sync", () => {
     await database?.pool.end()
   })
 
-  async function connect(credentials: Credentials = { token: "access" }) {
+  async function connect(
+    credentials: Credentials = { token: "access" },
+    provider: "trakt" | "simkl" = "trakt",
+  ) {
     await database.db.insert(integrationConnections).values({
       profileId,
-      provider: "trakt",
+      provider,
       accountName: "david",
       credentialsEncrypted: encryptSecret(JSON.stringify(credentials), key),
     })
@@ -387,5 +394,100 @@ describe("tracking service sync", () => {
     expect(provider.pull).toHaveBeenCalledTimes(3)
     const [connection] = await database.db.select().from(integrationConnections)
     expect(connection).toMatchObject({ syncCursor: "marker-1", lastError: null })
+  })
+
+  const ratingUrl = `/v1/profiles/${profileId}/integrations/rating`
+  const rating = async (mediaId = "tt0903747") =>
+    (
+      await app.inject({
+        method: "GET",
+        url: `${ratingUrl}?mediaType=series&mediaId=${mediaId}`,
+      })
+    ).json()
+  const rate = (rating: unknown, mediaId = "tt0903747") =>
+    app.inject({
+      method: "PUT",
+      url: ratingUrl,
+      payload: { mediaType: "series", mediaId, rating },
+    })
+
+  it("reads, changes, and removes the rating on connected services", async () => {
+    const none = { rating: null, services: [], error: null }
+    expect(await rating()).toEqual(none)
+    expect((await rate(8)).statusCode).toBe(400)
+
+    await connect()
+    expect(await rating()).toEqual({ rating: 7, services: ["Trakt"], error: null })
+    expect(await rating("kitsu:1")).toEqual(none)
+
+    const ref = { type: "series", imdb: "tt0903747" }
+    expect((await rate(8)).json()).toEqual({ rating: 8, services: ["Trakt"], error: null })
+    expect((await rate(null)).json()).toEqual({ rating: null, services: ["Trakt"], error: null })
+    // The service has this one already.
+    expect((await rate(7)).json()).toEqual({ rating: 7, services: ["Trakt"], error: null })
+    expect(provider.setRating.mock.calls.map((call) => call.slice(1))).toEqual([
+      [ref, 8],
+      [ref, null],
+    ])
+    for (const invalid of [11, 7.5, undefined]) expect((await rate(invalid)).statusCode).toBe(400)
+    expect((await rate(8, "kitsu:1")).statusCode).toBe(400)
+    expect(provider.setRating).toHaveBeenCalledTimes(2)
+  })
+
+  it("keeps the rating and says why when a service does not load or save it", async () => {
+    await connect()
+    provider.rating.mockRejectedValueOnce(new ProviderError(500, "down"))
+    expect(await rating()).toEqual({
+      rating: null,
+      services: ["Trakt"],
+      error: "Trakt did not load your rating.",
+    })
+
+    const failures = [
+      [new TypeError("fetch failed"), "Trakt did not save the change. Try again."],
+      [new ProviderError(404, "missing"), "Trakt did not find this title."],
+      [new ProviderError(401, "no"), "Trakt refused access. Reconnect in Settings > Integrations."],
+    ] as const
+    for (const [failure, error] of failures) {
+      provider.setRating.mockRejectedValueOnce(failure)
+      expect((await rate(8)).json()).toEqual({ rating: 7, services: ["Trakt"], error })
+    }
+    // A failure does not hold up the next change.
+    expect((await rate(8)).json()).toMatchObject({ rating: 8, error: null })
+  })
+
+  it("gives every connected service the same rating", async () => {
+    await connect()
+    await connect(undefined, "simkl")
+    simkl.rating.mockResolvedValueOnce(null)
+    simkl.setRating.mockRejectedValueOnce(new ProviderError(500, "down"))
+    const services = ["Trakt", "Simkl"]
+    expect((await rate(9)).json()).toEqual({
+      rating: 9,
+      services,
+      error: "Simkl did not save the change. Try again.",
+    })
+
+    // Trying again only asks the one that failed.
+    provider.rating.mockResolvedValueOnce(9)
+    simkl.rating.mockResolvedValueOnce(null)
+    expect((await rate(9)).json()).toEqual({ rating: 9, services, error: null })
+    expect(provider.setRating).toHaveBeenCalledTimes(1)
+    expect(simkl.setRating).toHaveBeenCalledTimes(2)
+
+    provider.setRating.mockRejectedValueOnce(new ProviderError(500, "down"))
+    simkl.setRating.mockRejectedValueOnce(new ProviderError(500, "down"))
+    expect((await rate(2)).json()).toEqual({
+      rating: 7,
+      services,
+      error: "Trakt, Simkl did not save the change. Try again.",
+    })
+
+    // A rating that is left somewhere can be removed again.
+    simkl.setRating.mockRejectedValueOnce(new ProviderError(500, "down"))
+    expect((await rate(null)).json()).toMatchObject({
+      rating: 7,
+      error: expect.stringContaining("Simkl"),
+    })
   })
 })

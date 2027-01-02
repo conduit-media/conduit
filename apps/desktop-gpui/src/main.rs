@@ -65,6 +65,7 @@ mod sources;
 mod store;
 mod subtitle_sync;
 mod theme;
+mod title_rating;
 mod torrent;
 mod up_next;
 mod updates;

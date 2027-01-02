@@ -60,6 +60,12 @@ export type DevicePoll =
   | { status: "pending" | "slow_down" | "expired" | "denied" }
   | { status: "authorized"; credentials: Credentials }
 
+/** The ratings last read from one account, by IMDb id, and the activity marker they belong to. */
+export interface RatingCache {
+  marker?: string
+  ratings?: Map<string, number>
+}
+
 /** What the sync service needs from a tracking service. */
 export interface Provider {
   id: IntegrationProviderId
@@ -79,6 +85,10 @@ export interface Provider {
   ): Promise<void>
   setWatched(credentials: Credentials, refs: MediaRef[], watched: boolean): Promise<void>
   setListed(credentials: Credentials, ref: TitleRef, listed: boolean): Promise<void>
+  /** The user's own rating of a title, 1-10. `cache` is kept between calls for one account. */
+  rating(credentials: Credentials, ref: TitleRef, cache: RatingCache): Promise<number | null>
+  /** Rates a title from 1 to 10, or removes its rating with `null`. */
+  setRating(credentials: Credentials, ref: TitleRef, rating: number | null): Promise<void>
   /** A marker that changes whenever the remote library changes. */
   activity(credentials: Credentials): Promise<string>
   /** `since` is the previous activity marker, or null for a full pull. */
@@ -165,6 +175,44 @@ function listBody(ref: TitleRef, item: Record<string, unknown>) {
   return ref.type === "movie" ? { movies: [item] } : { shows: [item] }
 }
 
+/** Trakt-style rating body shared by all three services. Removal is the same without `rating`. */
+function ratingBody(ref: TitleRef, rating: number | null) {
+  return listBody(ref, { ids: { imdb: ref.imdb }, ...(rating === null ? {} : { rating }) })
+}
+
+/** Ratings of unknown titles are answered with a 2xx and listed in the body. */
+interface RatingResult {
+  /** Trakt and Simkl. */
+  not_found?: { movies?: unknown[] | null; shows?: unknown[] | null }
+  /** MDBList. */
+  errors?: unknown[]
+}
+
+function requireRated(result: RatingResult | undefined) {
+  if (
+    result?.not_found?.movies?.length ||
+    result?.not_found?.shows?.length ||
+    result?.errors?.length
+  )
+    throw new ProviderError(404, "Title not found")
+}
+
+/** Looks a title up in the account's ratings, which are only loaded when `marker` has moved. */
+async function cachedRating(
+  cache: RatingCache,
+  marker: string,
+  imdb: string,
+  load: () => Promise<Map<string, number>>,
+) {
+  let ratings = cache.marker === marker ? cache.ratings : undefined
+  if (!ratings) {
+    ratings = await load()
+    cache.marker = marker
+    cache.ratings = ratings
+  }
+  return ratings.get(imdb) ?? null
+}
+
 function isImdbId(value: unknown): value is string {
   return typeof value === "string" && /^tt\d+$/.test(value)
 }
@@ -206,6 +254,15 @@ interface PlaybackRow {
 function imdbOf(title: RemoteTitle | undefined): string | undefined {
   const value = title?.ids?.imdb ?? title?.ids?.imdbid
   return isImdbId(value) ? value : undefined
+}
+
+function ratingMap(rows: Array<[RemoteTitle | undefined, number | null | undefined]>) {
+  return new Map(
+    rows.flatMap(([title, rating]): Array<[string, number]> => {
+      const imdb = imdbOf(title)
+      return imdb && rating ? [[imdb, rating]] : []
+    }),
+  )
 }
 
 /** Trakt, Simkl, and MDBList all return playback rows in nearly the same shape. */
@@ -400,6 +457,35 @@ export function createTrakt(
         postJson(listBody(ref, { ids: { imdb: ref.imdb } })),
       )
     },
+    async rating(credentials, ref, cache) {
+      // Trakt has no lookup for one title.
+      const activities = await call<{
+        movies?: { rated_at?: string }
+        shows?: { rated_at?: string }
+      }>(credentials, "/sync/last_activities")
+      const marker = `${activities.movies?.rated_at} ${activities.shows?.rated_at}`
+      return cachedRating(cache, marker, ref.imdb, async () => {
+        const rows = await Promise.all(
+          ["movies", "shows"].map((type) =>
+            pages<{ rating?: number; movie?: RemoteTitle; show?: RemoteTitle }>(
+              credentials,
+              `/sync/ratings/${type}`,
+              250,
+            ),
+          ),
+        )
+        return ratingMap(rows.flat().map((row) => [row.movie ?? row.show, row.rating]))
+      })
+    },
+    async setRating(credentials, ref, rating) {
+      requireRated(
+        await call<RatingResult>(
+          credentials,
+          rating === null ? "/sync/ratings/remove" : "/sync/ratings",
+          postJson(ratingBody(ref, rating)),
+        ),
+      )
+    },
     async activity(credentials) {
       const body = await call<{ all?: string }>(credentials, "/sync/last_activities")
       return body.all ?? ""
@@ -583,6 +669,46 @@ export function createSimkl(config: { clientId: string }, fetchImpl: Fetch = fet
         postJson(listBody(ref, { to: "plantowatch", ids: { imdb: ref.imdb } })),
       )
     },
+    async rating(credentials, ref, cache) {
+      // Simkl has no lookup for one title. Removing one from the library also
+      // removes its rating, without moving `rated_at`.
+      interface Activity {
+        rated_at?: string | null
+        removed_from_list?: string | null
+      }
+      const activities = await call<{ movies?: Activity; tv_shows?: Activity; anime?: Activity }>(
+        credentials,
+        "/sync/activities",
+      )
+      const marker = [activities.movies, activities.tv_shows, activities.anime]
+        .map((type) => `${type?.rated_at} ${type?.removed_from_list}`)
+        .join()
+      return cachedRating(cache, marker, ref.imdb, async () => {
+        const rows: Array<{
+          user_rating?: number | null
+          movie?: RemoteTitle
+          show?: RemoteTitle
+        }> = []
+        // One at a time, as Simkl asks. Anime has its own list, whatever its type here.
+        for (const type of ["movies", "shows", "anime"] as const) {
+          const page = await call<Partial<Record<typeof type, typeof rows>> | null>(
+            credentials,
+            `/sync/ratings/${type}/1,2,3,4,5,6,7,8,9,10`,
+          )
+          rows.push(...(page?.[type] ?? []))
+        }
+        return ratingMap(rows.map((row) => [row.movie ?? row.show, row.user_rating]))
+      })
+    },
+    async setRating(credentials, ref, rating) {
+      requireRated(
+        await call<RatingResult>(
+          credentials,
+          rating === null ? "/sync/ratings/remove" : "/sync/ratings",
+          postJson(ratingBody(ref, rating)),
+        ),
+      )
+    },
     async activity(credentials) {
       const body = await call<{ all?: string }>(credentials, "/sync/activities")
       return body.all ?? ""
@@ -700,6 +826,27 @@ export function createMdblist(fetchImpl: Fetch = fetch): Provider {
         credentials,
         `/watchlist/items/${listed ? "add" : "remove"}`,
         postJson(listBody(ref, { imdb: ref.imdb })),
+      )
+    },
+    async rating(credentials, ref) {
+      const body = await call<{
+        items?: Array<{ rating?: number | null; rating_precise?: number | null }>
+      }>(
+        credentials,
+        `/sync/state/${ref.type === "movie" ? "movie" : "show"}/imdb`,
+        postJson({ ids: [ref.imdb] }),
+      )
+      const item = body.items?.[0]
+      // Ratings made on mdblist.com can be half points.
+      return item?.rating_precise ?? item?.rating ?? null
+    },
+    async setRating(credentials, ref, rating) {
+      requireRated(
+        await call<RatingResult>(
+          credentials,
+          rating === null ? "/sync/ratings/remove" : "/sync/ratings",
+          postJson(ratingBody(ref, rating)),
+        ),
       )
     },
     async activity(credentials) {

@@ -8,6 +8,9 @@ Once connected, the server keeps the service in step with the profile. Phones an
 - **History.** Marking episodes or movies watched or unwatched updates the service's history.
 - **Watchlist.** Adding a title to the library adds it to the service's watchlist; removing it removes it there. Simkl only receives additions, because its removal endpoint also erases watch history.
 - **Import.** Every 15 minutes, and on **Sync now**, the server checks the service for changes. New watched history, watchlist titles, and paused playback are merged into the profile. Paused playback and shows watched in the last 30 days appear in Continue Watching.
+- **Ratings.** **Rate** on a movie or show's details page sets one rating from 1 to 10 on every connected service, or removes it from all of them. conduit keeps no copy. If a service does not save it, conduit says which one. When the services already have different ratings, conduit shows the first one it finds: Trakt, then Simkl, then MDBList. The button is hidden when nothing is connected.
+
+Simkl has no ratings outside its lists. Rating a title that is on none of them makes Simkl add it: a released movie as completed, a show as watching. The next import can then mark that movie watched in conduit.
 
 Imports only add or advance data. Removing something on the service never deletes it from conduit, and local progress newer than a remote pause wins. Only titles with IMDb ids (the Cinemeta ids most catalogs use) can be matched.
 

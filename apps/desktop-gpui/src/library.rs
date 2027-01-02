@@ -10,13 +10,14 @@ use crate::{
     meta::{Meta, Video, now_ms},
     queue::Queue,
     ratings::{self, Ratings, Shown},
+    title_rating::TitleRating,
 };
 use conduit_core::{
     CatalogItem,
     media::{self, PosterWatchState, eligible_watch_videos, poster_watch_state},
 };
 use futures::{StreamExt as _, channel::oneshot};
-use gpui::{AsyncApp, Context, Entity, SharedString, Task, WeakEntity};
+use gpui::{App, AppContext as _, AsyncApp, Context, Entity, SharedString, Task, WeakEntity};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     sync::Arc,
@@ -111,6 +112,12 @@ impl Library {
         };
         library.refresh(cx).detach();
         library
+    }
+
+    /// The user's own rating of a title on the connected services.
+    pub fn title_rating(&self, item: CatalogItem, cx: &mut App) -> Entity<TitleRating> {
+        let (api, profile) = (self.api.clone(), self.profile.id.clone());
+        cx.new(|cx| TitleRating::new(api, profile, item, cx))
     }
 
     pub fn addons(&self) -> Arc<[Addon]> {

@@ -25,6 +25,7 @@ import {
   type Fetch,
   type MediaRef,
   type Provider,
+  type RatingCache,
   type RemoteLibrary,
   type ScrobbleAction,
   type TitleRef,
@@ -62,6 +63,24 @@ export interface IntegrationStatus {
   connection: { accountName: string; lastSyncedAt: string | null; lastError: string | null } | null
 }
 
+/** The user's own rating of a title. Every connected service gets the same one. */
+export interface TitleRating {
+  /** 1-10. MDBList can answer half points. The first service's, if they differ. */
+  rating: number | null
+  /** The names of the connected services. Empty when the title cannot be rated. */
+  services: string[]
+  /** What a service did not load or save. */
+  error: string | null
+}
+
+/** A title's rating on one connected service. */
+interface ServiceRating {
+  provider: Provider
+  rating: number | null
+  /** What went wrong, to read after the service's name. */
+  error?: string
+}
+
 export class IntegrationRequestError extends Error {}
 
 type Connection = typeof integrationConnections.$inferSelect
@@ -77,6 +96,8 @@ interface Options {
   idleMs?: number
   /** How long history toggles wait to be batched into one request. */
   batchMs?: number
+  /** How long reading ratings may keep a details page waiting for one service. */
+  ratingTimeoutMs?: number
 }
 
 const SYNC_INTERVAL_MS = 15 * 60_000
@@ -122,10 +143,12 @@ export class IntegrationSync {
   private readonly writeSpacingMs: number
   private readonly idleMs: number
   private readonly batchMs: number
+  private readonly ratingTimeoutMs: number
   private readonly sessions = new Map<string, NodeJS.Timeout>()
   private readonly queues = new Map<string, Promise<void>>()
   private readonly batches = new Map<string, MediaRef[]>()
   private readonly credentialLoads = new Map<string, Promise<Credentials>>()
+  private readonly ratingCaches = new Map<string, RatingCache>()
   private readonly pulls = new Map<string, Promise<void>>()
   private timer?: NodeJS.Timeout
 
@@ -140,6 +163,7 @@ export class IntegrationSync {
     this.writeSpacingMs = options.writeSpacingMs ?? 1_100
     this.idleMs = options.idleMs ?? 60_000
     this.batchMs = options.batchMs ?? 1_000
+    this.ratingTimeoutMs = options.ratingTimeoutMs ?? 6_000
   }
 
   start() {
@@ -232,6 +256,7 @@ export class IntegrationSync {
   }
 
   async disconnect(profileId: string, providerId: IntegrationProviderId) {
+    this.ratingCaches.delete(`${profileId}:${providerId}`)
     await this.db
       .delete(integrationConnections)
       .where(
@@ -312,6 +337,94 @@ export class IntegrationSync {
     )
   }
 
+  /** The user's own rating of a title. */
+  async rating(
+    profileId: string,
+    mediaType: TitleRef["type"],
+    mediaId: string,
+  ): Promise<TitleRating> {
+    return titleRating(await this.serviceRatings(profileId, { type: mediaType, imdb: mediaId }))
+  }
+
+  /**
+   * Gives a title the same rating on every connected service, or removes it with `null`.
+   * A service that fails keeps its rating and is named in `error`. Saving again only asks those.
+   */
+  async setRating(
+    profileId: string,
+    mediaType: TitleRef["type"],
+    mediaId: string,
+    rating: number | null,
+  ): Promise<TitleRating> {
+    const ref: TitleRef = { type: mediaType, imdb: mediaId }
+    const current = await this.serviceRatings(profileId, ref)
+    if (!current.length)
+      throw new IntegrationRequestError("No connected service can rate this title")
+    const saved = await Promise.all(
+      current.map(async ({ provider, rating: previous, error }): Promise<ServiceRating> => {
+        if (previous === rating && !error) return { provider, rating }
+        try {
+          await this.saveRating(profileId, provider, ref, rating)
+          return { provider, rating }
+        } catch (failure) {
+          this.log.warn({ err: failure, provider: provider.id }, "Rating change failed")
+          return { provider, rating: previous, error: ratingError("save", failure) }
+        }
+      }),
+    )
+    // A new rating shows once any service has it. A removed one is only gone when all dropped it.
+    return titleRating(
+      rating === null ? saved : saved.sort((a, b) => Number(!!a.error) - Number(!!b.error)),
+    )
+  }
+
+  private async serviceRatings(profileId: string, ref: TitleRef): Promise<ServiceRating[]> {
+    if (!isImdbId(ref.imdb)) return []
+    const connections = await this.connections(profileId)
+    const ratings = INTEGRATION_PROVIDERS.map(async (id): Promise<ServiceRating | undefined> => {
+      const provider = this.providers[id]
+      const connection = connections.find((row) => row.provider === id)
+      if (!provider || !connection) return
+      const key = `${profileId}:${id}`
+      const cache = this.ratingCaches.get(key) ?? {}
+      this.ratingCaches.set(key, cache)
+      try {
+        const rating = await withTimeout(
+          this.withCredentials(connection, (credentials) =>
+            provider.rating(credentials, ref, cache),
+          ),
+          this.ratingTimeoutMs,
+        )
+        return { provider, rating }
+      } catch (error) {
+        this.log.warn({ err: error, provider: id }, "Rating lookup failed")
+        return { provider, rating: null, error: ratingError("load", error) }
+      }
+    })
+    return (await Promise.all(ratings)).filter((rating) => rating !== undefined)
+  }
+
+  private async saveRating(
+    profileId: string,
+    provider: Provider,
+    ref: TitleRef,
+    rating: number | null,
+  ) {
+    const key = `${profileId}:${provider.id}`
+    try {
+      await new Promise<void>((resolve, reject) =>
+        this.enqueue(key, () =>
+          this.withCredentials({ profileId, provider: provider.id }, (credentials) =>
+            provider.setRating(credentials, ref, rating),
+          ).then(resolve, reject),
+        ),
+      )
+    } finally {
+      // Even a failed request may have reached the service.
+      this.ratingCaches.delete(key)
+    }
+  }
+
   private provider(providerId: IntegrationProviderId): Provider {
     const provider = this.providers[providerId]
     if (!provider)
@@ -323,6 +436,8 @@ export class IntegrationSync {
 
   private async saveConnection(profileId: string, provider: Provider, credentials: Credentials) {
     const accountName = await provider.accountName(credentials)
+    // It may be another account than before.
+    this.ratingCaches.delete(`${profileId}:${provider.id}`)
     const values = {
       profileId,
       provider: provider.id,
@@ -788,6 +903,45 @@ function chunks<T>(items: T[]): T[][] {
 
 function delay(ms: number) {
   return ms > 0 ? new Promise<void>((resolve) => setTimeout(resolve, ms)) : Promise.resolve()
+}
+
+async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("The service took too long to answer")), ms)
+  })
+  try {
+    return await Promise.race([promise, timeout])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function titleRating(services: ServiceRating[]): TitleRating {
+  const ordered = INTEGRATION_PROVIDERS.flatMap((id) =>
+    services.filter(({ provider }) => provider.id === id),
+  )
+  const names = (rows: ServiceRating[]) => rows.map(({ provider }) => provider.name)
+  const errors = new Set(ordered.flatMap(({ error }) => error ?? []))
+  return {
+    rating: services.find(({ rating }) => rating !== null)?.rating ?? null,
+    services: names(ordered),
+    error:
+      [...errors]
+        .map(
+          (error) => `${names(ordered.filter((row) => row.error === error)).join(", ")} ${error}`,
+        )
+        .join(" ") || null,
+  }
+}
+
+/** What to tell the user, after the service's name, when a rating could not be read or changed. */
+function ratingError(action: "load" | "save", error: unknown) {
+  const status = error instanceof ProviderError ? error.status : undefined
+  if (status === 401 || status === 403)
+    return "refused access. Reconnect in Settings > Integrations."
+  if (status === 404 && action === "save") return "did not find this title."
+  return action === "load" ? "did not load your rating." : "did not save the change. Try again."
 }
 
 function errorMessage(error: unknown) {
