@@ -301,6 +301,7 @@ fn addon(profile: &str, collections: &[Collection]) -> Addon {
             id_prefixes: Vec::new(),
         },
         enabled: true,
+        media_server: None,
     }
 }
 

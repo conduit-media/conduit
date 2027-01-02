@@ -44,6 +44,20 @@ describe("SourceFallback", () => {
     expect(fallback.next([a, b, c], b, 1)).toBe(c)
   })
 
+  it("leaves a media server that failed for last", () => {
+    const onServer = (name: string) => ({
+      ...stream(name, "jellyfin"),
+      addonId: "jellyfin",
+      mediaServer: true,
+    })
+    const [full, auto, a] = [onServer("1080p"), onServer("auto"), stream("a")]
+    const fallback = new SourceFallback()
+    fallback.markFailed(full)
+    expect(fallback.next([full, auto, a], full, 5)).toBe(a)
+    fallback.markFailed(a)
+    expect(fallback.next([full, auto, a], a, 5)).toBe(auto)
+  })
+
   it("names a source on one line", () => {
     expect(sourceLabel({ ...stream("x"), name: "Example\n1080p" })).toBe("Example 1080p")
     expect(sourceLabel({ ...stream("x"), name: undefined })).toBe("Add-on")

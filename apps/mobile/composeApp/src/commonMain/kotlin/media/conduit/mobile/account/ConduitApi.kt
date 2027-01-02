@@ -169,6 +169,8 @@ data class InstalledAddonSummary(
     val manifest: JsonObject,
     val position: Int,
     val enabled: Boolean,
+    /** Set for a media server. Those come first and are managed in the web and desktop apps. */
+    val mediaServer: String? = null,
 )
 
 @Serializable
@@ -505,6 +507,8 @@ data class PlaybackSource(
     val title: String? = null,
     val filename: String? = null,
     val bingeGroup: String? = null,
+    /** A media server's source that conduit picked, and not the viewer. */
+    val automatic: Boolean = false,
 )
 
 @Serializable
@@ -530,7 +534,13 @@ internal fun StreamItem.sourceSubtitles(): List<SubtitleItem> = (subtitles as? J
     .mapNotNull { runCatching { addonJson.decodeFromJsonElement<SubtitleItem>(it) }.getOrNull() }
 
 @Serializable
-data class StreamSource(val addonId: String, val addonName: String, val stream: StreamItem)
+data class StreamSource(
+    val addonId: String,
+    val addonName: String,
+    val stream: StreamItem,
+    /** Comes from a media server the profile connected, and not from an add-on. */
+    val mediaServer: Boolean = false,
+)
 
 fun playbackSourceForStream(addonId: String, stream: StreamItem): PlaybackSource =
     addonJson.decodeFromJsonElement(coreValue(buildJsonObject {
@@ -538,6 +548,29 @@ fun playbackSourceForStream(addonId: String, stream: StreamItem): PlaybackSource
         put("addonId", addonId)
         put("stream", addonJson.encodeToJsonElement(stream))
     }))
+
+/** What to remember when conduit picks [source] by itself. [chosen] is what the viewer picked before. */
+fun automaticSource(source: StreamSource, chosen: PlaybackSource?): PlaybackSource =
+    addonJson.decodeFromJsonElement(coreValue(buildJsonObject {
+        put("type", "automaticSource")
+        put("candidate", addonJson.encodeToJsonElement(source))
+        put("chosen", addonJson.encodeToJsonElement(chosen))
+    }))
+
+/** Puts media servers first once the viewer chose one for the title. */
+fun orderStreams(streams: List<StreamSource>, chosen: PlaybackSource?): List<StreamSource> = coreValue(buildJsonObject {
+    put("type", "orderStreams")
+    put("streams", addonJson.encodeToJsonElement(streams))
+    put("chosen", addonJson.encodeToJsonElement(chosen))
+}).jsonArray.map { streams[it.jsonPrimitive.int] }
+
+/** The source to go on with, which need not be the saved one if conduit picked that. */
+fun selectResumedStream(streams: List<StreamSource>, source: PlaybackSource?): StreamSource? = coreValue(buildJsonObject {
+    put("type", "selectResumedStream")
+    put("p2pAvailable", media.conduit.mobile.p2pAllowed)
+    put("streams", addonJson.encodeToJsonElement(streams))
+    put("source", addonJson.encodeToJsonElement(source))
+}).let { value -> if (value is JsonNull) null else streams.getOrNull(value.jsonPrimitive.int) }
 
 fun isPlayableStream(stream: StreamItem): Boolean = coreValue(buildJsonObject {
     put("type", "isPlayableStream")
@@ -1237,6 +1270,60 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
         return ServerRequestException(message ?: "$action returned HTTP ${response.status.value}", response.status.value)
     }
 
+    private suspend fun mediaServerRequest(
+        method: HttpMethod,
+        baseUrl: String,
+        token: String,
+        profileId: String,
+        path: String = "",
+        body: JsonObject? = null,
+    ): HttpResponse {
+        val response = client.request("$baseUrl/v1/profiles/$profileId/media-servers$path") {
+            this.method = method
+            bearerAuth(token)
+            body?.let { contentType(ContentType.Application.Json); setBody(it) }
+        }
+        if (!response.status.isSuccess()) throw serverMessage(response, "Media server request")
+        return response
+    }
+
+    suspend fun mediaServers(baseUrl: String, token: String, profileId: String): List<MediaServer> =
+        mediaServerRequest(HttpMethod.Get, baseUrl, token, profileId).body<MediaServerList>().servers
+
+    suspend fun connectMediaServer(baseUrl: String, token: String, profileId: String, kind: String, address: String, username: String, password: String): List<MediaServer> =
+        mediaServerRequest(HttpMethod.Post, baseUrl, token, profileId, body = buildJsonObject {
+            put("kind", kind); put("address", address); put("username", username); put("password", password)
+        }).body<MediaServerList>().servers
+
+    suspend fun startPlexSignIn(baseUrl: String, token: String, profileId: String): PlexCode =
+        mediaServerRequest(HttpMethod.Post, baseUrl, token, profileId, "/plex/code").body()
+
+    suspend fun plexUsers(baseUrl: String, token: String, profileId: String, handle: String): PlexUsers =
+        mediaServerRequest(HttpMethod.Post, baseUrl, token, profileId, "/plex/users", buildJsonObject { put("handle", handle) }).body()
+
+    suspend fun plexServers(baseUrl: String, token: String, profileId: String, handle: String, userId: String, pin: String?): PlexServers =
+        mediaServerRequest(HttpMethod.Post, baseUrl, token, profileId, "/plex/servers", buildJsonObject {
+            put("handle", handle); put("userId", userId); pin?.let { put("pin", it) }
+        }).body()
+
+    suspend fun connectPlex(baseUrl: String, token: String, profileId: String, handle: String, serverId: String, address: String): List<MediaServer> =
+        mediaServerRequest(HttpMethod.Post, baseUrl, token, profileId, "/plex", buildJsonObject {
+            put("handle", handle); put("serverId", serverId); put("address", address)
+        }).body<MediaServerList>().servers
+
+    suspend fun configureMediaServer(baseUrl: String, token: String, profileId: String, id: String, syncProgress: Boolean? = null, listedFirst: Boolean? = null): List<MediaServer> =
+        mediaServerRequest(HttpMethod.Patch, baseUrl, token, profileId, "/$id", buildJsonObject {
+            syncProgress?.let { put("syncProgress", it) }
+            listedFirst?.let { put("listedFirst", it) }
+        }).body<MediaServerList>().servers
+
+    suspend fun syncMediaServer(baseUrl: String, token: String, profileId: String, id: String): List<MediaServer> =
+        mediaServerRequest(HttpMethod.Post, baseUrl, token, profileId, "/$id/sync").body<MediaServerList>().servers
+
+    suspend fun disconnectMediaServer(baseUrl: String, token: String, profileId: String, id: String) {
+        mediaServerRequest(HttpMethod.Delete, baseUrl, token, profileId, "/$id")
+    }
+
     suspend fun installAddon(baseUrl: String, token: String, profileId: String, rawUrl: String) {
         val manifestUrl = rawUrl.trim().let { if (it.startsWith("stremio://")) "https://${it.removePrefix("stremio://")}" else it }
         val manifestResponse = client.get(manifestUrl)
@@ -1738,7 +1825,7 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
                         response.decodeAddonBody<StreamsResponse>()
                     }
                     val name = addon.manifest["name"]?.jsonPrimitive?.contentOrNull ?: addon.manifestId
-                    answer.streams.map { StreamSource(addon.id, name, it) }
+                    answer.streams.map { StreamSource(addon.id, name, it, mediaServer = addon.mediaServer != null) }
                 }
                 if (debugLogging) {
                     val failure = result.exceptionOrNull()

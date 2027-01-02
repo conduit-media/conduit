@@ -9,6 +9,7 @@ import { rehashAddonInstallationUrls } from "./route-modules/helpers.js"
 import { registerCollectionRoutes } from "./route-modules/collection-routes.js"
 import { registerIntegrationRoutes } from "./route-modules/integration-routes.js"
 import { registerLibraryRoutes } from "./route-modules/library-routes.js"
+import { registerMediaServerRoutes } from "./route-modules/media-server-routes.js"
 import { registerMetadataRoutes } from "./route-modules/metadata-routes.js"
 import { registerMigrationRoutes } from "./route-modules/migration-routes.js"
 import { registerPinRoutes } from "./route-modules/pin-routes.js"
@@ -30,7 +31,7 @@ export async function registerRoutes(app: FastifyInstance, context: RouteContext
   await rehashAddonInstallationUrls(context.db, context.config.addonEncryptionKey)
 
   app.addHook("onSend", async (request, reply, payload) => {
-    if (request.url.startsWith("/v1/")) {
+    if (request.url.startsWith("/v1/") && !reply.hasHeader("cache-control")) {
       reply.header("cache-control", "private, no-store")
     }
     return payload
@@ -54,6 +55,7 @@ export async function registerRoutes(app: FastifyInstance, context: RouteContext
   registerPlaybackRoutes(app)
   registerQueueRoutes(app, context)
   registerIntegrationRoutes(app, context)
+  registerMediaServerRoutes(app, context)
   registerWatchPartyRoutes(app, context)
 }
 

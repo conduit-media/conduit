@@ -329,6 +329,13 @@ class WatchStatusTest {
         )
 
         assertEquals(recentSource, savedPlaybackSourceForVideo(progress, series, videos, "s1e3"))
+
+        // What conduit picked does not replace what the viewer picked.
+        val automatic = recentSource.copy(automatic = true)
+        val replaced = listOf(progress.first(), progress.last().copy(playbackSource = automatic))
+        assertEquals(oldSource, savedPlaybackSourceForVideo(replaced, series, videos, "s1e2"))
+        assertEquals(oldSource, savedPlaybackSourceForVideo(replaced, series, videos, "s1e3"))
+        assertEquals(automatic, savedPlaybackSourceForVideo(replaced.drop(1), series, videos, "s1e3"))
     }
 
     @Test

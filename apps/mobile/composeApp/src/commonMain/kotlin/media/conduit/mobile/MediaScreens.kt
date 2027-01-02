@@ -1051,7 +1051,7 @@ internal fun MediaDetailsScreen(
     // Continues from the live session, so a reload from a reopened screen still counts as a new load.
     var playbackReloadKey by remember(item.id) { mutableLongStateOf(playbackSession.state.request?.reloadKey ?: 0L) }
     var manualSourceSwitchVideoIds by remember(item.id) { mutableStateOf<Set<String>>(emptySet()) }
-    var manualSourceFallbacks by remember(item.id) { mutableStateOf<Map<String, StreamSource>>(emptyMap()) }
+    var manualSourceFallbacks by remember(item.id) { mutableStateOf<Map<String, Pair<StreamSource, PlaybackSource?>>>(emptyMap()) }
     var prefetchedStreams by remember(item.id) { mutableStateOf<Map<String, Result<List<StreamSource>>>>(emptyMap()) }
     var prefetchedStreamVideoIds by remember(item.id) { mutableStateOf<Set<String>>(emptySet()) }
     var interactiveBackRestore by remember(item.id) { mutableStateOf<(() -> Unit)?>(null) }
@@ -1174,6 +1174,23 @@ internal fun MediaDetailsScreen(
         if (selection.shouldResetPlayback) resetPlaybackForVideoChange()
         selectedVideo = requestedVideo
     }
+    fun savedPlaybackSourceFor(videoId: String): PlaybackSource? {
+        val selected = selectedPlaybackSources[videoId]
+        if (selected?.automatic == false) return selected
+        return savedPlaybackSourceForVideo(
+            snapshot?.progress.orEmpty(),
+            item,
+            meta?.videos.orEmpty(),
+            videoId,
+        ) ?: selected
+    }
+
+    /** The source the viewer picked for this video, or else the one playing of the same title. */
+    fun chosenSourceFor(videoId: String): PlaybackSource? = listOfNotNull(
+        savedPlaybackSourceFor(videoId),
+        playbackSession.state.request?.takeIf { it.identity.mediaId == item.id }?.source,
+    ).firstOrNull { !it.automatic }
+
     suspend fun loadStreamsForRequest(
         videoId: String,
         requestedAddons: List<InstalledAddonSummary>,
@@ -1185,6 +1202,7 @@ internal fun MediaDetailsScreen(
             videoId,
             debugLogging = preferences.debugLogging,
         )
+        fun Result<List<StreamSource>>.ordered() = map { orderStreams(it, chosenSourceFor(videoId)) }
 
         return if (autoResume) {
             // The up-next banner prefetches with the same all-addons request the
@@ -1192,15 +1210,15 @@ internal fun MediaDetailsScreen(
             val prefetched = prefetchedStreams[videoId]
             if (prefetched != null) {
                 prefetchedStreams = prefetchedStreams - videoId
-                return prefetched
+                return prefetched.ordered()
             }
             loadStreamsWithRetry(
                 load = ::load,
                 timeoutMillis = AUTO_RESUME_TIMEOUT_MS,
                 timeoutFailure = ::AutoResumeTimeoutException,
-            )
+            ).ordered()
         } else {
-            loadStreamsWithRetry(::load)
+            loadStreamsWithRetry(::load).ordered()
         }
     }
 
@@ -1245,16 +1263,6 @@ internal fun MediaDetailsScreen(
                 api.loadProgress(baseUrl, token, activeProfile.id, videoId)
             }.getOrNull()?.takeIf { it.videoId == videoId }
         }
-    }
-
-    fun savedPlaybackSourceFor(videoId: String): PlaybackSource? {
-        selectedPlaybackSources[videoId]?.let { return it }
-        return savedPlaybackSourceForVideo(
-            snapshot?.progress.orEmpty(),
-            item,
-            meta?.videos.orEmpty(),
-            videoId,
-        )
     }
 
     fun autoResumeSourceFor(videoId: String): PlaybackSource? {
@@ -1448,9 +1456,7 @@ internal fun MediaDetailsScreen(
                         val savedChoice = listOfNotNull(
                             preferredSource,
                             saved,
-                        ).asSequence()
-                            .mapNotNull { source -> selectSavedStream(choices, source) }
-                            .firstOrNull()
+                        ).sortedBy { it.automatic }.firstNotNullOfOrNull { source -> selectResumedStream(choices, source) }
                         val rankedChoices = if (rankAllAutomaticStreams) {
                             rankAutomaticStreams(
                                 choices,
@@ -1466,7 +1472,8 @@ internal fun MediaDetailsScreen(
                         if (choice != null) {
                             currentAddonId = choice.addonId
                             currentAddonName = choice.addonName
-                            val selectedSource = playbackSourceForStream(choice.addonId, choice.stream)
+                            val chosen = listOfNotNull(saved, preferredSource).firstOrNull { !it.automatic }
+                            val selectedSource = automaticSource(choice, chosen)
                             selectedPlaybackSources = selectedPlaybackSources + (videoId to selectedSource)
                             autoRecoveryVideoIds = autoRecoveryVideoIds + videoId
                             autoRecoverySavedSourceVideoIds = if (savedChoice != null) {
@@ -1716,7 +1723,10 @@ internal fun MediaDetailsScreen(
         }
     }
     fun currentPlaybackSource(): PlaybackSource? =
-        currentAddonId?.let { addonId -> playing?.let { playbackSourceForStream(addonId, it) } }
+        currentAddonId?.let { addonId ->
+            val automatic = selectedPlaybackSources[playingVideoId]?.automatic == true
+            playing?.let { playbackSourceForStream(addonId, it).copy(automatic = automatic) }
+        }
 
     fun currentPlayingSource(): StreamSource? {
         val addonId = currentAddonId ?: return null
@@ -1746,7 +1756,7 @@ internal fun MediaDetailsScreen(
         playbackSession.sourceFallback.restart()
         if (former != null) {
             manualSourceSwitchVideoIds = manualSourceSwitchVideoIds + picker.episode.id
-            manualSourceFallbacks = manualSourceFallbacks + (picker.episode.id to former)
+            manualSourceFallbacks = manualSourceFallbacks + (picker.episode.id to (former to currentPlaybackSource()))
         } else {
             manualSourceSwitchVideoIds = manualSourceSwitchVideoIds - picker.episode.id
             manualSourceFallbacks = manualSourceFallbacks - picker.episode.id
@@ -1864,15 +1874,13 @@ internal fun MediaDetailsScreen(
                 }
             },
             manualSourceSwitchFailed = {
-                val fallback = manualSourceFallbacks[playingVideoId]
+                val (fallback, source) = manualSourceFallbacks[playingVideoId] ?: (null to null)
                 manualSourceSwitchVideoIds = manualSourceSwitchVideoIds - playingVideoId
                 manualSourceFallbacks = manualSourceFallbacks - playingVideoId
-                if (fallback != null) {
+                if (fallback != null && source != null) {
                     currentAddonId = fallback.addonId
                     currentAddonName = fallback.addonName
-                    selectedPlaybackSources = selectedPlaybackSources + (
-                        playingVideoId to playbackSourceForStream(fallback.addonId, fallback.stream)
-                    )
+                    selectedPlaybackSources = selectedPlaybackSources + (playingVideoId to source)
                     playing = fallback.stream
                     playbackReloadKey += 1L
                     playbackSession.showNotice("Couldn't switch source")
@@ -1908,6 +1916,7 @@ internal fun MediaDetailsScreen(
                 val fallback = playbackSession.sourceFallback
                 val savedSourceWasUsed = failedVideoId in autoRecoverySavedSourceVideoIds
                 val failedSource = currentPlaybackSource() ?: playbackSession.state.request?.source
+                val chosen = listOfNotNull(failedSource, savedPlaybackSourceFor(failedVideoId)).firstOrNull { !it.automatic }
                 fallback.markFailed(identity, failedSource)
                 autoRecoverySavedSourceVideoIds = autoRecoverySavedSourceVideoIds - failedVideoId
                 if (fallback.canTry) {
@@ -1945,9 +1954,7 @@ internal fun MediaDetailsScreen(
                         playbackSession.showNotice("Source failed. Trying ${sourceLabel(next)}")
                         currentAddonId = next.addonId
                         currentAddonName = next.addonName
-                        selectedPlaybackSources = selectedPlaybackSources + (
-                            failedVideoId to playbackSourceForStream(next.addonId, next.stream)
-                        )
+                        selectedPlaybackSources = selectedPlaybackSources + (failedVideoId to automaticSource(next, chosen))
                         autoFallbackStreams = autoFallbackStreams + (failedVideoId to choices)
                         autoResumeStage = AutoResumeStage.Starting
                         playing = next.stream
@@ -4212,7 +4219,7 @@ internal fun ProfileSettingsScreen(
         ProfileRoute.HomeRows -> return HomeRowsSettingsScreen(activeProfile, remember(profileSync.snapshot?.addons, activeProfile?.collections) { profileSync.snapshot?.addons.orEmpty().withCollections(activeProfile?.collections) }, api, state, account, { route = ProfileRoute.Content }, onProfilesChanged, modifier)
         ProfileRoute.Playback -> return PlaybackSettingsScreen(platform, preferences, onPreferencesChanged, { route = ProfileRoute.Settings }, modifier)
         ProfileRoute.Advanced -> return AdvancedSettingsScreen(platform, preferences, onPreferencesChanged, { route = ProfileRoute.Settings }, { route = ProfileRoute.Diagnostics }, modifier)
-        ProfileRoute.Integrations -> return InformationalSettingsScreen("Integrations", "Connected services", listOf("Connect Trakt, Simkl, or MDBList from Settings > Integrations in the conduit web or desktop app. Playback on this device then scrobbles and syncs automatically.", "conduit uses your installed Stremio add-ons directly."), { route = ProfileRoute.Settings }, modifier)
+        ProfileRoute.Integrations -> return IntegrationsScreen(activeProfile?.id, requireNotNull(state.endpoint).baseUrl, account.session.token, api, { route = ProfileRoute.Settings }, onProfileDataChanged, modifier)
         ProfileRoute.Supporters -> return InformationalSettingsScreen("Supporters & contributors", "conduit is open source", listOf("Contributors are acknowledged through the project repository.", "https://github.com/conduit-media/conduit", "A server-funding goal will appear here once a verified funding source is configured."), { route = ProfileRoute.Settings }, modifier)
         ProfileRoute.Privacy -> return InformationalSettingsScreen("Privacy policy", "Your server, your data", listOf("conduit stores account, profile, library, and viewing data on the server you choose.", "https://github.com/conduit-media/conduit#data-and-privacy-model"), { route = ProfileRoute.Settings }, modifier)
         ProfileRoute.Licenses -> return InformationalSettingsScreen("Licenses & attribution", "Open-source software", licenseNotices, { route = ProfileRoute.Settings }, modifier, showTmdb = account.bootstrap.tmdbEnabled)
@@ -4242,7 +4249,7 @@ internal fun ProfileSettingsScreen(
                 SettingEntry("Content & discovery", "Add-ons, home rows, and notifications", Icons.Outlined.Explore),
                 SettingEntry("Playback", "Player and subtitles", Icons.Outlined.Movie),
                 SettingEntry("Profile data", "Import and export", Icons.Outlined.Inventory2),
-                SettingEntry("Integrations", "Connected media services", Icons.Outlined.Link),
+                SettingEntry("Integrations", "Jellyfin, Plex, Emby, and Silo", Icons.Outlined.Link),
             )),
             SettingSection("About", listOf(
                 SettingEntry("Supporters & contributors", "Community and open source", Icons.Outlined.FavoriteBorder),
@@ -5377,8 +5384,9 @@ private fun AddonManagerScreen(
             confirm = DialogAction("Remove", destructive = true) { removeTarget = null; runMutation { base, token, id -> api.removeAddon(base, token, id, target.id) } },
         )
     }
-    val activeCount = addons.count { it.enabled }
-    val catalogCount = addons.filter { it.enabled }.sumOf { it.manifest["catalogs"]?.let { value -> runCatching { value.jsonArray.size }.getOrDefault(0) } ?: 0 }
+    val listed = addons.filter { it.mediaServer == null }
+    val activeCount = listed.count { it.enabled }
+    val catalogCount = listed.filter { it.enabled }.sumOf { it.manifest["catalogs"]?.let { value -> runCatching { value.jsonArray.size }.getOrDefault(0) } ?: 0 }
     Column(modifier.fillMaxSize()) {
         ProfileHeader("Add-ons", onBack)
         SyncStatusRow(sync, onChanged)
@@ -5387,7 +5395,7 @@ private fun AddonManagerScreen(
         item { AddonSectionLabel("Overview") }
         item { Surface(color = SettingsGroupColor, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                listOf(addons.size to "Add-ons", activeCount to "Active", catalogCount to "Catalogs").forEachIndexed { index, stat ->
+                listOf(listed.size to "Add-ons", activeCount to "Active", catalogCount to "Catalogs").forEachIndexed { index, stat ->
                     if (index > 0) VerticalDivider(Modifier.height(54.dp), color = Color.White.copy(.1f))
                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) { Text("${stat.first}", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text(stat.second, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
@@ -5418,8 +5426,8 @@ private fun AddonManagerScreen(
         error?.let { item { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp)) } }
         item { AddonSectionLabel("Installed add-ons") }
         // Without a snapshot the list is unknown, not empty.
-        if (addons.isEmpty() && sync.snapshot != null) item { Text("No add-ons installed.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(20.dp)) }
-        items(addons, key = { it.id }) { addon ->
+        if (listed.isEmpty() && sync.snapshot != null) item { Text("No add-ons installed.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(20.dp)) }
+        items(listed, key = { it.id }) { addon ->
             val index = addons.indexOfFirst { it.id == addon.id }
             val name = addon.manifest["name"]?.jsonPrimitive?.contentOrNull ?: addon.manifestId
             val description = addon.manifest["description"]?.jsonPrimitive?.contentOrNull ?: addon.manifestUrl
@@ -5441,8 +5449,8 @@ private fun AddonManagerScreen(
                         ConduitSwitch(addon.enabled, { enabled -> runMutation { base, token, id -> api.setAddonEnabled(base, token, id, addon.id, enabled) } }, enabled = !linked && !busy)
                     }
                     if (!linked) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        IconButton(onClick = { runMutation { base, token, id -> api.moveAddon(base, token, id, addon.id, index - 1) } }, enabled = index > 0 && !busy) { Icon(Icons.Rounded.ArrowUpward, "Move $name up") }
-                        IconButton(onClick = { runMutation { base, token, id -> api.moveAddon(base, token, id, addon.id, index + 1) } }, enabled = index < addons.lastIndex && !busy) { Icon(Icons.Rounded.ArrowDownward, "Move $name down") }
+                        IconButton(onClick = { runMutation { base, token, id -> api.moveAddon(base, token, id, addon.id, index - 1) } }, enabled = addon != listed.first() && !busy) { Icon(Icons.Rounded.ArrowUpward, "Move $name up") }
+                        IconButton(onClick = { runMutation { base, token, id -> api.moveAddon(base, token, id, addon.id, index + 1) } }, enabled = addon != listed.last() && !busy) { Icon(Icons.Rounded.ArrowDownward, "Move $name down") }
                         IconButton(onClick = { runMutation { base, token, id -> api.installAddon(base, token, id, addon.manifestUrl) } }, enabled = !busy) { Icon(Icons.Rounded.Refresh, "Refresh $name") }
                         if (configurable) Icon(Icons.Rounded.Settings, "Configurable", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(12.dp))
                         IconButton(onClick = { removeTarget = addon }, enabled = !busy) { Icon(Icons.Rounded.DeleteOutline, "Remove $name", tint = MaterialTheme.colorScheme.error) }

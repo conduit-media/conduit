@@ -6,6 +6,7 @@ mod collections;
 mod data;
 mod home_rows;
 mod integrations;
+mod media_servers;
 mod migrate;
 mod pins;
 mod profile;
@@ -38,6 +39,7 @@ use gpui::{
 };
 use home_rows::HomeRows;
 use integrations::Integrations;
+use media_servers::MediaServers;
 use profile::ProfileSettings;
 use std::{ops::RangeInclusive, sync::Arc, time::Duration};
 use torrents::TorrentCache;
@@ -82,6 +84,8 @@ pub enum SettingsEvent {
     LiveTv(bool),
     /// The open profile's collections changed.
     Collections(Vec<Collection>),
+    /// Media servers changed, or what was watched on them.
+    MediaServers,
     AddOns,
     Updates,
     /// Shows this page now. The next visit starts there.
@@ -161,7 +165,8 @@ const ENTRIES: [Entry; 10] = [
         page: Page::Integrations,
         group: "General",
         title: "Integrations",
-        keywords: "connected media services trakt simkl mdblist scrobble sync watchlist history",
+        keywords: "connected media services servers jellyfin plex emby silo trakt simkl \
+                   mdblist scrobble sync watchlist history",
         icon: "link-horizontal",
     },
     Entry {
@@ -214,7 +219,7 @@ enum Content {
     Account(Entity<AccountSettings>),
     /// Servers without collections only have the rows on Home.
     Discovery(Option<Entity<Collections>>, Entity<HomeRows>),
-    Integrations(Entity<Integrations>),
+    Integrations(Entity<MediaServers>, Entity<Integrations>),
     Data(Entity<DataSettings>),
     /// Builds without the torrent helper have no cache to show.
     Playback(Option<Entity<TorrentCache>>),
@@ -313,8 +318,12 @@ impl SettingsPage {
             }
             Page::Integrations => {
                 let profile = self.profile.id.clone();
+                let servers = {
+                    let (api, page, profile) = (api.clone(), this.clone(), profile.clone());
+                    cx.new(|cx| MediaServers::new(api, page, profile, cx))
+                };
                 let integrations = cx.new(|cx| Integrations::new(api, this, profile, cx));
-                Content::Integrations(integrations)
+                Content::Integrations(servers, integrations)
             }
             Page::Data => {
                 let profile = self.profile.clone();
@@ -1241,7 +1250,12 @@ impl Render for SettingsPage {
             (Content::Discovery(collections, rows), _) => {
                 self.discovery(collections, rows, wide, cx)
             }
-            (Content::Integrations(integrations), _) => div().child(integrations.clone()),
+            (Content::Integrations(servers, integrations), _) => div()
+                .flex()
+                .flex_col()
+                .gap(px(GAP))
+                .child(servers.clone())
+                .child(integrations.clone()),
             (Content::Data(data), _) => div().child(data.clone()),
             (Content::Playback(cache), _) => self.playback(&preferences, cache.as_ref(), wide, cx),
             (_, Page::Advanced) => self.advanced(&preferences, cx),

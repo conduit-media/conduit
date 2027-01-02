@@ -97,6 +97,8 @@ export interface InstalledAddon {
   manifest: AddonManifest
   position: number
   enabled: boolean
+  /** Set on a connected media server, which the server presents as an add-on. */
+  mediaServer?: string
 }
 
 export interface LibraryItem {

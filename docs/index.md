@@ -35,6 +35,8 @@ watch progress. Clients fetch catalogs and media directly from add-ons and sourc
 - **Watch parties.** [Watch in sync](watch-parties.md) with your household or guests.
 - **Casting.** [Play on a TV](casting.md) with Google Cast or AirPlay from the
   mobile app.
+- **Jellyfin, Plex, Emby, and Silo.** [Browse and play your own libraries](media-servers.md)
+  with progress in sync.
 - **Trakt, Simkl, and MDBList.** [Sync history and watchlists](integrations.md).
 - **Your data.** [Export a profile](portable-profile-format.md), or bring one over
   from Stremio or Nuvio with the web or desktop app.

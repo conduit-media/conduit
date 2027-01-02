@@ -212,6 +212,9 @@ function assertPlaybackSource(value: unknown, path: string): asserts value is Pl
   assertOptionalString(value.title, `${path}.title`, 500)
   assertOptionalString(value.filename, `${path}.filename`, 500)
   assertOptionalString(value.bingeGroup, `${path}.bingeGroup`, 500)
+  if (value.automatic !== undefined && typeof value.automatic !== "boolean") {
+    throw new Error(`${path}.automatic must be a boolean`)
+  }
 }
 function assertTimestamp(value: unknown, path: string): asserts value is string {
   if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) throw new Error(`${path} must be an ISO timestamp`)

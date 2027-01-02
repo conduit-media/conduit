@@ -92,7 +92,7 @@ type ProgressOperation =
 export class AliasConflict extends Error {}
 
 export function registerProgressSyncRoutes(app: FastifyInstance, context: RouteContext) {
-  const { auth, db, integrations } = context
+  const { auth, db, integrations, mediaServers } = context
 
   app.post(
     "/v1/profiles/:profileId/progress/operations",
@@ -223,7 +223,10 @@ export function registerProgressSyncRoutes(app: FastifyInstance, context: RouteC
             .values({ profileId, operationId, revision, generation: state.generation, result })
           return result
         })
-        if (upserted) integrations?.onProgress(profileId, upserted)
+        if (upserted) {
+          integrations?.onProgress(profileId, upserted)
+          mediaServers?.onProgress(profileId, upserted)
+        }
         return result
       } catch (error) {
         if (error instanceof AliasConflict) return reply.conflict(error.message)

@@ -125,6 +125,7 @@ for navigation and search, or browse the Markdown guides below.
 - [Updates and track switching](docs/updates.md)
 - [Mobile development and release](docs/mobile-development.md)
 - [Watch parties](docs/watch-parties.md)
+- [Jellyfin, Plex, Emby, and Silo](docs/media-servers.md)
 - [Trakt, Simkl, and MDBList](docs/integrations.md)
 - [Media compatibility](docs/media-compatibility.md)
 - [Development guide](docs/development.md)
@@ -170,8 +171,7 @@ account access. They solve different problems, and users should keep both.
 The desktop app is now a native Rust app in place of the earlier Electron one.
 The next targets are release hardening for Android and iOS, and testing the
 [Android TV interface](docs/installation.md#android-tv-and-google-tv) on real
-devices. tvOS is planned, and first-class Jellyfin/Plex integration is
-longer-term work. Movies and episodes can be downloaded for offline viewing on
+devices. tvOS is planned. Movies and episodes can be downloaded for offline viewing on
 phones and tablets. See the [Roadmap](docs/roadmap.md).
 
 Conduit is intentionally not becoming a general reader or media inbox. YouTube,

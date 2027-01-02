@@ -86,7 +86,7 @@ The following are deliberately outside the current mobile release scope:
 - PiP validation across the physical-device matrix;
 - connecting Trakt, Simkl, or MDBList in the app: that is done on web or desktop,
   and the server then syncs mobile playback too;
-- debrid provider, Jellyfin, or Plex integrations;
+- debrid provider integrations;
 - push notifications and background catalog refresh ([new episodes](episode-notifications.md)
   are scheduled on the device from dates the app already has); and
 - store distribution, automated store submission, and production signing for

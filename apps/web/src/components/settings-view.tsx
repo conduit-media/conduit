@@ -62,6 +62,7 @@ import { serverDisplayName as formatServerDisplayName } from "../lib/server"
 import { Button } from "./ui/button"
 import { Input } from "./ui/input"
 import type { AppSection } from "./app-sidebar"
+import { MediaServersSettings } from "./media-servers-settings"
 import { MigrateSettings } from "./migrate-settings"
 import { ParentalPinField } from "./pin-input"
 import { PinSettings } from "./pin-settings"
@@ -145,7 +146,7 @@ const settingsEntries: SettingsEntry[] = [
     id: "integrations",
     group: "General",
     title: "Integrations",
-    keywords: "connected media services trakt simkl mdblist scrobble sync watchlist history",
+    keywords: "connected media servers services jellyfin plex emby silo trakt simkl mdblist scrobble sync watchlist history",
     icon: Link2,
   },
   {
@@ -1195,6 +1196,7 @@ function IntegrationsSettings({ profile }: { profile: Profile }) {
 
   return (
     <div className="space-y-7">
+      <MediaServersSettings profileId={profile.id} />
       <Section title="Tracking">
         {integrations.isError && (
           <p className="p-5 text-sm text-red-300">

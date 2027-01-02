@@ -9,7 +9,7 @@ import { copyAddons, resolveAddonProfileId } from "../addon-sharing.js"
 import { canAccessProfile, normalizeManifestUrl, requireUser } from "./helpers.js"
 
 export function registerAddonRoutes(app: FastifyInstance, context: RouteContext) {
-  const { auth, config, db } = context
+  const { auth, config, db, mediaServers } = context
 
   app.get(
     "/v1/profiles/:profileId/addons",
@@ -26,6 +26,8 @@ export function registerAddonRoutes(app: FastifyInstance, context: RouteContext)
         return reply.forbidden()
       }
 
+      // A linked profile uses the other one's add-ons, but never its media servers.
+      const servers = (await mediaServers?.addons(profileId)) ?? []
       const effectiveProfileId = await resolveAddonProfileId(db, profileId)
       const addons = await db
         .select()
@@ -34,14 +36,17 @@ export function registerAddonRoutes(app: FastifyInstance, context: RouteContext)
         .orderBy(asc(addonInstallations.position), asc(addonInstallations.createdAt))
 
       return {
-        addons: addons.map((addon) => ({
-          id: addon.id,
-          manifestId: addon.manifestId,
-          manifestUrl: decryptSecret(addon.manifestUrlEncrypted, config.addonEncryptionKey),
-          manifest: enrichDefaultManifest(addon.manifest),
-          position: addon.position,
-          enabled: addon.enabled,
-        })),
+        addons: [
+          ...servers.filter((server) => server.listedFirst),
+          ...addons.map((addon) => ({
+            id: addon.id,
+            manifestId: addon.manifestId,
+            manifestUrl: decryptSecret(addon.manifestUrlEncrypted, config.addonEncryptionKey),
+            manifest: enrichDefaultManifest(addon.manifest),
+            enabled: addon.enabled,
+          })),
+          ...servers.filter((server) => !server.listedFirst),
+        ].map((addon, position) => ({ ...addon, position })),
       }
     },
   )
@@ -78,6 +83,10 @@ export function registerAddonRoutes(app: FastifyInstance, context: RouteContext)
         return reply.badRequest("manifest must include a non-empty id and name")
       }
       const url = normalizeManifestUrl(body.manifestUrl)
+      // Installed add-ons are copied and exported, which must not happen to a media server.
+      if (new URL(url).pathname.includes("/v1/media-addon/")) {
+        return reply.badRequest("Connect media servers in Settings > Integrations")
+      }
       const [position] = await db
         .select({
           value: sql<number>`coalesce(max(${addonInstallations.position}), -1) + 1`,
@@ -160,6 +169,8 @@ export function registerAddonRoutes(app: FastifyInstance, context: RouteContext)
         return reply.conflict("This profile uses another profile's add-ons")
       }
 
+      // Apps from before media servers list them with the add-ons.
+      if (await mediaServers?.disconnect(profileId, addonId)) return reply.code(204).send()
       await db
         .delete(addonInstallations)
         .where(and(eq(addonInstallations.id, addonId), eq(addonInstallations.profileId, profileId)))
@@ -201,10 +212,15 @@ export function registerAddonRoutes(app: FastifyInstance, context: RouteContext)
             .from(addonInstallations)
             .where(eq(addonInstallations.profileId, profileId))
             .orderBy(asc(addonInstallations.position), asc(addonInstallations.createdAt))
+          // Apps count the media servers that come before the add-ons.
+          const servers = ((await mediaServers?.list(profileId)) ?? []).filter(
+            (server) => server.listedFirst,
+          )
+          const position = Math.max(0, body.position - servers.length)
           const current = rows.findIndex((row) => row.id === addonId)
           if (current >= 0) {
             const [moved] = rows.splice(current, 1)
-            rows.splice(Math.min(body.position, rows.length), 0, moved!)
+            rows.splice(Math.min(position, rows.length), 0, moved!)
             await Promise.all(
               rows.map((row, position) =>
                 tx

@@ -74,16 +74,11 @@ Self-hosting will remain a core deployment model.
 
 ## Jellyfin and Plex
 
-Jellyfin and Plex integration is a high-value future direction because it keeps
-Conduit focused on film and television while unifying personal and add-on-based
-libraries.
+Profiles can [connect media servers](media-servers.md) to browse, play, and sync
+their own libraries.
 
 Potential capabilities:
 
-- Browse personal server libraries alongside add-on catalogs
-- Resolve duplicate titles across sources
-- Synchronize watch state and continue-watching progress
-- Choose between local-server and add-on streams
 - Send supported downloads into a user's own Jellyfin/Plex library workflow
 - Preserve a single Conduit progress view while respecting source ownership
 

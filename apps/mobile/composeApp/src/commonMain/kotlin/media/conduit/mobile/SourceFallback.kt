@@ -68,9 +68,14 @@ class SourceFallback internal constructor(
 
     fun hasFailed(source: StreamSource): Boolean = sourceOf(source).sourceKey in failed
 
-    /** The source most like [like] that has not failed yet, counted as one try. */
+    /**
+     * The source most like [like] that has not failed yet, counted as one try. A media server that
+     * failed is probably down, so its other qualities come last.
+     */
     fun next(streams: List<StreamSource>, like: PlaybackSource?): StreamSource? {
-        val next = rank(streams, like).firstOrNull { !hasFailed(it) }
+        val servers = streams.filter { it.mediaServer && hasFailed(it) }.map { it.addonId }.toSet()
+        val left = rank(streams, like).filterNot(::hasFailed)
+        val next = left.firstOrNull { it.addonId !in servers } ?: left.firstOrNull()
         if (next == null) noneLeft = true else tries += 1
         return next
     }

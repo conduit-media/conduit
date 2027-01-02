@@ -124,6 +124,27 @@ describe("AddonsView", () => {
     ])
   })
 
+  it("leaves media servers to the settings", async () => {
+    const [first] = addons
+    const server: InstalledAddon = {
+      ...first,
+      id: "server",
+      mediaServer: "jellyfin",
+      manifest: { ...first.manifest, name: "Living Room" },
+    }
+    await render([server, { ...first, position: 1 }])
+    expect(host.textContent).not.toContain("Living Room")
+    const up = host.querySelector<HTMLButtonElement>('[aria-label="Move Sample Add-on up"]')
+    expect(up?.disabled).toBe(true)
+
+    await render([first, { ...server, position: 1 }])
+    const down = host.querySelector<HTMLButtonElement>('[aria-label="Move Sample Add-on down"]')
+    expect(down?.disabled).toBe(true)
+
+    await render([server])
+    expect(host.textContent).toContain("No add-ons installed yet.")
+  })
+
   it("shows an accessible update error and clears it after a successful retry", async () => {
     mocks.api
       .mockRejectedValueOnce(new Error("Could not update add-on"))

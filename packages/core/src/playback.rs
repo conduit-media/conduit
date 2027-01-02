@@ -42,7 +42,23 @@ pub struct StreamCandidate {
     pub addon_id: String,
     #[serde(default)]
     pub addon_name: String,
+    /// Comes from a media server the profile connected, and not from an add-on.
+    #[serde(default)]
+    pub media_server: bool,
     pub stream: Stream,
+}
+
+impl StreamCandidate {
+    /// What to remember when conduit picks this source by itself. A media server then does not count
+    /// as chosen, unless it already was for this title.
+    pub fn automatic_source(&self, chosen: Option<&PlaybackSource>) -> PlaybackSource {
+        PlaybackSource {
+            automatic: self.media_server
+                && !chosen
+                    .is_some_and(|source| !source.automatic && source.addon_id == self.addon_id),
+            ..playback_source(self.addon_id.clone(), &self.stream)
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -63,6 +79,9 @@ pub struct PlaybackSource {
     pub filename: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub binge_group: Option<String>,
+    /// A media server's source that conduit picked, and not the viewer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automatic: bool,
 }
 
 pub fn playback_source(addon_id: String, stream: &Stream) -> PlaybackSource {
@@ -89,7 +108,45 @@ pub fn playback_source(addon_id: String, stream: &Stream) -> PlaybackSource {
             .behavior_hints
             .as_ref()
             .and_then(|hints| hints.binge_group.clone()),
+        automatic: false,
     }
+}
+
+/// The order to list sources in: as given, but with media servers first once the viewer chose one
+/// for the title.
+pub fn order_streams(streams: &[StreamCandidate], chosen: Option<&PlaybackSource>) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..streams.len()).collect();
+    let chosen = chosen.filter(|source| {
+        !source.automatic
+            && streams
+                .iter()
+                .any(|it| it.media_server && it.addon_id == source.addon_id)
+    });
+    if let Some(chosen) = chosen {
+        order.sort_by_key(|&index| {
+            let candidate = &streams[index];
+            (
+                !candidate.media_server,
+                candidate.addon_id != chosen.addon_id,
+            )
+        });
+    }
+    order
+}
+
+/// The source to go on with. One of a media server that conduit picked has no claim to be next, so
+/// the order decides again.
+pub fn select_resumed_stream(
+    streams: &[StreamCandidate],
+    source: Option<&PlaybackSource>,
+    p2p_available: bool,
+) -> Option<usize> {
+    if source.is_some_and(|source| source.automatic) {
+        return rank_streams_with_p2p(streams, None, None, p2p_available)
+            .first()
+            .copied();
+    }
+    select_saved_stream_with_p2p(streams, source, p2p_available)
 }
 
 pub fn select_saved_stream(
@@ -193,6 +250,7 @@ pub fn rank_streams(
     rank_streams_with_p2p(streams, previous, saved, false)
 }
 
+/// Best first. Media servers stay before or after the add-ons, as listed.
 pub fn rank_streams_with_p2p(
     streams: &[StreamCandidate],
     previous: Option<&PlaybackSource>,
@@ -200,6 +258,19 @@ pub fn rank_streams_with_p2p(
     p2p_available: bool,
 ) -> Vec<usize> {
     let target_resolution = previous.and_then(playback_source_resolution);
+    let previous = previous.filter(|source| !source.automatic);
+    let saved = saved.filter(|source| !source.automatic);
+    let first_addon = streams.iter().position(|it| !it.media_server);
+    let tier = |index: usize| match first_addon {
+        Some(first) if streams[index].media_server => {
+            if index < first {
+                0
+            } else {
+                2
+            }
+        }
+        _ => 1,
+    };
     let previous_group = previous
         .and_then(|source| source.binge_group.as_deref())
         .map(str::trim)
@@ -214,6 +285,7 @@ pub fn rank_streams_with_p2p(
             }),
             previous_group
                 .is_none_or(|group| stream_binge_group(&left_stream.stream) != Some(group)),
+            tier(left),
             previous.is_none_or(|source| source.addon_id != left_stream.addon_id),
             resolution_rank(stream_resolution(&left_stream.stream), target_resolution),
             left,
@@ -224,6 +296,7 @@ pub fn rank_streams_with_p2p(
             }),
             previous_group
                 .is_none_or(|group| stream_binge_group(&right_stream.stream) != Some(group)),
+            tier(right),
             previous.is_none_or(|source| source.addon_id != right_stream.addon_id),
             resolution_rank(stream_resolution(&right_stream.stream), target_resolution),
             right,
@@ -505,6 +578,7 @@ mod tests {
         StreamCandidate {
             addon_id: addon_id.into(),
             addon_name: addon_id.into(),
+            media_server: false,
             stream: Stream {
                 url: Some(url.into()),
                 external_url: None,
@@ -623,11 +697,81 @@ mod tests {
             title: None,
             filename: None,
             binge_group: Some("show-release".into()),
+            automatic: false,
         };
         let streams = vec![higher, lower, binge, saved_candidate];
         assert_eq!(
             rank_streams(&streams, Some(&previous), Some(&saved)),
             vec![3, 2, 1, 0]
+        );
+    }
+
+    fn on_server(server: &str, name: &str) -> StreamCandidate {
+        let mut source = candidate(server, &format!("https://{server}.example/{name}"));
+        source.media_server = true;
+        source.stream.name = Some(name.into());
+        source.stream.behavior_hints = Some(StreamBehaviorHints {
+            filename: None,
+            binge_group: Some(server.into()),
+        });
+        source
+    }
+
+    #[test]
+    fn media_servers_stay_where_they_are_listed() {
+        let mut addon = candidate("addon", "https://addon.example/720");
+        addon.stream.name = Some("720p".into());
+        let failed = playback_source("gone".into(), &on_server("gone", "1080p").stream);
+        // The server's picture is closer to the one before, which does not put it ahead.
+        let after = [addon.clone(), on_server("jellyfin", "1080p")];
+        assert_eq!(rank_streams(&after, Some(&failed), None), vec![0, 1]);
+        let before = [on_server("jellyfin", "1080p"), addon];
+        assert_eq!(rank_streams(&before, None, None), vec![0, 1]);
+    }
+
+    #[test]
+    fn media_servers_come_first_once_one_was_chosen() {
+        let streams = [
+            candidate("addon", "https://addon.example/video"),
+            on_server("plex", "1080p"),
+            on_server("jellyfin", "1080p"),
+            on_server("jellyfin", "720p"),
+        ];
+        let chosen = playback_source("jellyfin".into(), &streams[2].stream);
+        assert_eq!(order_streams(&streams, Some(&chosen)), vec![2, 3, 1, 0]);
+
+        let addon = playback_source("addon".into(), &streams[0].stream);
+        assert_eq!(order_streams(&streams, Some(&addon)), vec![0, 1, 2, 3]);
+        assert_eq!(order_streams(&streams, None), vec![0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn a_media_server_conduit_picked_does_not_count_as_chosen() {
+        let streams = [
+            candidate("addon", "https://addon.example/video"),
+            on_server("jellyfin", "1080p"),
+        ];
+        let picked = streams[1].automatic_source(None);
+        assert!(picked.automatic);
+        assert_eq!(order_streams(&streams, Some(&picked)), vec![0, 1]);
+        assert_eq!(
+            rank_streams(&streams, Some(&picked), Some(&picked)),
+            vec![0, 1]
+        );
+        assert_eq!(
+            select_resumed_stream(&streams, Some(&picked), false),
+            Some(0)
+        );
+        // It is still the one last used.
+        assert_eq!(select_saved_stream(&streams, Some(&picked)), Some(1));
+
+        // Going on with a chosen server keeps it chosen. Add-ons are not marked.
+        let chosen = playback_source("jellyfin".into(), &streams[1].stream);
+        assert!(!streams[1].automatic_source(Some(&chosen)).automatic);
+        assert!(!streams[0].automatic_source(None).automatic);
+        assert_eq!(
+            select_resumed_stream(&streams, Some(&chosen), false),
+            Some(1)
         );
     }
 }
@@ -641,6 +785,7 @@ mod p2p_capability_tests {
         let sources = vec![StreamCandidate {
             addon_id: "local".into(),
             addon_name: "Local".into(),
+            media_server: false,
             stream,
         }];
         assert!(rank_streams(&sources, None, None).is_empty());

@@ -69,6 +69,20 @@ enum DomainAction {
         #[serde(default)]
         p2p_available: bool,
     },
+    SelectResumedStream {
+        streams: Vec<StreamCandidate>,
+        source: Option<PlaybackSource>,
+        #[serde(default)]
+        p2p_available: bool,
+    },
+    OrderStreams {
+        streams: Vec<StreamCandidate>,
+        chosen: Option<PlaybackSource>,
+    },
+    AutomaticSource {
+        candidate: StreamCandidate,
+        chosen: Option<PlaybackSource>,
+    },
     SelectSingleStream {
         streams: Vec<StreamCandidate>,
         excluded: Option<Stream>,
@@ -241,6 +255,21 @@ pub fn evaluate_json(json: &str) -> String {
             source.as_ref(),
             p2p_available,
         )),
+        DomainAction::SelectResumedStream {
+            streams,
+            source,
+            p2p_available,
+        } => value_response(crate::playback::select_resumed_stream(
+            &streams,
+            source.as_ref(),
+            p2p_available,
+        )),
+        DomainAction::OrderStreams { streams, chosen } => {
+            value_response(crate::playback::order_streams(&streams, chosen.as_ref()))
+        }
+        DomainAction::AutomaticSource { candidate, chosen } => {
+            value_response(candidate.automatic_source(chosen.as_ref()))
+        }
         DomainAction::SelectSingleStream {
             streams,
             excluded,
