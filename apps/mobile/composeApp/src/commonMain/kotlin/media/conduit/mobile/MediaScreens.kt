@@ -4243,16 +4243,14 @@ internal fun ProfileSettingsScreen(
         )
         ProfileRoute.Settings -> Unit
     }
-    val profileDownloads = LocalDownloads.current
     val sections = remember {
         listOf(
             SettingSection("Account", listOf(
                 SettingEntry("Profile", "Profiles and viewing stats", Icons.Outlined.Person),
                 SettingEntry("Sign-in & security", "Password and recovery codes", Icons.Outlined.Lock),
             )),
-            SettingSection("General", listOfNotNull(
+            SettingSection("General", listOf(
                 SettingEntry("Watch history", "Recently watched", Icons.Outlined.History),
-                SettingEntry("Downloads", "Videos saved for offline viewing", Icons.Outlined.Download).takeIf { profileDownloads != null },
                 SettingEntry("Appearance & layout", "Theme and navigation", Icons.Outlined.Tune),
                 SettingEntry("Content & discovery", "Add-ons, home rows, and notifications", Icons.Outlined.Explore),
                 SettingEntry("Playback", "Player and subtitles", Icons.Outlined.Movie),
@@ -4285,7 +4283,6 @@ internal fun ProfileSettingsScreen(
                 historyFromLibrary = false
                 route = ProfileRoute.History
             }
-            "Downloads" -> profileDownloads?.openScreen()
             "Appearance & layout" -> route = ProfileRoute.Appearance
             "Content & discovery" -> route = ProfileRoute.Content
             "Playback" -> route = ProfileRoute.Playback

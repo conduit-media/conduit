@@ -143,6 +143,30 @@ class OfflineExperienceTest {
     }
 
     @Test
+    fun backFromDownloadsReturnsToTheTitleThatLinkedThere() {
+        seedAccount()
+        val downloads = AndroidDownloads.get(InstrumentationRegistry.getInstrumentation().targetContext)
+        downloads.items.value.forEach { downloads.remove(it.id) }
+        downloads.add(Download("arrival", profileCacheScope("http://127.0.0.1:18745", "fixture@example.test"), "issue45-profile",
+            "movie", "fixture:0", "fixture:0", "Arrival", PlaybackSource("addon", "url:test", "url"), "https://example.test/video.mp4",
+            state = DownloadState.Paused))
+        ActivityScenario.launch(MainActivity::class.java).use {
+            compose.waitUntil(30_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("Offline · showing saved activity")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Library").performClick()
+            compose.onNodeWithContentDescription("Arrival").performClick()
+            compose.waitUntil(15_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("Resume")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Resume").performClick()
+            compose.waitUntil(15_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("In downloads")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("In downloads").performClick()
+            compose.onNodeWithContentDescription("Cancel").assertIsDisplayed()
+            androidx.test.espresso.Espresso.pressBack()
+            compose.waitUntil(15_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("Resume")).fetchSemanticsNodes().isNotEmpty() }
+            androidx.test.espresso.Espresso.pressBack()
+            compose.onNodeWithContentDescription("Open downloads").assertIsDisplayed()
+        }
+    }
+
+    @Test
     fun signingOutOfALockedProfileAsksBeforeDeletingDownloads() {
         seedAccount(profileLock = "locked")
         val downloads = AndroidDownloads.get(InstrumentationRegistry.getInstrumentation().targetContext)
