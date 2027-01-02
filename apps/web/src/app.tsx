@@ -32,7 +32,7 @@ import {
   posterTitleClass,
 } from "./lib/poster-layout"
 import { collectionFor, loadCollection, withCollections } from "./lib/collections"
-import { heroTitle } from "./lib/home-hero"
+import { heroTitles } from "./lib/home-hero"
 import { trailerOf } from "./lib/trailers"
 import { arrangeHomeRows, type HomeRow } from "./lib/home-rows"
 import { ProfileLockScreen } from "./components/profile-lock-screen"
@@ -1523,7 +1523,7 @@ function catalogItemFromPartyMedia(media: WatchPartyMedia): CatalogItem {
 }
 
 type HomeFeedItem =
-  | { key: "hero"; kind: "hero"; item?: CatalogItem }
+  | { key: "hero"; kind: "hero"; items: CatalogItem[] }
   | { key: "continue"; kind: "continue"; items: WatchProgress[] }
   | { key: "error"; kind: "error"; errors: string[] }
   | { key: string; kind: "catalog"; row: HomeRow; items: CatalogItem[] }
@@ -1638,12 +1638,16 @@ function MediaHome({
   const allowed = useMemo(() => new Set(allowedShelfItems.items), [allowedShelfItems.items])
   const allowedProgress = useAllowedTitles(continueWatching.data ?? NO_PROGRESS, progressTitle)
   const [showsHero] = useState(() => readPreferences().homeHero)
-  // Picked once, so the title does not change while Home is open, unless the age limit does.
-  const [pickedHero, setPickedHero] = useState<{ item: CatalogItem; limit: number | null }>()
-  let hero = pickedHero?.limit === limit ? pickedHero.item : undefined
-  if (!hero && showsHero) {
-    hero = heroTitle(shelves.map(({ items }) => items.filter((item) => allowed.has(item))))
-    if (hero) setPickedHero({ item: hero, limit })
+  // Picked once, so the titles do not change while Home is open, unless the age limit does.
+  const [pickedHero, setPickedHero] = useState<{ items: CatalogItem[]; limit: number | null }>()
+  const [heroIndex, setHeroIndex] = useState(0)
+  let hero = pickedHero?.limit === limit ? pickedHero.items : []
+  if (!hero.length && showsHero && !allowedShelfItems.checking) {
+    hero = heroTitles(shelves.map(({ items }) => items.filter((item) => allowed.has(item))))
+    if (hero.length) {
+      setPickedHero({ items: hero, limit })
+      setHeroIndex(0)
+    }
   }
   const select = (item: CatalogItem) => {
     setReturnHomeFromStreamSelection(false)
@@ -1653,8 +1657,8 @@ function MediaHome({
     setSelectedItem(item)
   }
   const feedItems: HomeFeedItem[] = [
-    ...(hero || (showsHero && catalogs.isLoading)
-      ? [{ key: "hero" as const, kind: "hero" as const, item: hero }]
+    ...(hero.length || (showsHero && (catalogs.isLoading || allowedShelfItems.checking))
+      ? [{ key: "hero" as const, kind: "hero" as const, items: hero }]
       : []),
     ...(allowedProgress.items.length
       ? [{ key: "continue" as const, kind: "continue" as const, items: allowedProgress.items }]
@@ -1689,7 +1693,16 @@ function MediaHome({
         itemKey={(item) => item.key}
         renderItem={(feedItem) => {
           if (feedItem.kind === "hero") {
-            return <HomeHero item={feedItem.item} profileId={profile.id} onSelect={select} />
+            return (
+              <HomeHero
+                items={feedItem.items}
+                index={heroIndex}
+                onIndexChange={setHeroIndex}
+                covered={Boolean(openItem)}
+                profileId={profile.id}
+                onSelect={select}
+              />
+            )
           }
           if (feedItem.kind === "continue") {
             return (

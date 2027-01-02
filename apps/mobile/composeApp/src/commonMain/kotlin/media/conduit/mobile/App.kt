@@ -53,10 +53,12 @@ import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.runtime.*
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -83,6 +85,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.layout
+import kotlinx.coroutines.flow.first
+import androidx.compose.ui.platform.LocalFocusManager
+import kotlin.math.roundToInt
+import androidx.compose.ui.util.lerp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.LineBreak
@@ -1571,6 +1577,8 @@ private fun AppShell(
                 }
             }
         }
+        val heroSlack = with(LocalDensity.current) { 24.dp.roundToPx() }
+        val atHero by remember(homeListState, heroSlack) { derivedStateOf { homeListState.isAtHero(heroSlack) } }
         FadingChrome(tv == null && topChromeVisible, Modifier.align(Alignment.TopCenter), screens = screens) {
             MainTopBar(
                 profiles = profiles,
@@ -1610,6 +1618,7 @@ private fun AppShell(
                 onOpenQueue = { queueManagerOpen = true },
                 onSignOut = onSignOut,
                 backdrop = glassBackdrop,
+                compactSearch = !expanded && state.destination == AppDestination.Home && atHero,
                 modifier = if (expanded) Modifier.padding(start = 80.dp) else Modifier,
             )
         }
@@ -3134,15 +3143,21 @@ private fun StatusBarDim(modifier: Modifier = Modifier) {
     )
 }
 
-/** The header's glass: the logo and profile circles at the ends, and the search pill filling the space between. */
-private fun Density.headerGlassPieces(size: Size): List<RoundRect> {
+/**
+ * The header's glass: the logo and profile circles at the ends, and the search pill filling the space between.
+ * At [compact] 1 the pill is a third circle next to the profile.
+ */
+private fun Density.headerGlassPieces(size: Size, compact: Float): List<RoundRect> {
     val button = HeaderButtonSize.toPx()
     val gap = HeaderGap.toPx()
     val radius = CornerRadius(button / 2)
     val buttonTop = (size.height - button) / 2
+    val searchRight = size.width - button - gap
+    val searchLeft = lerp(button + gap, searchRight - button, compact)
+    val searchTop = buttonTop * compact
     return listOf(
         RoundRect(Rect(Offset(0f, buttonTop), Size(button, button)), radius),
-        RoundRect(Rect(button + gap, 0f, size.width - button - gap, size.height), radius),
+        RoundRect(Rect(searchLeft, searchTop, searchRight, size.height - searchTop), radius),
         RoundRect(Rect(Offset(size.width - button, buttonTop), Size(button, button)), radius),
     )
 }
@@ -3169,10 +3184,28 @@ private fun MainTopBar(
     onOpenQueue: () -> Unit,
     onSignOut: () -> Unit,
     backdrop: GlassBackdrop,
+    compactSearch: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val watchParty = LocalWatchParty.current
     val searchFocus = remember { FocusRequester() }
+    var searching by remember { mutableStateOf(false) }
+    // The icon is the field itself, so a tap on it starts a search and opens it to its full width.
+    val compact = animateFloatAsState(if (compactSearch && !searching && query.isEmpty()) 1f else 0f, fadeSpec(), label = "search")
+    val focusManager = LocalFocusManager.current
+    LaunchedEffect(compactSearch) { if (compactSearch) focusManager.clearFocus() }
+    val ime = WindowInsets.ime
+    val density = LocalDensity.current
+    LaunchedEffect(compactSearch, searching) {
+        if (!compactSearch || !searching) return@LaunchedEffect
+        // Closing the keyboard without a search brings the icon back.
+        val keyboard = snapshotFlow { ime.getBottom(density) > 0 }
+        keyboard.first { it }
+        keyboard.first { !it }
+        focusManager.clearFocus()
+    }
+    // With a hardware keyboard nothing closes, so Back does the same.
+    PlatformBackHandler(enabled = compactSearch && searching && query.isEmpty(), onBack = { focusManager.clearFocus() })
     var profileMenuOpen by remember { mutableStateOf(false) }
     var showAllProfiles by remember { mutableStateOf(false) }
     val compactProfiles = remember(profiles, activeProfile?.id) {
@@ -3188,7 +3221,7 @@ private fun MainTopBar(
     }
     Row(
         modifier.statusBarsPadding().fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = HeaderTopPadding)
-            .frostedGlass(backdrop, Density::headerGlassPieces),
+            .frostedGlass(backdrop) { headerGlassPieces(it, compact.value) },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(HeaderGap),
     ) {
@@ -3210,7 +3243,17 @@ private fun MainTopBar(
                 shortPlaceholder = "Search",
                 containerColor = Color.Transparent,
                 quietColor = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f).height(mainTopBarHeight(LocalDensity.current.fontScale)).focusRequester(searchFocus),
+                modifier = Modifier.weight(1f).height(mainTopBarHeight(LocalDensity.current.fontScale))
+                    .clipToBounds()
+                    // Keeps its full width behind the glass, so the hint is covered instead of squeezed.
+                    .layout { measurable, constraints ->
+                        val placeable = measurable.measure(constraints)
+                        // The field draws its icon 2dp right of the middle.
+                        val left = ((placeable.width - (HeaderButtonSize + 2.dp).roundToPx()) * compact.value).roundToInt()
+                        layout(placeable.width, placeable.height) { placeable.place(left, 0) }
+                    }
+                    .onFocusChanged { searching = it.isFocused }
+                    .focusRequester(searchFocus),
             )
             Box {
                 Surface(

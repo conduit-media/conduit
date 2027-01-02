@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -873,6 +874,20 @@ private const val SLOW_DETAILS_MS = 250L
 
 /** A title's logo is [Ready] once it has loaded and [Shown] once it has faded in. */
 private enum class TitleLogoState { Loading, Failed, Ready, Shown }
+
+/** How far a page with a picture at its top is pulled down. [connection] goes on its list. */
+internal class HeroPull(val pixels: () -> Float, val connection: NestedScrollConnection)
+
+@Composable
+internal fun rememberHeroPull(list: LazyListState): HeroPull {
+    val maxPull = with(LocalDensity.current) { HeroMotion.maxPull.toPx() }
+    val reducedMotion = LocalReducedMotion.current
+    return remember(list, maxPull, reducedMotion) {
+        val pull = mutableFloatStateOf(0f)
+        val atTop = { list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0 }
+        HeroPull({ pull.floatValue }, HeroOverscrollConnection(atTop, maxPull, pull, reducedMotion = reducedMotion))
+    }
+}
 
 private object HeroMotion {
     val maxPull = 128.dp
@@ -4477,7 +4492,7 @@ private fun AppearanceSettingsScreen(platform: PlatformInfo, preferences: Device
             }
             SettingsToggle("Poster titles", "Show titles under posters", preferences.posterTitles) { update(preferences.copy(posterTitles = it)) }
             SettingsToggle("Ratings on posters", "Show the IMDb rating when a catalog includes it", preferences.posterRatings) { update(preferences.copy(posterRatings = it)) }
-            SettingsToggle("Home banner", "Show one large title at the top of Home", preferences.homeHero) { update(preferences.copy(homeHero = it)) }
+            SettingsToggle("Home banner", "Show large titles at the top of Home", preferences.homeHero) { update(preferences.copy(homeHero = it)) }
             SettingsValueAction("Navigation style", displayedNavigationStyle.label) { showNavigation = true }
             SettingsValueAction("Navigation placement", if (preferences.railOnTablets) "Left rail" else "Bottom bar") { showPlacement = true }
         }

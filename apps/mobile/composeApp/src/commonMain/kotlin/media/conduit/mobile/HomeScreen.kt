@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -23,6 +24,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -122,22 +124,29 @@ internal fun HomeScreen(
         remember(visibleCatalogs) { visibleCatalogs.flatMap { it.items } }, sync.snapshot, metadataCache,
     )
     // A changed age limit may rule out the title on screen.
-    val hero = key(LocalAgeLimit.current) { rememberHeroTitle(visibleCatalogs, active) }
+    val hero = key(LocalAgeLimit.current) { rememberHeroTitles(visibleCatalogs, active) }
+    val heroPull = rememberHeroPull(listState)
     KeepHomeAtTop(
         listState,
-        rowKeys = listOf(hero != null, sync.offline, sync.issue != null, continueWatching.isNullOrEmpty(), loading, catalogError) + visibleCatalogs.map { it.key },
+        rowKeys = listOf(hero.isNotEmpty(), sync.offline, sync.issue != null, continueWatching.isNullOrEmpty(), loading, catalogError) + visibleCatalogs.map { it.key },
     )
     val continueRowState = rememberHomeRowState(continueWatching.orEmpty().map { progressTitleUiKey(it.progress) })
     LazyColumn(
         state = listState,
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = if (hero != null) 0.dp else headerBottom() + 24.dp, bottom = 112.dp),
+        modifier = modifier.fillMaxSize().then(if (hero.isNotEmpty()) Modifier.nestedScroll(heroPull.connection) else Modifier),
+        // The picture grows instead.
+        overscrollEffect = if (hero.isNotEmpty()) null else rememberOverscrollEffect(),
+        contentPadding = PaddingValues(top = if (hero.isNotEmpty()) 0.dp else headerBottom() + 24.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(28.dp),
     ) {
-        hero?.let { item ->
-            item(key = "hero") {
-                val saved = sync.snapshot?.library.orEmpty().any { it.type == item.type && it.id == item.id }
-                HomeHero(item, saved, onOpen = { onSelect(item, null) }, onSave = { onMutation(ProfileMutation.SetLibrary(item, !saved)) })
+        if (hero.isNotEmpty()) {
+            item(key = HeroKey) {
+                val isSaved = { item: CatalogItem -> sync.snapshot?.library.orEmpty().any { it.type == item.type && it.id == item.id } }
+                HomeHero(
+                    hero, active, heroPull.pixels, isSaved,
+                    onOpen = { onSelect(it, null) },
+                    onSave = { onMutation(ProfileMutation.SetLibrary(it, !isSaved(it))) },
+                )
             }
         }
         if (sync.offline) {
