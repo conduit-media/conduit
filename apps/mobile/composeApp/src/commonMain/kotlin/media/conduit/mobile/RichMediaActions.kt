@@ -174,7 +174,7 @@ internal fun rememberVisibleContinueWatching(
             entries.value = null
             return@LaunchedEffect
         }
-        val grouped = withContext(Dispatchers.Default) { groupContinueWatching(snapshot.continueWatching) }
+        val grouped = withContext(Dispatchers.Default) { groupContinueWatching(withoutDropped(snapshot.continueWatching, snapshot.library)) }
         titles = grouped
         snapshotFlow { now to metadataCache.loaded }.collect { (now, metadata) ->
             val previous = entries.value.orEmpty()
@@ -608,13 +608,16 @@ internal fun MediaActionSheet(
     onPlay: (MediaActionTarget) -> Unit,
     onDetails: (MediaActionTarget) -> Unit,
     onMutation: suspend (ProfileMutation) -> Result<Unit>,
+    /** Off where statuses are not shown. There a library title can only lose the one it has. */
+    canSetStatus: Boolean = false,
 ) {
     // Keep mutation work owned by the screen-level sheet call, even after the
     // active sheet is dismissed and its target is cleared.
     val scope = rememberCoroutineScope()
     val active = target ?: return
     var removingHistory by remember(active.progress?.videoId) { mutableStateOf(false) }
-    val saved = snapshot?.library.orEmpty().any { it.type == active.item.type && it.id == active.item.id }
+    val savedItem = snapshot?.library.orEmpty().firstOrNull { it.type == active.item.type && it.id == active.item.id }
+    val saved = savedItem != null
     val progress = active.progress
     val queue = snapshot?.queue.orEmpty()
     val seriesVideos = active.videos.ifEmpty { metadataCache?.videosFor(active.item).orEmpty() }
@@ -806,6 +809,18 @@ internal fun MediaActionSheet(
         if (active.context == MediaActionContext.Continue && progress != null) {
             ActionRow("Remove from Continue Watching", Icons.Rounded.VisibilityOff) {
                 onDismiss(); scope.launch { onMutation(ProfileMutation.SetDismissed(progress, true)) }
+            }
+        }
+        if (active.context == MediaActionContext.Library && savedItem != null) {
+            LibraryStatus.entries.filter { it.value != null && (canSetStatus || savedItem.status == it.value) }.forEach { status ->
+                val current = savedItem.status == status.value
+                ActionRow(
+                    if (current) "Remove from ${status.label}" else if (status == LibraryStatus.OnHold) "Put on hold" else "Drop",
+                    if (current) Icons.Rounded.Replay else if (status == LibraryStatus.OnHold) Icons.Rounded.Pause else Icons.Rounded.Close,
+                ) {
+                    onDismiss()
+                    scope.launch { onMutation(ProfileMutation.SetLibraryStatus(active.item, status.value.takeUnless { current })) }
+                }
             }
         }
         if (active.context != MediaActionContext.Episode && active.context != MediaActionContext.Continue) {

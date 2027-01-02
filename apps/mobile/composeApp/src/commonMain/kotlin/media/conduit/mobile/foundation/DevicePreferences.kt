@@ -126,6 +126,8 @@ data class DevicePreferences(
     val androidPlaybackEngine: AndroidPlaybackEngine = AndroidPlaybackEngine.Automatic,
     /** Android hands direct HTTP sources to another installed player instead of playing them in Conduit. */
     val externalPlayer: Boolean = false,
+    /** The library grouped by watch status instead of one grid. */
+    val libraryByStatus: Boolean = false,
     val rememberLastProfile: Boolean = true,
     /** The system can still block them. */
     val episodeNotifications: Boolean = false,
@@ -210,6 +212,7 @@ class DevicePreferencesRepository(private val store: SettingsStore, private val 
         readAheadSeconds = store.get(prefix + "read-ahead-seconds")?.toIntOrNull()?.coerceIn(10, 120),
         hardwareDecoding = bool("hardware-decoding", true),
         mixAudioWithOtherApps = bool("mix-audio-with-other-apps", false),
+        libraryByStatus = bool("library-by-status", false),
         rememberLastProfile = bool("remember-profile", true),
         episodeNotifications = bool("episode-notifications", false),
         calendarView = store.get(prefix + "calendar-view")
@@ -263,6 +266,7 @@ class DevicePreferencesRepository(private val store: SettingsStore, private val 
         store.put(prefix + "read-ahead-seconds", value.readAheadSeconds?.toString().orEmpty())
         store.put(prefix + "hardware-decoding", value.hardwareDecoding.toString())
         store.put(prefix + "mix-audio-with-other-apps", value.mixAudioWithOtherApps.toString())
+        store.put(prefix + "library-by-status", value.libraryByStatus.toString())
         store.put(prefix + "remember-profile", value.rememberLastProfile.toString())
         store.put(prefix + "episode-notifications", value.episodeNotifications.toString())
         store.put(prefix + "calendar-view", value.calendarView.name)

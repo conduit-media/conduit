@@ -45,6 +45,55 @@ pub fn can_save(item: &CatalogItem) -> bool {
     matches!(item.media_type.as_str(), "movie" | "series")
 }
 
+/// Where a title is in the library, in the order of the page.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Status {
+    Watching,
+    Planning,
+    Completed,
+    OnHold,
+    Dropped,
+}
+
+impl Status {
+    pub const ALL: [Self; 5] = [
+        Self::Watching,
+        Self::Planning,
+        Self::Completed,
+        Self::OnHold,
+        Self::Dropped,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Watching => "Watching",
+            Self::Planning => "Planning",
+            Self::Completed => "Completed",
+            Self::OnHold => "On Hold",
+            Self::Dropped => "Dropped",
+        }
+    }
+
+    /// What the server keeps. The other statuses follow from the history.
+    pub fn saved(self) -> Option<&'static str> {
+        match self {
+            Self::OnHold => Some("on-hold"),
+            Self::Dropped => Some("dropped"),
+            _ => None,
+        }
+    }
+
+    fn new(saved: Option<&str>, watched: PosterWatchState) -> Self {
+        let mut all = Self::ALL.into_iter();
+        let saved = all.find(|status| saved.is_some() && status.saved() == saved);
+        saved.unwrap_or(match watched {
+            PosterWatchState::Unwatched => Self::Planning,
+            PosterWatchState::Partial => Self::Watching,
+            PosterWatchState::Complete => Self::Completed,
+        })
+    }
+}
+
 struct Known {
     meta: Option<Meta>,
     at: Instant,
@@ -399,6 +448,55 @@ impl Library {
         )
     }
 
+    /// The status of a saved title, and whether its details may still change it.
+    pub fn status(&mut self, item: &LibraryItem, cx: &mut Context<Self>) -> (Status, bool) {
+        let watched = self.watch_state(&item.catalog_item(), cx);
+        let status = Status::new(item.status.as_deref(), watched);
+        let key = item.key();
+        let guess = status == Status::Watching && key.0 == "series" && !self.looked_up(&key);
+        (status, guess)
+    }
+
+    /// Puts a saved title on hold or drops it. `None` goes back to what its
+    /// history says.
+    pub fn set_status(
+        &mut self,
+        item: &CatalogItem,
+        status: Option<Status>,
+        cx: &mut Context<Self>,
+    ) {
+        let key = key(item);
+        let saved = self.items.iter_mut().flatten();
+        let Some(saved) = saved.into_iter().find(|saved| saved.key() == key) else {
+            return;
+        };
+        if !self.busy.insert(key.clone()) {
+            return;
+        }
+        let status = status.and_then(Status::saved);
+        saved.status = status.map(Into::into);
+        self.changes += 1;
+        cx.notify();
+        let (api, profile, item) = (self.api.clone(), self.profile.clone(), item.clone());
+        cx.spawn(async move |this, cx| {
+            let result = api.set_library_status(&profile.id, &item, status).await;
+            let notice = match (&result, status) {
+                (Ok(()), Some("on-hold")) => "Put on hold",
+                (Ok(()), Some(_)) => "Dropped",
+                (Ok(()), None) => "Status removed",
+                (Err(error), _) => {
+                    eprintln!("could not change a status: {error:#}");
+                    "Status could not be saved"
+                }
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.changes += 1;
+                this.finish(&key, notice, cx).detach();
+            });
+        })
+        .detach();
+    }
+
     /// Whether a change to the title is still being saved.
     pub fn is_busy(&self, key: &Key) -> bool {
         self.busy.contains(key)
@@ -407,6 +505,11 @@ impl Library {
     pub fn is_saved(&self, key: &Key) -> bool {
         let mut items = self.items.iter().flatten();
         items.any(|saved| saved.key() == *key)
+    }
+
+    pub fn is_dropped(&self, key: &Key) -> bool {
+        let mut items = self.items.iter().flatten();
+        items.any(|saved| saved.status.as_deref() == Status::Dropped.saved() && saved.key() == *key)
     }
 
     /// Adds a title to the library, or takes it out.
@@ -727,6 +830,18 @@ mod tests {
         let (old, new) = (video("old", 1, "2020-01-01"), video("new", 1, "2999-01-01"));
         assert_eq!(ids(&[special.clone(), old, new]), ["old"]);
         assert_eq!(ids(&[special]), ["special"]);
+    }
+
+    #[test]
+    fn a_saved_status_wins_over_the_history() {
+        use PosterWatchState::{Complete, Partial, Unwatched};
+        let status = |saved, watched| Status::new(saved, watched);
+        assert_eq!(status(None, Partial), Status::Watching);
+        assert_eq!(status(None, Unwatched), Status::Planning);
+        assert_eq!(status(None, Complete), Status::Completed);
+        assert_eq!(status(Some("on-hold"), Partial), Status::OnHold);
+        assert_eq!(status(Some("dropped"), Complete), Status::Dropped);
+        assert_eq!(status(Some("unknown"), Partial), Status::Watching);
     }
 
     #[test]

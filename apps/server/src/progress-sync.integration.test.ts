@@ -4,7 +4,7 @@ import { migrate } from "drizzle-orm/node-postgres/migrator"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import type { Auth } from "./auth.js"
 import { createDatabase } from "./db/index.js"
-import { households, profiles, watchProgress } from "./db/schema.js"
+import { households, libraryItems, profiles, watchProgress } from "./db/schema.js"
 import type { RouteContext } from "./route-modules/context.js"
 import { registerProgressRoutes } from "./route-modules/progress-routes.js"
 import { registerProgressSyncRoutes } from "./route-modules/progress-sync-routes.js"
@@ -314,6 +314,46 @@ describe("incremental progress protocol", () => {
     expect(lateLegacy.json()).toMatchObject({ accepted: false, reason: "staleCheckpoint" })
     // Older apps send no age and still save.
     expect((await save(6, "old-app", 15_000)).json().accepted).toBe(true)
+  })
+
+  it("ends On Hold and Dropped when a title is watched again, and not otherwise", async () => {
+    const { db } = database
+    const mediaId = "held-show"
+    const title = { profileId, mediaType: "movie", mediaId, name: "Held" }
+    await db.insert(libraryItems).values(title)
+    const hold = () => db.update(libraryItems).set({ status: "on-hold" }).where(eq(libraryItems.mediaId, mediaId))
+    const status = async () =>
+      (await db.select().from(libraryItems).where(eq(libraryItems.mediaId, mediaId)))[0]!.status
+    const save = (id: number, change: Record<string, unknown>, media = mediaId) =>
+      operation(`40000000-0000-4000-8000-00000000000${id}`, {
+        ...upsert(mediaId, mediaId, 10_000),
+        identity: { mediaType: "movie", mediaId: media, aliases: [mediaId], videoId: mediaId },
+        ...change,
+      })
+
+    await hold()
+    await save(1, {})
+    expect(await status()).toBeNull()
+
+    await hold()
+    const identity = { mediaType: "movie", mediaId }
+    await operation("40000000-0000-4000-8000-000000000002", { type: "dismissTitle", identity })
+    // The same position again, as when a source did not start.
+    await save(3, { checkpointSessionId: "retry" })
+    expect(await status()).toBe("on-hold")
+
+    const patch = (watched: boolean) =>
+      app.inject({ method: "PATCH", url: `/v1/profiles/${profileId}/progress/${mediaId}`, payload: { watched } })
+    await patch(false)
+    expect(await status()).toBe("on-hold")
+    await patch(true)
+    expect(await status()).toBeNull()
+
+    // Saved under another add-on's ID for the title.
+    await patch(false)
+    await hold()
+    await save(4, { checkpointSessionId: "watched", watched: true }, "held-show-alias")
+    expect(await status()).toBeNull()
   })
 
   async function operation(operationId: string, operation: Record<string, unknown>) {

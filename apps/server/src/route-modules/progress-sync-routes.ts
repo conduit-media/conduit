@@ -11,6 +11,7 @@ import {
   watchProgress,
 } from "../db/schema.js"
 import type { ProgressChange } from "../integrations/service.js"
+import { clearLibraryStatus, isWatching } from "../library-status.js"
 import type { PlaybackSource } from "../playback-source.js"
 import type { RouteContext } from "./context.js"
 import { canAccessProfile, requireUser, toProgressItem } from "./helpers.js"
@@ -541,6 +542,12 @@ async function applyOperation(
           .returning()
       : await tx.insert(watchProgress).values(values).returning()
     if (!row) throw new Error("Progress row was not persisted")
+    if (isWatching(existing, row)) {
+      await clearLibraryStatus(tx, profileId, identity.mediaType, [
+        identity.mediaId,
+        ...(operation.identity.aliases ?? []),
+      ])
+    }
     return {
       payload: { kind: "upsert", item: syncProgressItem(row) },
       upserted: { previous: existing, current: row },

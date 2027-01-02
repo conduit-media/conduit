@@ -163,6 +163,16 @@ class ProfileMutationTest {
     }
 
     @Test
+    fun aStatusChangesOnlyItsTitle() {
+        val other = item.copy(id = "other")
+        val saved = snapshot.applyOptimistically(ProfileMutation.SetLibrary(item, true)).applyOptimistically(ProfileMutation.SetLibrary(other, true))
+
+        val held = saved.applyOptimistically(ProfileMutation.SetLibraryStatus(item, "on-hold"))
+        assertEquals(mapOf(item.id to "on-hold", other.id to null), held.library.associate { it.id to it.status })
+        assertEquals(saved, held.applyOptimistically(ProfileMutation.SetLibraryStatus(item, null)))
+    }
+
+    @Test
     fun queueMutationCanBeReappliedToAStaleSynchronizedSnapshot() {
         val first = PlaybackQueueItem("movie", "first", "first", "First")
         val second = PlaybackQueueItem("movie", "second", "second", "Second")

@@ -63,6 +63,8 @@ export interface DevicePreferences {
   /** What the calendar opens with: the view used last. */
   calendarView: CalendarViewMode
   subtitleOutline: boolean
+  /** The library grouped by watch status instead of one grid. */
+  libraryByStatus: boolean
   rememberLastProfile: boolean
   debugLogging: boolean
 }
@@ -101,6 +103,7 @@ export const defaultPreferences: DevicePreferences = {
   blurEpisodes: false,
   calendarView: "month",
   subtitleOutline: true,
+  libraryByStatus: false,
   rememberLastProfile: true,
   debugLogging: false,
 }

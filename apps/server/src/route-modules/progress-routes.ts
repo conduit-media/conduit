@@ -2,6 +2,7 @@ import { Type } from "@sinclair/typebox"
 import { and, asc, desc, eq, notLike, sql } from "drizzle-orm"
 import type { FastifyInstance } from "fastify"
 import { watchProgress } from "../db/schema.js"
+import { clearLibraryStatus, isWatching } from "../library-status.js"
 import type { PlaybackSource } from "../playback-source.js"
 import type { RouteContext } from "./context.js"
 import { canAccessProfile, requireUser, toProgressItem } from "./helpers.js"
@@ -249,6 +250,9 @@ export function registerProgressRoutes(app: FastifyInstance, context: RouteConte
         if (!current) return reply.notFound()
         return { item: toProgressItem(current) }
       }
+      if (isWatching(existing, item)) {
+        await clearLibraryStatus(db, profileId, item.mediaType, [item.mediaId])
+      }
       return { item: toProgressItem(item) }
     },
   )
@@ -326,6 +330,9 @@ export function registerProgressRoutes(app: FastifyInstance, context: RouteConte
         .returning()
       if (!item) return reply.notFound()
       if (watched !== undefined) integrations?.onWatched(profileId, item, watched)
+      if (watched && !current.watched) {
+        await clearLibraryStatus(db, profileId, item.mediaType, [item.mediaId])
+      }
       return { item: toProgressItem(item) }
     },
   )

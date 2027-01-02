@@ -98,7 +98,6 @@ internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean,
     val listState = rememberLazyListState()
     val firstTile = remember { FocusRequester() }
     val tileSpec = LocalBringIntoViewSpec.current
-    val rowLead = with(LocalDensity.current) { 34.dp.toPx() }
     val scope = rememberCoroutineScope()
     // Back first returns to the top of a scrolled Home. From there it opens the side menu.
     PlatformBackHandler(
@@ -110,11 +109,7 @@ internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean,
             }
         },
     )
-    val rowPivot = remember(rowLead) {
-        object : BringIntoViewSpec {
-            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) = offset - rowLead
-        }
-    }
+    val rowPivot = rememberTvRowPivot()
 
     val separateLive = model.activeProfile?.liveTv == true
     val homeRows = model.activeProfile?.homeRows.orEmpty()
@@ -338,6 +333,17 @@ private fun rememberTvRowState(keys: List<String>, memory: TvFocusMemory, focuse
         if (wasFirst && focused && memory.key != keys.firstOrNull()) first.requestFocusWhenReady()
     }
     return state
+}
+
+/** Scrolls the focused [TvRow] to the top of its list, with its title. */
+@Composable
+internal fun rememberTvRowPivot(): BringIntoViewSpec {
+    val rowLead = with(LocalDensity.current) { 34.dp.toPx() }
+    return remember(rowLead) {
+        object : BringIntoViewSpec {
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) = offset - rowLead
+        }
+    }
 }
 
 @Composable

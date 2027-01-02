@@ -184,6 +184,8 @@ data class LibraryItemSummary(
     val description: String? = null,
     val releaseInfo: String? = null,
     val runtime: String? = null,
+    /** "on-hold" or "dropped" when the viewer chose that. Other statuses follow from the history. */
+    val status: String? = null,
     val updatedAt: String,
 )
 
@@ -1377,6 +1379,24 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
         }
         if (!response.status.isSuccess()) throw ServerRequestException("Unable to save library item", response.status.value)
         return response.body<LibraryItemResponse>().item
+    }
+
+    suspend fun setLibraryStatus(
+        baseUrl: String,
+        token: String,
+        profileId: String,
+        mediaType: String,
+        mediaId: String,
+        status: String?,
+    ) {
+        val response = client.put(
+            "$baseUrl/v1/profiles/$profileId/library/${mediaType.encodeURLPathPart()}/${mediaId.encodeURLPathPart()}/status",
+        ) {
+            bearerAuth(token)
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonObject { put("status", status) })
+        }
+        if (!response.status.isSuccess()) throw ServerRequestException("Unable to change the status", response.status.value)
     }
 
     suspend fun removeLibraryItem(

@@ -153,6 +153,37 @@ describe("profile routes", () => {
     expect(main).toMatchObject({ liveTv: false, liveFavorites: [] })
   })
 
+  it("moves On Hold and Dropped with an export", async () => {
+    const other = "00000000-0000-4000-8000-000000000013"
+    const { db } = database
+    await db.insert(profiles).values({ id: other, householdId, name: "Other" })
+    await db.insert(libraryItems).values([
+      { profileId: other, mediaType: "series", mediaId: "held", name: "Held", status: "on-hold" },
+      { profileId: other, mediaType: "series", mediaId: "plain", name: "Plain" },
+    ])
+    const exported = await app.inject({ method: "GET", url: `/v1/profiles/${other}/export` })
+    const data = exported.json()
+    const statuses = async () =>
+      Object.fromEntries(
+        (await db.select().from(libraryItems).where(eq(libraryItems.profileId, other))).map(
+          (item) => [item.mediaId, item.status],
+        ),
+      )
+    const put = (mode: string, library: object[]) =>
+      app.inject({
+        method: "POST",
+        url: `/v1/profiles/${other}/import`,
+        payload: { mode, data: { ...data, library } },
+      })
+
+    expect((await put("replace", data.library)).statusCode).toBe(200)
+    expect(await statuses()).toEqual({ held: "on-hold", plain: null })
+    // An archive from before statuses says nothing about them.
+    const older = data.library.map((item: object) => ({ ...item, status: undefined }))
+    expect((await put("merge", older)).statusCode).toBe(200)
+    expect(await statuses()).toEqual({ held: "on-hold", plain: null })
+  })
+
   it("saves only known home row fields", async () => {
     const homeRows = [
       { key: "cinemeta:series:top", enabled: false, title: "Shows" },

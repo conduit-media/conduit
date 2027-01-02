@@ -440,6 +440,8 @@ pub struct LibraryItem {
     pub poster: Option<String>,
     pub background: Option<String>,
     pub description: Option<String>,
+    /// Only what the history cannot tell. See `library::Status`.
+    pub status: Option<String>,
 }
 
 impl LibraryItem {
@@ -457,6 +459,7 @@ impl LibraryItem {
             poster: item.poster.clone(),
             background: item.background.clone(),
             description: item.description.clone(),
+            status: None,
         }
     }
 
@@ -1121,6 +1124,17 @@ impl Api {
     pub async fn remove_from_library(&self, profile: &str, item: &CatalogItem) -> Result<()> {
         let path = library_path(profile, item);
         self.send(self.request(Method::DELETE, &path)).await
+    }
+
+    pub async fn set_library_status(
+        &self,
+        profile: &str,
+        item: &CatalogItem,
+        status: Option<&str>,
+    ) -> Result<()> {
+        let path = format!("{}/status", library_path(profile, item));
+        let request = self.request(Method::PUT, &path);
+        self.send(request.json(&json!({ "status": status }))).await
     }
 
     pub async fn queue(&self, profile: &str) -> Result<Vec<QueueItem>> {

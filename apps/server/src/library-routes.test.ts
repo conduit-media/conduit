@@ -94,6 +94,20 @@ describe("profile library routes", () => {
     ).toBe(204)
   })
 
+  it("sets and clears a status, and only one a viewer can choose", async () => {
+    const app = await buildApp(config, fakeDatabase().db)
+    apps.push(app)
+    const url = `/v1/profiles/${profileId}/library/series/show-1`
+    const send = (path: string, payload: object) =>
+      app.inject({ method: "PUT", url: path, headers: { authorization: "Bearer owner" }, payload })
+
+    expect((await send(`${url}/status`, { status: "dropped" })).statusCode).toBe(404)
+    await send(url, { name: "A show" })
+    expect((await send(`${url}/status`, { status: "dropped" })).json().item.status).toBe("dropped")
+    expect((await send(`${url}/status`, { status: "watching" })).statusCode).toBe(400)
+    expect((await send(`${url}/status`, { status: null })).json().item.status).toBeUndefined()
+  })
+
   it("rejects unauthenticated and inaccessible profiles", async () => {
     const app = await buildApp(config, fakeDatabase().db)
     apps.push(app)
@@ -154,6 +168,16 @@ function fakeDatabase() {
           }),
         }
       },
+    }),
+    update: () => ({
+      set: (change: Partial<Row>) => ({
+        where: () => ({
+          returning: async () => {
+            for (const [key, row] of rows) rows.set(key, { ...row, ...change })
+            return [...rows.values()]
+          },
+        }),
+      }),
     }),
     delete: () => ({
       where: async () => {

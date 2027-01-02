@@ -7,6 +7,9 @@ sealed interface ProfileMutation {
         val runtime: String? = null,
     ) : ProfileMutation
 
+    /** [status] is "on-hold", "dropped", or null to follow the history again. */
+    data class SetLibraryStatus(val item: CatalogItem, val status: String?) : ProfileMutation
+
     data class SetWatched(
         val item: CatalogItem,
         val progress: ProgressSummary?,
@@ -47,6 +50,12 @@ fun ProfileSnapshot.applyOptimistically(mutation: ProfileMutation): ProfileSnaps
             listOf(optimistic) + library.filterNot { it.type == mutation.item.type && it.id == mutation.item.id }
         } else {
             library.filterNot { it.type == mutation.item.type && it.id == mutation.item.id }
+        },
+    )
+
+    is ProfileMutation.SetLibraryStatus -> copy(
+        library = library.map {
+            if (it.type == mutation.item.type && it.id == mutation.item.id) it.copy(status = mutation.status) else it
         },
     )
 
@@ -162,6 +171,8 @@ suspend fun ConduitApi.executeMutation(
         } else {
             removeLibraryItem(baseUrl, token, profileId, mutation.item.type, mutation.item.id)
         }
+        is ProfileMutation.SetLibraryStatus ->
+            setLibraryStatus(baseUrl, token, profileId, mutation.item.type, mutation.item.id, mutation.status)
         is ProfileMutation.SetWatched -> setProgressWatched(
             baseUrl, token, profileId, mutation.progress, mutation.item, mutation.video, mutation.watched,
         )

@@ -120,7 +120,9 @@ impl Calendar {
                 return (Vec::new(), true);
             };
             let saved: Vec<Key> = items.iter().map(|item| item.key()).collect();
-            let mut items: Vec<_> = items.iter().map(|item| item.catalog_item()).collect();
+            // Nobody waits for what is on hold or dropped.
+            let followed = items.iter().filter(|item| item.status.is_none());
+            let mut items: Vec<_> = followed.map(|item| item.catalog_item()).collect();
             let watched = library.candidates_and_dismissed();
             let progress: Vec<_> = watched.iter().map(|row| row.core.clone()).collect();
             let now = jiff::Timestamp::now().as_millisecond();

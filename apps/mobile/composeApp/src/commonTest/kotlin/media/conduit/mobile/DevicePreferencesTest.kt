@@ -18,4 +18,14 @@ class DevicePreferencesTest {
 
         assertEquals(AndroidPlaybackEngine.Libmpv, repository.load().androidPlaybackEngine)
     }
+
+    @Test
+    fun theLibraryIsOneGridUntilItIsGroupedByStatus() {
+        val repository = DevicePreferencesRepository(MemorySettingsStore())
+        assertEquals(false, repository.load().libraryByStatus)
+
+        repository.save(DevicePreferences(libraryByStatus = true))
+
+        assertEquals(true, repository.load().libraryByStatus)
+    }
 }

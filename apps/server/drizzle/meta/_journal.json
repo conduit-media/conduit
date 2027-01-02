@@ -211,6 +211,13 @@
       "when": 1798835203773,
       "tag": "0029_live_tv",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1798856790194,
+      "tag": "0030_yellow_darkstar",
+      "breakpoints": true
     }
   ]
 }

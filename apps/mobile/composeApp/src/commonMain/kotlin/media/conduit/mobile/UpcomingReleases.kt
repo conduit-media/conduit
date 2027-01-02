@@ -31,7 +31,7 @@ internal fun calendarToday(): CalendarDate =
 /** How far back Upcoming reaches, for episodes that were missed. */
 internal const val CalendarRecentDays = 7
 
-/** The saved titles, and the series being watched that are not saved. */
+/** The saved titles that are not On Hold or Dropped, and the series being watched that are not saved. */
 internal fun calendarLibrary(snapshot: ProfileSnapshot): List<LibraryItemSummary> {
     val watched = snapshot.continueWatching + snapshot.progress.filter { it.dismissed }
     val unsaved = coreValue(buildJsonObject {
@@ -41,7 +41,7 @@ internal fun calendarLibrary(snapshot: ProfileSnapshot): List<LibraryItemSummary
         put("nowMs", clockTime())
     }).jsonArray.map { watched[it.jsonPrimitive.int] }
     // By id, because the order of watching changes all the time and would load everything again.
-    return snapshot.library + unsaved.sortedBy { it.mediaId }
+    return snapshot.library.filter { it.status == null } + unsaved.sortedBy { it.mediaId }
         .map { LibraryItemSummary(it.mediaId, it.mediaType, it.name, it.poster, updatedAt = "") }
 }
 

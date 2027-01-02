@@ -108,6 +108,8 @@ export interface LibraryItem {
   description?: string
   releaseInfo?: string
   runtime?: string
+  /** Only what the viewer chose. Other statuses follow from the progress. */
+  status?: "on-hold" | "dropped"
   createdAt: string
   updatedAt: string
 }

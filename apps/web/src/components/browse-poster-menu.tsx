@@ -3,7 +3,7 @@ import { Bookmark, Check, Info } from "lucide-react"
 import { useAddToCollectionAction } from "./add-to-collection"
 import type { InstalledAddon } from "../lib/api"
 import { addonsForResource } from "../lib/addons"
-import { useLibraryToggle } from "../lib/library"
+import { refreshHistory, useLibraryToggle } from "../lib/library"
 import { queueItemFor } from "../lib/queue"
 import { useQueueControls } from "../lib/use-queue"
 import { loadMeta, type CatalogItem, type MetaItem } from "../lib/core"
@@ -56,7 +56,7 @@ export function BrowsePosterMenu({
       if (released.length === 0) throw new Error("No released episodes are available")
       await setVideosWatched(profileId, mediaForWatchActions(item), released, progress, !complete)
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ["progress", profileId] }),
+    onSettled: () => refreshHistory(queryClient, profileId),
   })
 
   return (

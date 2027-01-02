@@ -1206,6 +1206,9 @@ private fun AppShell(
         val snackbarHostState = remember { SnackbarHostState() }
         suspend fun mutateProfile(mutation: ProfileMutation): Result<Unit> {
             val profile = activeProfile ?: return Result.failure(IllegalStateException("No active profile"))
+            val removedStatus = (mutation as? ProfileMutation.SetLibrary)?.takeIf { !it.saved }?.let { removal ->
+                profileSync.snapshot?.library?.firstOrNull { it.type == removal.item.type && it.id == removal.item.id }?.status
+            }
             val result = mutationMutex.withLock {
                 val before = profileSync.snapshot
                     ?: return@withLock Result.failure(IllegalStateException("Profile is not synchronized"))
@@ -1260,6 +1263,7 @@ private fun AppShell(
                     ) == SnackbarResult.ActionPerformed
                 ) {
                     mutateProfile(mutation.copy(saved = true))
+                    removedStatus?.let { mutateProfile(ProfileMutation.SetLibraryStatus(mutation.item, it)) }
                 }
             }
             return result
@@ -1267,7 +1271,9 @@ private fun AppShell(
         val onPlaybackProgressChanged: (ProgressSummary) -> Unit = { saved ->
             val current = profileSync.snapshot
             if (current != null) {
+                // The server ends On Hold and Dropped too when a title is watched again.
                 val updated = current.withProgressUpdate(saved)
+                    .applyOptimistically(ProfileMutation.SetLibraryStatus(CatalogItem(saved.mediaId, saved.mediaType, saved.name), null))
                 profileSync = profileSync.copy(snapshot = updated, offline = false, error = null)
                 syncRepository.save(updated)
             }
@@ -1614,6 +1620,8 @@ private fun AppShell(
                 requestSearchFocus = focusSearchOnOpen,
                 onSearchFocusConsumed = { focusSearchOnOpen = false },
                 onSelectProfile = { dispatch(AppAction.SelectProfile(it)) },
+                libraryByStatus = preferences.libraryByStatus.takeIf { state.destination == AppDestination.Library },
+                onLibraryByStatus = { onPreferencesChanged(preferences.copy(libraryByStatus = it)) },
                 onScrollToTop = {
                     adaptiveNavigation.reset()
                     val destination = state.destination
@@ -1768,6 +1776,7 @@ private fun ProfileMutation.progressOperations(): List<ProgressOperation> = when
             )
         }
     is ProfileMutation.SetLibrary,
+    is ProfileMutation.SetLibraryStatus,
     is ProfileMutation.SetQueue -> emptyList()
 }
 
@@ -1940,6 +1949,7 @@ private fun DestinationContent(
                     onSelect = { onSelectMedia(it, null) }, onSelectVideo = onSelectLibraryEntry,
                     gridState = libraryGridState, modifier = tabModifier,
                     syncState = profileSync, onRetry = onProfileDataChanged,
+                    byStatus = preferences.libraryByStatus,
                 )
                 AppDestination.Calendar -> MobileCalendarScreen(
                     snapshot = profileSync.snapshot,
@@ -3200,22 +3210,22 @@ private fun StatusBarDim(modifier: Modifier = Modifier) {
 }
 
 /**
- * The header's glass: the logo and profile circles at the ends, and the search pill filling the space between.
- * At [compact] 1 the pill is a third circle next to the profile.
+ * The header's glass: the logo at the start, [buttons] circles at the end, and the search pill filling the
+ * space between. At [compact] 1 the pill is another circle next to them.
  */
-private fun Density.headerGlassPieces(size: Size, compact: Float): List<RoundRect> {
+private fun Density.headerGlassPieces(size: Size, buttons: Int, compact: Float): List<RoundRect> {
     val button = HeaderButtonSize.toPx()
     val gap = HeaderGap.toPx()
     val radius = CornerRadius(button / 2)
     val buttonTop = (size.height - button) / 2
-    val searchRight = size.width - button - gap
+    fun circle(left: Float) = RoundRect(Rect(Offset(left, buttonTop), Size(button, button)), radius)
+    val searchRight = size.width - buttons * (button + gap)
     val searchLeft = lerp(button + gap, searchRight - button, compact)
     val searchTop = buttonTop * compact
     return listOf(
-        RoundRect(Rect(Offset(0f, buttonTop), Size(button, button)), radius),
+        circle(0f),
         RoundRect(Rect(searchLeft, searchTop, searchRight, size.height - searchTop), radius),
-        RoundRect(Rect(Offset(size.width - button, buttonTop), Size(button, button)), radius),
-    )
+    ) + List(buttons) { circle(searchRight + gap + it * (button + gap)) }
 }
 
 private val HeaderButtonSize = 48.dp
@@ -3232,6 +3242,9 @@ private fun MainTopBar(
     requestSearchFocus: Boolean,
     onSearchFocusConsumed: () -> Unit,
     onSelectProfile: (String) -> Unit,
+    /** Null outside the library. */
+    libraryByStatus: Boolean?,
+    onLibraryByStatus: (Boolean) -> Unit,
     onScrollToTop: () -> Unit,
     onAddProfile: () -> Unit,
     onOpenAddons: () -> Unit,
@@ -3277,7 +3290,7 @@ private fun MainTopBar(
     }
     Row(
         modifier.statusBarsPadding().fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = HeaderTopPadding)
-            .frostedGlass(backdrop) { headerGlassPieces(it, compact.value) },
+            .frostedGlass(backdrop) { headerGlassPieces(it, buttons = if (libraryByStatus != null) 2 else 1, compact.value) },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(HeaderGap),
     ) {
@@ -3311,6 +3324,16 @@ private fun MainTopBar(
                     .onFocusChanged { searching = it.isFocused }
                     .focusRequester(searchFocus),
             )
+            if (libraryByStatus != null) {
+                IconButton(onClick = { onLibraryByStatus(!libraryByStatus) }, modifier = Modifier.size(HeaderButtonSize)) {
+                    Icon(
+                        if (libraryByStatus) Icons.Outlined.GridView else Icons.Outlined.ViewAgenda,
+                        if (libraryByStatus) "Show as one grid" else "Group by status",
+                        Modifier.size(22.dp),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
             Box {
                 Surface(
                     onClick = { profileMenuOpen = true },

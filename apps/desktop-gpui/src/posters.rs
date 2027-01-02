@@ -6,7 +6,7 @@ use crate::{
     hero,
     home::progress_edge,
     images::artwork,
-    library::{self, Key, Library},
+    library::{self, Key, Library, Status},
     menu, preferences,
     queue::{self, Queue, QueueItem},
     ratings::Shown,
@@ -211,6 +211,7 @@ impl Posters {
                     items.extend([details, mark]);
                     items.extend(collect);
                     items.extend(queue);
+                    items.extend(status_items(&this.library, &for_menu.item, cx));
                     items.extend(save);
                 } else {
                     items.push(mark);
@@ -492,6 +493,45 @@ fn library_items(
     };
     let save = library::can_save(item).then(|| save.disabled(busy || !loaded));
     (mark, save)
+}
+
+/// The menu entries that put a saved title on hold, drop it, or undo that.
+/// Without the rows by status, only the last.
+fn status_items(library: &Entity<Library>, item: &CatalogItem, cx: &App) -> Vec<menu::Item> {
+    let key = library::key(item);
+    let known = library.read(cx);
+    let mut items = known.items().into_iter().flatten();
+    let Some(saved) = items.find(|saved| saved.key() == key) else {
+        return Vec::new();
+    };
+    let current = saved.status.as_deref();
+    let busy = known.is_busy(&key);
+    let entry = |status: Status, label, undo, name| {
+        let set = status.saved() == current;
+        let (label, name) = if set {
+            (undo, "rotate-ccw")
+        } else {
+            (label, name)
+        };
+        let (library, item) = (library.downgrade(), item.clone());
+        let entry = menu::Item::new(label, name, move |_, cx| {
+            let status = (!set).then_some(status);
+            let _ = library.update(cx, |library, cx| library.set_status(&item, status, cx));
+        });
+        (set || preferences::library_by_status()).then(|| entry.disabled(busy))
+    };
+    [
+        entry(
+            Status::OnHold,
+            "Put on hold",
+            "Remove from On Hold",
+            "pause",
+        ),
+        entry(Status::Dropped, "Drop", "Remove from Dropped", "x"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// Saves a title, or takes it out again. Not there until the library is known.

@@ -12,7 +12,8 @@ import {
   type ContinueWatchingState,
 } from "../lib/continue-watching"
 import { loadMeta, type CatalogItem, type MetaItem } from "../lib/core"
-import { useLibrary, useLibraryToggle } from "../lib/library"
+import { refreshHistory, useLibrary, useLibraryToggle } from "../lib/library"
+import { withoutDropped } from "../lib/library-status"
 import { normalizeMetaItem } from "../lib/metadata"
 import { posterCoverClass, posterTitleSlotClass } from "../lib/poster-layout"
 import { readPreferences, type DevicePreferences } from "../lib/preferences"
@@ -63,6 +64,18 @@ export function useProgressList(
       return items
     },
   })
+}
+
+/** What Home and its own page show: the titles in progress without the dropped ones. */
+export function useContinueWatching(profileId: string) {
+  const progress = useProgressList(profileId, "continue", 50)
+  const library = useLibrary(profileId)
+  const loading = progress.isLoading || library.isLoading
+  const items = useMemo(
+    () => (loading || !progress.data ? NO_PROGRESS : withoutDropped(progress.data, library.data?.items ?? [])),
+    [loading, progress.data, library.data],
+  )
+  return { items, loading }
 }
 
 export function ContinueWatching({
@@ -378,9 +391,9 @@ export function ContinueWatchingView({
     mode?: ContinueWatchingOpenMode,
   ) => void
 }) {
-  const progress = useProgressList(profileId, "continue", 50)
+  const progress = useContinueWatching(profileId)
   const watchedProgress = useProgressList(profileId, "status", 1000)
-  const allowed = useAllowedTitles(progress.data ?? NO_PROGRESS, progressTitle)
+  const allowed = useAllowedTitles(progress.items, progressTitle)
   const entries = useContinueWatchingEntries(
     allowed.items,
     addons,
@@ -462,8 +475,8 @@ export function ContinueWatchingView({
         <EmptyState
           className="mt-6"
           icon={History}
-          title={progress.isLoading ? "Loading Continue Watching…" : "Nothing to continue watching yet"}
-          description={progress.isLoading ? undefined : "Titles you start watching show up here."}
+          title={progress.loading ? "Loading Continue Watching…" : "Nothing to continue watching yet"}
+          description={progress.loading ? undefined : "Titles you start watching show up here."}
         />
       )}
       <PaginationControls
@@ -598,7 +611,7 @@ function ProgressMenu({
         checkpointSessionId: crypto.randomUUID(),
         checkpointSequence: 1,
       }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["progress", profileId] }),
+    onSuccess: () => refreshHistory(queryClient, profileId),
   })
   const dismiss = useMutation({
     mutationFn: () =>

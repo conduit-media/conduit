@@ -27,6 +27,7 @@ import media.conduit.mobile.account.ProfileSummary
 import media.conduit.mobile.foundation.DevicePreferences
 import media.conduit.mobile.foundation.PlatformServices
 import media.conduit.mobile.foundation.rememberAppLifecycleEvents
+import media.conduit.mobile.followedTitles
 import media.conduit.mobile.rated
 import media.conduit.mobile.rememberAllowed
 import kotlin.time.Duration.Companion.seconds
@@ -86,8 +87,8 @@ internal fun EpisodeNotificationEffects(
         delay(5.seconds)
         settled = true
     }
-    // What an age limit hides is not announced either.
-    val allowed = if (enabled && settled) rememberAllowed(snapshot?.library.orEmpty(), LibraryItemSummary::rated) else null
+    // What an age limit hides is not announced either, nor what is on hold or dropped.
+    val allowed = if (enabled && settled) rememberAllowed(followedTitles(snapshot), LibraryItemSummary::rated) else null
     val current by rememberUpdatedState(allowed?.takeUnless { it.checking }?.let { snapshot?.to(it.items) })
     // Dates can be old by the time the app is opened again.
     rememberAppLifecycleEvents(onForeground = notifications::refresh, onConnectivityRecovered = {})

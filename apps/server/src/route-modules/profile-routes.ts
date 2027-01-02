@@ -317,6 +317,7 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
           ...(item.description ? { description: item.description } : {}),
           ...(item.releaseInfo ? { releaseInfo: item.releaseInfo } : {}),
           ...(item.runtime ? { runtime: item.runtime } : {}),
+          ...(item.status ? { status: item.status } : {}),
           createdAt: item.createdAt.toISOString(),
           updatedAt: item.updatedAt.toISOString(),
         })),
@@ -444,6 +445,8 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
             description: item.description,
             releaseInfo: item.releaseInfo,
             runtime: item.runtime,
+            // Without one, a merge keeps the status that is there.
+            status: item.status,
             createdAt: new Date(item.createdAt),
             updatedAt: new Date(item.updatedAt),
           }
