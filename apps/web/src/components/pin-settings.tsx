@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { useState, type FormEvent } from "react"
 import { apiErrorMessage, type Profile } from "../lib/api"
 import { savePin } from "../lib/profile-lock"
+import { settingRow, type SettingTitle } from "../lib/settings-search"
 import { PIN_LENGTH, PinInput } from "./pin-input"
 import { Button } from "./ui/button"
 import { Input } from "./ui/input"
@@ -30,6 +31,7 @@ export function PinSettings({
         {profile && (
           <PinRow
             key={profile.id}
+            setting="PIN for {profile}"
             title={`PIN for ${profile.name}`}
             description="Asked for when this profile opens."
             path={`/v1/profiles/${profile.id}/pin`}
@@ -40,6 +42,7 @@ export function PinSettings({
           />
         )}
         <PinRow
+          setting="Parental PIN"
           title="Parental PIN"
           description="Opens every profile, and locks those that are not for kids and have no age limit. Adding a profile or changing its limit takes it too."
           path={`/v1/households/${householdId}/parental-pin`}
@@ -56,6 +59,7 @@ export function PinSettings({
 }
 
 function PinRow({
+  setting,
   title,
   description,
   path,
@@ -64,6 +68,7 @@ function PinRow({
   proof,
   proofLabel,
 }: {
+  setting: SettingTitle
   title: string
   description: string
   path: string
@@ -74,7 +79,7 @@ function PinRow({
 }) {
   const [action, setAction] = useState<"save" | "remove">()
   return (
-    <div className="p-5">
+    <div {...settingRow(setting)} className="p-5">
       <div className="flex flex-wrap items-center gap-3">
         <div className="min-w-0 flex-1 basis-60">
           <p className="text-sm font-medium text-zinc-200">{title}</p>
