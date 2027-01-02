@@ -83,6 +83,7 @@ import { joinWatchParty, updateWatchPartyMedia } from "../lib/watch-party-api"
 import { Button } from "./ui/button"
 import { Player } from "./player"
 import { LibraryToggle } from "./library-toggle"
+import { TitleRating } from "./title-rating"
 import { EpisodeSelector } from "./episode-selector"
 import { QueueToggle } from "./queue"
 import { usesExpandedPlayerControls } from "./desktop-player"
@@ -1310,6 +1311,7 @@ function MediaSummary({
         )}
         <LibraryToggle profileId={profileId} item={meta} />
         <QueueToggle queue={queue} item={queueItemFor(meta)} />
+        <TitleRating profileId={profileId} title={meta} />
       </div>
     </section>
   )

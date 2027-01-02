@@ -152,4 +152,86 @@ describe("tracking service requests", () => {
       { type: "movie", imdb: "tt0113277" },
     ])
   })
+
+  it("rates and unrates titles in the shape all services share", async () => {
+    const service = recorder(() => ({
+      status: 201,
+      body: { not_found: { movies: [], shows: [] } },
+    }))
+    for (const provider of [
+      createTrakt({ clientId: "id" }, service.fetchImpl),
+      createSimkl({ clientId: "id" }, service.fetchImpl),
+      createMdblist(service.fetchImpl),
+    ]) {
+      service.requests.length = 0
+      await provider.setRating({ token: "token" }, { type: "movie", imdb: "tt0113277" }, 9)
+      await provider.setRating({ token: "token" }, { type: "series", imdb: "tt0903747" }, null)
+      expect(
+        service.requests.map(({ url, init }) => [url.pathname, JSON.parse(String(init.body))]),
+      ).toEqual([
+        ["/sync/ratings", { movies: [{ ids: { imdb: "tt0113277" }, rating: 9 }] }],
+        ["/sync/ratings/remove", { shows: [{ ids: { imdb: "tt0903747" } }] }],
+      ])
+    }
+  })
+
+  it("fails when a service answers that it did not find the title", async () => {
+    const ref = { type: "movie", imdb: "tt0000000" } as const
+    const missing = recorder(() => ({ status: 201, body: { not_found: { movies: [{}] } } }))
+    const errors = recorder(() => ({ body: { updated: { movies: 0 }, errors: [{}] } }))
+    for (const provider of [
+      createTrakt({ clientId: "id" }, missing.fetchImpl),
+      createSimkl({ clientId: "id" }, missing.fetchImpl),
+      createMdblist(errors.fetchImpl),
+    ])
+      await expect(provider.setRating({ token: "token" }, ref, 9)).rejects.toMatchObject({
+        status: 404,
+      })
+  })
+
+  it("reads Trakt and Simkl ratings again only after one changed", async () => {
+    let ratedAt = "2026-10-01T00:00:00Z"
+    const service = recorder((url) => {
+      const [, , , type] = url.pathname.split("/")
+      if (!type) {
+        const activity = { rated_at: ratedAt }
+        return { body: { movies: activity, shows: activity, tv_shows: activity } }
+      }
+      if (type === "movies")
+        return {
+          body: url.host.includes("trakt")
+            ? [{ rating: 8, movie: { ids: { imdb: "tt0113277" } } }]
+            : { movies: [{ user_rating: 8, movie: { ids: { imdb: "tt0113277" } } }] },
+        }
+      return { body: url.host.includes("trakt") ? [] : null }
+    })
+    for (const provider of [
+      createTrakt({ clientId: "id" }, service.fetchImpl),
+      createSimkl({ clientId: "id" }, service.fetchImpl),
+    ]) {
+      const cache = {}
+      const read = (imdb: string) =>
+        provider.rating({ token: "token" }, { type: "movie", imdb }, cache)
+      service.requests.length = 0
+      expect(await read("tt0113277")).toBe(8)
+      const first = service.requests.length
+      expect(await read("tt0000001")).toBeNull()
+      expect(service.requests).toHaveLength(first + 1)
+      ratedAt += "0"
+      await read("tt0113277")
+      expect(service.requests).toHaveLength(2 * first + 1)
+    }
+  })
+
+  it("asks MDBList about one title and keeps half points", async () => {
+    const mdblist = recorder(() => ({
+      body: { items: [{ id: "tt0903747", rating: 9, rating_precise: 8.5 }], not_found: [] },
+    }))
+    const provider = createMdblist(mdblist.fetchImpl)
+    await expect(
+      provider.rating({ token: "key" }, { type: "series", imdb: "tt0903747" }, {}),
+    ).resolves.toBe(8.5)
+    expect(mdblist.requests[0]!.url.pathname).toBe("/sync/state/show/imdb")
+    expect(JSON.parse(String(mdblist.requests[0]!.init.body))).toEqual({ ids: ["tt0903747"] })
+  })
 })

@@ -20,6 +20,7 @@ use crate::{
     queue::{self, Action, Queue, QueueItem, UpNext},
     sources::{self, EpisodeSource},
     theme::{self, alpha, icon},
+    title_rating::{TitleRating, rating_button},
     torrent,
     video::Source,
     zoom::{px, units},
@@ -146,6 +147,7 @@ pub struct Details {
     progress: Vec<WatchProgress>,
     queue: Entity<Queue>,
     episodes: Entity<EpisodeList>,
+    rating: Entity<TitleRating>,
     /// The episode whose sources are listed, as an index into `meta.videos`.
     episode: Option<usize>,
     /// `None` while add-ons are asked.
@@ -195,6 +197,9 @@ impl Details {
         })
         .detach();
         cx.observe(&queue, |_, _, cx| cx.notify()).detach();
+        let item = open.item.clone();
+        let rating = library.update(cx, |library, cx| library.title_rating(item, cx));
+        cx.observe(&rating, |_, _, cx| cx.notify()).detach();
         cx.observe(&library, |this, _, cx| {
             this.update_progress(cx);
             if this.meta.is_none() {
@@ -222,6 +227,7 @@ impl Details {
             progress: Vec::new(),
             queue,
             episodes,
+            rating,
             episode: None,
             streams: None,
             message: None,
@@ -996,7 +1002,14 @@ impl Details {
                         &self.item(),
                         cx,
                     ))
-                    .children(self.queue_button(cx)),
+                    .children(self.queue_button(cx))
+                    // An episode's page is about that episode.
+                    .children(
+                        self.video()
+                            .is_none()
+                            .then(|| rating_button(&self.rating, cx))
+                            .flatten(),
+                    ),
             )
             .children(source.map(|source| {
                 div()
@@ -1552,6 +1565,13 @@ impl Render for Details {
                 .left(px(20.))
                 .on_press(cx.listener(|this, _, _, cx| this.back(cx))),
         )
+        .children(self.rating.read(cx).is_open().then(|| {
+            div()
+                .absolute()
+                .inset_0()
+                .occlude()
+                .child(self.rating.clone())
+        }))
     }
 }
 

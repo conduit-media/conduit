@@ -61,6 +61,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.merge
 import kotlin.time.TimeSource
+import media.conduit.mobile.SavedRating
 import media.conduit.mobile.coreValue
 
 @Serializable
@@ -805,6 +806,9 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
     @Volatile
     internal var session: StoredSession? = null
 
+    /** The profile whose last rating lookup found a connected tracker. */
+    internal var ratingProfileId: String? = null
+
     /** A title's details, when they were loaded before. */
     fun cachedMeta(addons: List<InstalledAddonSummary>, type: String, id: String): MetaItem? =
         metadataCache[MetadataCacheKey(type, id, addons.filter { it.enabled })]?.item
@@ -1125,6 +1129,33 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
         }
         if (!response.status.isSuccess()) throw serverMessage(response, "Age rating check")
         return response.body<CertificationsResponse>().certifications
+    }
+
+    /** The user's own rating of a title. Older servers do not have this. */
+    internal suspend fun titleRating(baseUrl: String, token: String, profileId: String, type: String, id: String): SavedRating {
+        val response = client.get("$baseUrl/v1/profiles/$profileId/integrations/rating") {
+            bearerAuth(token); parameter("mediaType", type); parameter("mediaId", id)
+        }
+        if (!response.status.isSuccess()) throw serverMessage(response, "Rating lookup")
+        return response.body()
+    }
+
+    /**
+     * Rates a title on every connected tracker, or removes the rating when [rating] is null.
+     * The answer's error names the trackers that did not save it.
+     */
+    internal suspend fun rateTitle(baseUrl: String, token: String, profileId: String, type: String, id: String, rating: Int?): SavedRating {
+        val response = client.put("$baseUrl/v1/profiles/$profileId/integrations/rating") {
+            bearerAuth(token); contentType(ContentType.Application.Json)
+            setBody(buildJsonObject { put("mediaType", type); put("mediaId", id); put("rating", rating) })
+            // The server waits for the trackers.
+            timeout {
+                requestTimeoutMillis = 45_000
+                socketTimeoutMillis = 45_000
+            }
+        }
+        if (!response.status.isSuccess()) throw serverMessage(response, "Rating change")
+        return response.body()
     }
 
     suspend fun saveCollection(baseUrl: String, token: String, profileId: String, collection: MediaCollection): ProfileSummary {

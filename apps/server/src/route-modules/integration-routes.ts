@@ -11,9 +11,18 @@ const params = Type.Object({
   provider: Type.Union(INTEGRATION_PROVIDERS.map((id) => Type.Literal(id))),
 })
 
+const profileParams = Type.Object({ profileId: Type.String({ format: "uuid" }) })
+
+const title = Type.Object({
+  mediaType: Type.Union([Type.Literal("movie"), Type.Literal("series")]),
+  mediaId: Type.String({ minLength: 1, maxLength: 512 }),
+})
+
+type Title = { mediaType: "movie" | "series"; mediaId: string }
+
 type Params = { profileId: string; provider: IntegrationProviderId }
 
-/** Connect, sync, and disconnect Trakt, Simkl, and MDBList per profile. */
+/** Connect, sync, rate with, and disconnect Trakt, Simkl, and MDBList per profile. */
 export function registerIntegrationRoutes(app: FastifyInstance, context: RouteContext) {
   const { auth, db, integrations } = context
   if (!integrations) return
@@ -80,6 +89,42 @@ export function registerIntegrationRoutes(app: FastifyInstance, context: RouteCo
         await integrations.connectApiKey(profileId, provider, apiKey.trim())
         return reply.code(204).send()
       })
+    },
+  )
+
+  app.get(
+    "/v1/profiles/:profileId/integrations/rating",
+    { schema: { params: profileParams, querystring: title } },
+    async (request, reply) => {
+      const user = await requireUser(request, reply, auth)
+      if (!user) return
+      const { profileId } = request.params as { profileId: string }
+      const { mediaType, mediaId } = request.query as Title
+      if (!(await canAccessProfile(db, user.id, profileId))) return reply.forbidden()
+      return integrations.rating(profileId, mediaType, mediaId)
+    },
+  )
+
+  app.put(
+    "/v1/profiles/:profileId/integrations/rating",
+    {
+      schema: {
+        params: profileParams,
+        body: Type.Composite([
+          title,
+          Type.Object({
+            rating: Type.Union([Type.Integer({ minimum: 1, maximum: 10 }), Type.Null()]),
+          }),
+        ]),
+      },
+    },
+    async (request, reply) => {
+      const user = await requireUser(request, reply, auth)
+      if (!user) return
+      const { profileId } = request.params as { profileId: string }
+      const { mediaType, mediaId, rating } = request.body as Title & { rating: number | null }
+      if (!(await canAccessProfile(db, user.id, profileId))) return reply.forbidden()
+      return handle(reply, () => integrations.setRating(profileId, mediaType, mediaId, rating))
     },
   )
 

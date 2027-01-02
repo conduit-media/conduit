@@ -1056,6 +1056,7 @@ internal fun MediaDetailsScreen(
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     var actionTarget by remember(item.id) { mutableStateOf<MediaActionTarget?>(null) }
     val tv = LocalTvPresentation.current
+    val rating = rememberTitleRating(api, baseUrl, token, profile?.id, item)
 
     fun cancelStreamRequest() {
         streamRequestVersion += 1
@@ -2330,6 +2331,7 @@ internal fun MediaDetailsScreen(
                     openingPlayback -> openingStatus
                     else -> null
                 },
+                rating = rating,
                 onMutation = onMutation,
                 onBrowse = onBrowse,
                 onBack = ::performNativeBack,
@@ -2632,9 +2634,9 @@ internal fun MediaDetailsScreen(
                 } ?: details?.trailers?.firstNotNullOfOrNull {
                     it.source?.trim()?.takeIf(String::isNotBlank)
                 }
-                // Secondary actions split the full width under Play as equal tonal buttons, so two or three
-                // actions fill the row instead of floating in the middle. Play stays the only amber control.
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Secondary actions share one row under Play, without boxes of their own, so up to four fit on a phone.
+                // Play stays the only filled button.
+                Row(Modifier.fillMaxWidth()) {
                     DetailAction(
                         label = if (saved) "Saved" else "Library",
                         icon = if (saved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
@@ -2661,6 +2663,16 @@ internal fun MediaDetailsScreen(
                             actionDescription = "Watch trailer",
                             active = false,
                             onClick = { uriHandler.openUri("https://www.youtube.com/watch?v=$id") },
+                        )
+                    }
+                    if (rating.offered) {
+                        val rated = rating.saved.rating != null
+                        DetailAction(
+                            label = rating.label,
+                            icon = if (rated) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                            actionDescription = rating.description,
+                            active = rated,
+                            onClick = rating::show,
                         )
                     }
                 }
@@ -3435,7 +3447,7 @@ private fun BottomGestureFade(modifier: Modifier = Modifier) {
     }
 }
 
-/** Icon-over-label secondary action on the details page. Active state uses the accent instead of a border. */
+/** Icon-over-label secondary action on the details page. */
 @Composable
 private fun RowScope.DetailAction(
     label: String,
@@ -3446,21 +3458,19 @@ private fun RowScope.DetailAction(
 ) {
     // Inactive actions are an outlined icon and label in gray; an active one is the filled icon and label in white.
     val contentColor = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-    Row(
+    Column(
         Modifier
             .weight(1f)
-            .height(40.dp)
+            .heightIn(min = 56.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
             .clickable(onClickLabel = actionDescription, role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
             .semantics(mergeDescendants = true) { contentDescription = actionDescription }
-            .padding(horizontal = 6.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(horizontal = 2.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
     ) {
-        Icon(icon, null, tint = contentColor, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(6.dp))
-        Text(label, color = contentColor, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Icon(icon, null, tint = contentColor, modifier = Modifier.size(24.dp))
+        Text(label, color = contentColor, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

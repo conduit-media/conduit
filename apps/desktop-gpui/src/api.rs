@@ -294,6 +294,17 @@ struct IntegrationList {
     integrations: Vec<Integration>,
 }
 
+/// The user's own rating of a title, the same on every connected service.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct SavedRating {
+    /// From 1 to 10. MDBList can have half points.
+    pub rating: Option<f64>,
+    /// The names of the connected services.
+    pub services: Vec<String>,
+    /// What a service did not load or save.
+    pub error: Option<String>,
+}
+
 /// What an exported profile holds.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -860,6 +871,37 @@ impl Api {
     pub async fn disconnect_integration(&self, profile: &str, provider: &str) -> Result<()> {
         let path = format!("/v1/profiles/{profile}/integrations/{provider}");
         self.send(self.request(Method::DELETE, &path)).await
+    }
+
+    /// The user's own rating of a title.
+    pub async fn rating(
+        &self,
+        profile: &str,
+        media_type: &str,
+        media_id: &str,
+    ) -> Result<SavedRating> {
+        let path = format!(
+            "/v1/profiles/{profile}/integrations/rating?mediaType={media_type}&mediaId={media_id}"
+        );
+        self.receive(self.request(Method::GET, &path)).await
+    }
+
+    /// Rates a title on every connected service, or with `None` removes the
+    /// rating. The answer's `error` names the services that did not save it.
+    pub async fn rate(
+        &self,
+        profile: &str,
+        media_type: &str,
+        media_id: &str,
+        rating: Option<u8>,
+    ) -> Result<SavedRating> {
+        let path = format!("/v1/profiles/{profile}/integrations/rating");
+        let request = self
+            .request(Method::PUT, &path)
+            // The server waits for the services.
+            .timeout(WAKE_TIMEOUT)
+            .json(&json!({ "mediaType": media_type, "mediaId": media_id, "rating": rating }));
+        self.receive(request).await
     }
 
     /// The whole profile, in the web app's format for exports.

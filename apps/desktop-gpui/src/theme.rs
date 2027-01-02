@@ -361,6 +361,7 @@ icons![
     "sliders-horizontal",
     "square",
     "star",
+    "star-filled",
     "trash-2",
     "upload",
     "user-round",
