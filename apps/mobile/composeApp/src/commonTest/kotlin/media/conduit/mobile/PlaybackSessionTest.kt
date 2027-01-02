@@ -385,6 +385,12 @@ class PlaybackSessionTest {
         controller.updateSubtitles(identity.copy(videoId = "stale"), listOf(subtitle), false)
         assertTrue(controller.state.request!!.subtitlesResolved)
         assertEquals(emptyList(), controller.state.request?.subtitles)
+
+        // A screen that was opened again only knows what add-ons found.
+        val found = subtitle.copy(url = "https://example.test/found.vtt")
+        controller.updateSubtitles(identity, listOf(subtitle))
+        controller.updateSubtitles(identity, listOf(found, subtitle), keepCurrent = true)
+        assertEquals(listOf(subtitle, found), controller.state.request?.subtitles)
     }
 
     @Test

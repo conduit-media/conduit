@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonPrimitive
 
 import conduit_mobile.composeapp.generated.resources.*
+import media.conduit.mobile.account.sourceSubtitles
 import media.conduit.mobile.foundation.LocalReducedMotion
 import org.jetbrains.compose.resources.stringResource
 
@@ -98,6 +99,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -124,7 +126,6 @@ internal val VideoItem.displayTitle: String
 
 private const val AUTO_RESUME_TIMEOUT_MS = 8_000L
 private const val TARGET_PROGRESS_TIMEOUT_MS = 3_000L
-private const val SUBTITLE_LOOKUP_TIMEOUT_MS = 8_000L
 private class AutoResumeTimeoutException : IllegalStateException("Saved source lookup timed out")
 
 private enum class AutoResumeStage {
@@ -1611,9 +1612,10 @@ internal fun MediaDetailsScreen(
     }
     LaunchedEffect(playingVideoId, addons, playbackReloadKey) {
         externalSubtitlesLoaded = false
-        externalSubtitles = withTimeoutOrNull(SUBTITLE_LOOKUP_TIMEOUT_MS) {
-            runCatching { api.loadSubtitles(addons, item.type, playingVideoId) }.getOrDefault(emptyList())
-        }.orEmpty()
+        val found = runCatching { api.loadSubtitles(addons, item.type, playingVideoId) }.getOrDefault(emptyList())
+        // A cancelled lookup must not answer for the one that replaced it.
+        ensureActive()
+        externalSubtitles = found
         externalSubtitlesLoaded = true
     }
     LaunchedEffect(playingVideoId, profile?.id) {
@@ -1797,6 +1799,9 @@ internal fun MediaDetailsScreen(
     } ?: (meta?.name ?: item.name)
     val activeProfile = profile
     val selectedStream = playing
+    val subtitles = remember(selectedStream, currentAddonName, externalSubtitles) {
+        (selectedStream?.sourceSubtitles(currentAddonName).orEmpty() + externalSubtitles).distinctBy { it.url }
+    }
     val requestIdentity = activeProfile?.let {
         PlaybackIdentity(it.id, item.type, item.id, playingVideoId)
     }
@@ -2128,7 +2133,7 @@ internal fun MediaDetailsScreen(
             url = streamUrl,
             p2pRequestId = prepared?.requestId,
             requestHeaders = requestHeaders,
-            subtitles = externalSubtitles,
+            subtitles = subtitles,
             subtitlesResolved = externalSubtitlesLoaded,
             title = playerContentTitle,
             mediaName = mediaName,
@@ -2163,9 +2168,12 @@ internal fun MediaDetailsScreen(
         playbackSession.start(request, callbacks, playbackAttemptId)
         openingPlayback = false
     }
-    LaunchedEffect(requestIdentity, externalSubtitlesLoaded, externalSubtitles) {
+    LaunchedEffect(requestIdentity, externalSubtitlesLoaded, subtitles) {
         // Until they load, a video this screen returned to keeps the subtitles it already has.
-        if (externalSubtitlesLoaded) requestIdentity?.let { playbackSession.updateSubtitles(it, externalSubtitles) }
+        if (externalSubtitlesLoaded) requestIdentity?.let {
+            // A screen that was opened again does not know which source plays.
+            playbackSession.updateSubtitles(it, subtitles, keepCurrent = selectedStream == null)
+        }
     }
     val playbackOwner = remember { Any() }
     SideEffect {

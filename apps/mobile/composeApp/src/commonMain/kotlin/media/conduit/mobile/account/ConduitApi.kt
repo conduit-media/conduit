@@ -20,6 +20,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import kotlin.concurrent.Volatile
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
@@ -530,8 +531,12 @@ internal fun StreamItem.requestHeaders(): Map<String, String> = behaviorHints?.p
     .mapNotNull { (key, value) -> value.jsonPrimitive.contentOrNull?.let { key to it } }
     .toMap()
 
-internal fun StreamItem.sourceSubtitles(): List<SubtitleItem> = (subtitles as? JsonArray).orEmpty()
+/** What the source itself brings, such as the files next to a video on a media server. */
+internal fun StreamItem.sourceSubtitles(addonName: String? = null): List<SubtitleItem> = subtitles.toSubtitles(addonName)
+
+private fun JsonElement?.toSubtitles(addonName: String?): List<SubtitleItem> = (this as? JsonArray).orEmpty()
     .mapNotNull { runCatching { addonJson.decodeFromJsonElement<SubtitleItem>(it) }.getOrNull() }
+    .map { it.from(addonName) }
 
 @Serializable
 data class StreamSource(
@@ -612,10 +617,24 @@ fun rankAutomaticStreams(
 }).jsonArray.mapNotNull { index -> streams.getOrNull(index.jsonPrimitive.intOrNull ?: return@mapNotNull null) }
 
 @Serializable
-data class SubtitleItem(val id: String? = null, val url: String, val lang: String? = null, val addonName: String? = null)
+data class SubtitleItem(
+    val id: String? = null,
+    val url: String,
+    val lang: String? = null,
+    /** What the players show next to the language. */
+    val addonName: String? = null,
+    val label: String? = null,
+)
+
+/** Names the add-on, after what sets the subtitles apart from others in their language. */
+private fun SubtitleItem.from(addonName: String?) =
+    copy(addonName = listOfNotNull(label?.takeIf(String::isNotBlank), addonName).joinToString(" · ").ifEmpty { null })
+
+/** One slow add-on must not cost the subtitles of the others. */
+private const val SUBTITLE_LOOKUP_TIMEOUT_MS = 8_000L
 
 @Serializable
-private data class SubtitlesResponse(val subtitles: List<SubtitleItem> = emptyList())
+private data class SubtitlesResponse(val subtitles: JsonElement? = null)
 
 @Serializable
 private data class MetaResponse(val meta: MetaItem? = null)
@@ -1846,15 +1865,22 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
         streams
     }
 
-    suspend fun loadSubtitles(addons: List<InstalledAddonSummary>, type: String, videoId: String): List<SubtitleItem> = coroutineScope {
+    suspend fun loadSubtitles(
+        addons: List<InstalledAddonSummary>,
+        type: String,
+        videoId: String,
+        timeoutMs: Long = SUBTITLE_LOOKUP_TIMEOUT_MS,
+    ): List<SubtitleItem> = coroutineScope {
         addons.filter { it.enabled && it.supportsResource("subtitles", type, videoId) }.map { addon ->
             async {
-                runCatching {
-                    val response = client.get(resourceUrl(addon.manifestUrl, "subtitles", type, videoId))
-                    if (!response.status.isSuccess()) error("subtitle request failed")
-                    val addonName = addon.manifest["name"]?.jsonPrimitive?.contentOrNull ?: addon.manifestId
-                    response.decodeAddonBody<SubtitlesResponse>().subtitles.map { it.copy(addonName = addonName) }
-                }.getOrDefault(emptyList())
+                withTimeoutOrNull(timeoutMs) {
+                    runCatching {
+                        val response = client.get(resourceUrl(addon.manifestUrl, "subtitles", type, videoId))
+                        if (!response.status.isSuccess()) error("subtitle request failed")
+                        val addonName = addon.manifest["name"]?.jsonPrimitive?.contentOrNull ?: addon.manifestId
+                        response.decodeAddonBody<SubtitlesResponse>().subtitles.toSubtitles(addonName)
+                    }.getOrNull()
+                }.orEmpty()
             }
         }.flatMap { it.await() }.distinctBy(SubtitleItem::url)
     }

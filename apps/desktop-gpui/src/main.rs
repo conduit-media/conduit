@@ -1175,7 +1175,7 @@ impl Conduit {
             player.update(cx, |player, cx| player.show_notice(notice, cx));
         }
         self.update_up_next(cx);
-        self.load_subtitles(watching, cx);
+        self.load_subtitles(playback, cx);
         self.load_segments(watching, cx);
     }
 
@@ -1363,25 +1363,35 @@ impl Conduit {
         cx.notify();
     }
 
-    /// Offers subtitles from add-ons once they answer. Playback does not wait.
-    fn load_subtitles(&self, watching: &Watching, cx: &mut Context<Self>) {
+    /// Offers the source's own subtitles, and those from add-ons once they answer. Playback does not
+    /// wait.
+    fn load_subtitles(&self, playback: &Playback, cx: &mut Context<Self>) {
         let (Page::Home(_, account), Some(player)) = (&self.page, &self.player) else {
             return;
         };
-        let (addons, player) = (account.library.read(cx).addons(), player.downgrade());
+        let (addons, player) = (account.library.read(cx).addons(), player.clone());
+        let watching = &playback.watching;
         let (media_type, video_id) = (watching.media_type.clone(), watching.video_id.clone());
+        let mut subtitles = playback.subtitles.clone();
+        subtitles.retain(|subtitle| is_playable_stream_url(Some(&subtitle.url)));
+        player.update(cx, |player, cx| {
+            player.offer_subtitles(subtitles.clone(), false, cx)
+        });
+        let player = player.downgrade();
         cx.spawn(async move |_, cx| {
             let requests = addons
                 .iter()
                 .filter(|addon| addon.manifest.supports("subtitles", &media_type, &video_id))
                 .map(|addon| addon.subtitles(&media_type, &video_id));
-            let subtitles: Vec<_> = join_all(requests)
-                .await
-                .into_iter()
-                .flat_map(Result::unwrap_or_default)
-                .filter(|subtitle| is_playable_stream_url(Some(&subtitle.url)))
-                .collect();
-            let _ = player.update(cx, |player, cx| player.offer_subtitles(subtitles, cx));
+            let found = join_all(requests).await.into_iter();
+            for subtitle in found.flat_map(Result::unwrap_or_default) {
+                if is_playable_stream_url(Some(&subtitle.url))
+                    && !subtitles.iter().any(|known| known.url == subtitle.url)
+                {
+                    subtitles.push(subtitle);
+                }
+            }
+            let _ = player.update(cx, |player, cx| player.offer_subtitles(subtitles, true, cx));
         })
         .detach();
     }

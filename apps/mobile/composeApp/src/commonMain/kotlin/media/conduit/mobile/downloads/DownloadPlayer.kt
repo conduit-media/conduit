@@ -106,7 +106,7 @@ internal class ProfileDownloads(
         api: ConduitApi,
     ) {
         val languages = preferences().let { listOf(it.preferredSubtitleLanguage, it.secondarySubtitleLanguage) }
-        val offered = source.stream.sourceSubtitles()
+        val offered = source.stream.sourceSubtitles(source.addonName)
         val torrent = if (source.stream.isTorrent) source.stream.p2pSource() else null
         val added = downloads.add(
             Download(

@@ -34,6 +34,9 @@ pub struct Stream {
     pub description: Option<String>,
     #[serde(default)]
     pub behavior_hints: Option<StreamBehaviorHints>,
+    /// Subtitles that belong to this source. Kept as they came, so that odd ones do not cost the source.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub subtitles: Value,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -589,6 +592,7 @@ mod tests {
                 title: None,
                 description: None,
                 behavior_hints: None,
+                subtitles: Value::Null,
             },
         }
     }

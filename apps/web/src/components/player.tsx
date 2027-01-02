@@ -87,7 +87,36 @@ interface PlayerSubtitle extends Subtitle {
   key: string
   display: string
   addonName?: string
+  /** Found in the video by the browser. */
   embedded?: boolean
+  /** Closed captions, which can be empty. */
+  captions?: boolean
+  /** A media server's copy of what is inside the video. */
+  copy?: boolean
+}
+
+function separateSubtitle(
+  { embedded: copy, ...subtitle }: Subtitle,
+  index: number,
+  provider: string,
+  addonName = "",
+): PlayerSubtitle {
+  const language =
+    subtitle.lang ??
+    subtitle.language ??
+    subtitle.languageCode ??
+    subtitle.locale ??
+    subtitle.label
+  const label = subtitle.label === language ? undefined : subtitle.label
+  return {
+    ...subtitle,
+    key: `${provider}:${subtitle.id || index}`,
+    display: [languageName(language) || language || "Unknown", label, addonName]
+      .filter(Boolean)
+      .join(" · "),
+    addonName,
+    copy,
+  }
 }
 
 export interface SourceFailure {
@@ -135,6 +164,8 @@ export function Player({
   profileId,
   accountId = profileId,
   playbackSource,
+  sourceSubtitles,
+  sourceName,
   progressMetadata,
   artwork,
   addons,
@@ -162,6 +193,9 @@ export function Player({
   videoId: string
   profileId: string
   playbackSource?: PlaybackSource
+  /** Subtitles that belong to this source, and who offers it. */
+  sourceSubtitles?: Subtitle[]
+  sourceName?: string
   progressMetadata: ProgressMetadata
   artwork?: PlayerArtwork
   addons: InstalledAddon[]
@@ -219,6 +253,8 @@ export function Player({
       videoId={videoId}
       profileId={profileId}
       playbackSource={playbackSource}
+      sourceSubtitles={sourceSubtitles}
+      sourceName={sourceName}
       progressMetadata={progressMetadata}
       artwork={artwork}
       addons={addons}
@@ -250,6 +286,8 @@ function WebPlayer({
   profileId,
   accountId = profileId,
   playbackSource,
+  sourceSubtitles,
+  sourceName,
   progressMetadata,
   artwork,
   addons,
@@ -277,6 +315,9 @@ function WebPlayer({
   videoId: string
   profileId: string
   playbackSource?: PlaybackSource
+  /** Subtitles that belong to this source, and who offers it. */
+  sourceSubtitles?: Subtitle[]
+  sourceName?: string
   progressMetadata: ProgressMetadata
   artwork?: PlayerArtwork
   addons: InstalledAddon[]
@@ -338,8 +379,18 @@ function WebPlayer({
   const [volume, setVolume] = useState(preferences.volume / 100)
   const [muted, setMuted] = useState(false)
   const [trackMenu, setTrackMenu] = useState<TrackMenu>()
-  const [subtitles, setSubtitles] = useState<PlayerSubtitle[]>([])
+  const [foundSubtitles, setSubtitles] = useState<PlayerSubtitle[]>([])
   const [selectedSubtitle, setSelectedSubtitle] = useState("off")
+  const subtitles = useMemo(() => {
+    const inVideo = foundSubtitles.some((subtitle) => subtitle.embedded && !subtitle.captions)
+    const own = (Array.isArray(sourceSubtitles) ? sourceSubtitles : [])
+      .filter((subtitle) => subtitle.url)
+      .map((subtitle, index) => separateSubtitle(subtitle, index, "source", sourceName))
+      // The one that is showing stays.
+      .filter((subtitle) => !(inVideo && subtitle.copy) || subtitle.key === selectedSubtitle)
+    const urls = new Set(own.map((subtitle) => subtitle.url))
+    return [...own, ...foundSubtitles.filter((subtitle) => !urls.has(subtitle.url))]
+  }, [foundSubtitles, selectedSubtitle, sourceName, sourceSubtitles])
   const [subtitleError, setSubtitleError] = useState<string>()
   const [subtitleLoading, setSubtitleLoading] = useState(true)
   const [subtitleMetadataReady, setSubtitleMetadataReady] = useState(false)
@@ -615,6 +666,7 @@ function WebPlayer({
               lang: track.language,
               display: track.label || languageName(track.language) || `Embedded ${index + 1}`,
               embedded: true,
+              captions: track.kind === "captions",
             },
           ],
     )
@@ -675,20 +727,14 @@ function WebPlayer({
         if (result.status === "rejected") return []
         return result.value.subtitles
           .filter((subtitle) => subtitle.url)
-          .map((subtitle, index) => {
-            const language =
-              subtitle.lang ??
-              subtitle.language ??
-              subtitle.languageCode ??
-              subtitle.locale ??
-              subtitle.label
-            return {
-              ...subtitle,
-              key: `${result.value.addon.id}:${subtitle.id || index}`,
-              display: `${languageName(language) || language || "Unknown"} · ${result.value.addon.manifest.name}`,
-              addonName: result.value.addon.manifest.name,
-            }
-          })
+          .map((subtitle, index) =>
+            separateSubtitle(
+              subtitle,
+              index,
+              result.value.addon.id,
+              result.value.addon.manifest.name,
+            ),
+          )
       })
       setSubtitles((current) => [...found, ...current.filter((subtitle) => subtitle.embedded)])
       const failed = results.filter((result) => result.status === "rejected").length
@@ -1087,7 +1133,7 @@ function WebPlayer({
         track: track.key,
         language: track.lang ?? track.language,
         title: track.display,
-        embedded: Boolean(track.embedded),
+        embedded: Boolean(track.embedded || track.copy),
       })),
       primary: languages.subtitleLanguage,
       secondary: languages.secondarySubtitleLanguage,

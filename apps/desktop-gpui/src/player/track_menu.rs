@@ -21,7 +21,10 @@ use gpui::{
     AnyElement, Context, Div, ElementId, IntoElement, MouseButton, ScrollHandle, SharedString,
     Stateful, Task, Window, div, prelude::*,
 };
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 const WIDTH: f32 = 736.;
 const SOURCES_WIDTH: f32 = 400.;
@@ -48,7 +51,7 @@ pub enum Menu {
 pub struct AddonSubtitle {
     pub url: String,
     pub lang: String,
-    /// The language, with a number when there are several: "English 2".
+    /// The language and label, with a number when there are several: "English · SDH 2".
     pub name: String,
 }
 
@@ -956,29 +959,35 @@ fn track_detail(track: &Track) -> String {
 
 /// Sorts by language and numbers the ones that share a language.
 pub fn name_subtitles(subtitles: Vec<Subtitle>) -> Vec<AddonSubtitle> {
-    let mut named: Vec<AddonSubtitle> = subtitles
+    let mut named: Vec<_> = subtitles
         .into_iter()
-        .map(|Subtitle { url, lang }| AddonSubtitle {
-            name: language_name(Some(&lang), None).unwrap_or_else(|| match lang.as_str() {
+        .map(|subtitle| {
+            let lang = subtitle.lang.as_str();
+            let language = language_name(Some(lang), None).unwrap_or_else(|| match lang {
                 "" => "Unknown language".into(),
                 lang => lang.into(),
-            }),
-            url,
-            lang,
+            });
+            (language, subtitle)
         })
         .collect();
-    named.sort_by(|a, b| a.name.cmp(&b.name));
-    let mut previous = (String::new(), 0);
-    for subtitle in &mut named {
-        if subtitle.name != previous.0 {
-            previous = (subtitle.name.clone(), 0);
-        }
-        previous.1 += 1;
-        if previous.1 > 1 {
-            subtitle.name = format!("{} {}", subtitle.name, previous.1);
-        }
-    }
+    named.sort_by(|(a, _), (b, _)| a.cmp(b));
+    let mut seen = HashMap::new();
     named
+        .into_iter()
+        .map(|(language, Subtitle { url, lang, label })| {
+            let name = match label.filter(|label| !label.trim().is_empty()) {
+                Some(label) => format!("{language} · {label}"),
+                None => language,
+            };
+            let count = seen.entry(name.clone()).or_insert(0);
+            *count += 1;
+            let name = match count {
+                1 => name,
+                count => format!("{name} {count}"),
+            };
+            AddonSubtitle { url, lang, name }
+        })
+        .collect()
 }
 
 /// What to call subtitles in a few words.
@@ -1000,9 +1009,17 @@ mod tests {
 
     #[test]
     fn subtitles_are_sorted_and_numbered_by_language() {
-        let subtitles = ["spa", "eng", "", "spa"].map(|lang| Subtitle {
+        let subtitles = [
+            ("spa", None),
+            ("eng", Some("SDH")),
+            ("", None),
+            ("spa", None),
+            ("eng", None),
+        ];
+        let subtitles = subtitles.map(|(lang, label)| Subtitle {
             url: String::new(),
             lang: lang.into(),
+            label: label.map(Into::into),
         });
         let names: Vec<_> = name_subtitles(subtitles.into())
             .into_iter()
@@ -1010,7 +1027,13 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            ["English", "Spanish", "Spanish 2", "Unknown language"]
+            [
+                "English · SDH",
+                "English",
+                "Spanish",
+                "Spanish 2",
+                "Unknown language"
+            ]
         );
     }
 

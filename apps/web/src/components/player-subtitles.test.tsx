@@ -78,7 +78,7 @@ describe("browser subtitle selection", () => {
     vi.unstubAllGlobals()
     vi.useRealTimers()
   })
-  async function render(tracks: TextTrack[], providers: InstalledAddon[] = []) {
+  async function render(tracks: TextTrack[], providers: InstalledAddon[] = [], own?: core.Subtitle[]) {
     await act(async () => {
       root.render(
         <Player
@@ -88,6 +88,8 @@ describe("browser subtitle selection", () => {
           profileId="profile"
           progressMetadata={{ mediaType: "movie", mediaId: "movie", name: "Movie" }}
           addons={providers}
+          sourceSubtitles={own}
+          sourceName="Jellyfin"
           onClose={() => undefined}
         />,
       )
@@ -168,6 +170,37 @@ describe("browser subtitle selection", () => {
     )
     expect(video.querySelector("track")).toBeNull()
     expect(nativeTracks[0]!.mode).toBe("disabled")
+  })
+
+  it("offers the source's own subtitles without waiting for add-ons", async () => {
+    vi.spyOn(core, "loadSubtitles").mockReturnValue(new Promise(() => {}))
+    vi.mocked(fetch).mockReturnValue(new Promise(() => {}))
+    const own = { id: "2", lang: "eng", label: "SDH", url: "https://server.test/2.srt", embedded: true }
+    await render([], [addon], [own])
+    expect(fetch).toHaveBeenCalledWith(own.url)
+    click(/^Subtitles:/)
+    expect(host.textContent).toContain("SDH")
+  })
+  it("lists subtitles once when the browser or an add-on has them too", async () => {
+    const inside = { id: "2", lang: "eng", label: "Copy", url: "https://server.test/2.srt", embedded: true }
+    const beside = { id: "3", lang: "eng", label: "Beside", url: "https://server.test/3.srt" }
+    vi.spyOn(core, "loadSubtitles").mockResolvedValue([beside])
+    await render([nativeTracks[1]!], [addon], [inside, beside])
+    expect(nativeTracks[1]!.mode).toBe("showing")
+    click(/^Subtitles:/)
+    expect(host.textContent).not.toContain("Copy")
+    expect(host.textContent!.match(/Beside/g)).toHaveLength(1)
+  })
+  it("keeps a picked copy when the browser finds embedded tracks later", async () => {
+    vi.mocked(fetch).mockReturnValue(new Promise(() => {}))
+    const inside = { id: "2", lang: "eng", label: "Copy", url: "https://server.test/2.srt", embedded: true }
+    const tracks: TextTrack[] = []
+    const video = await render(tracks, [], [inside])
+    click(/^Subtitles:/)
+    click("CopyJellyfin")
+    tracks.push(nativeTracks[1]!)
+    await act(async () => video.dispatchEvent(new Event("loadedmetadata")))
+    expect(host.querySelector('[aria-label^="Subtitles:"]')!.getAttribute("aria-label")).toContain("Copy")
   })
 
   it("turns an unrelated native track off when neither language is available", async () => {

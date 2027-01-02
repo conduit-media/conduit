@@ -44,6 +44,42 @@ final class ConduitPlaybackStartupTests: XCTestCase {
         XCTAssertEqual(track, "es")
     }
 
+    func testSeparateSubtitlesAreListedBeforeTheyAreDownloaded() {
+        let first = ConduitSubtitle(url: "https://a/1.srt", language: "eng", name: "Jellyfin")
+        let second = ConduitSubtitle(url: "https://a/2.srt", language: "spa", name: "Jellyfin")
+        var subtitles = ExternalSubtitles(all: [first])
+        XCTAssertTrue(subtitles.request(first.url))
+        XCTAssertFalse(subtitles.request(first.url), "It is already downloading")
+
+        // Add-ons answer while the first one downloads.
+        subtitles.all = [first, second]
+        XCTAssertEqual(subtitles.waiting(loaded: []).map { $0.id }, [-2, -3])
+        XCTAssertTrue(subtitles.finish(first.url, succeeded: true))
+        let waiting = subtitles.waiting(loaded: [first.url])
+        XCTAssertEqual(waiting.map { $0.subtitle.url }, [second.url])
+        XCTAssertEqual(waiting.map { $0.id }, [-3], "An id must not move to another file")
+    }
+
+    func testOnlyTheLastPickedSubtitleIsShown() {
+        let urls = ["https://a/1.srt", "https://a/2.srt"]
+        var subtitles = ExternalSubtitles(all: urls.map { ConduitSubtitle(url: $0, language: "eng", name: nil) })
+        XCTAssertTrue(subtitles.request(urls[0]))
+        XCTAssertTrue(subtitles.request(urls[1]))
+        XCTAssertFalse(subtitles.finish(urls[0], succeeded: true))
+        XCTAssertTrue(subtitles.finish(urls[1], succeeded: true))
+    }
+
+    func testAFailedSubtitleCanBeTriedAgain() {
+        let url = "https://a/1.srt"
+        var subtitles = ExternalSubtitles(all: [ConduitSubtitle(url: url, language: "eng", name: nil)])
+        XCTAssertTrue(subtitles.request(url))
+        XCTAssertTrue(subtitles.finish(url, succeeded: false))
+        XCTAssertEqual(subtitles.failed, [url], "It is not chosen automatically again")
+        XCTAssertEqual(subtitles.waiting(loaded: []).count, 1, "It stays in the menu")
+        XCTAssertTrue(subtitles.request(url))
+        XCTAssertTrue(subtitles.failed.isEmpty)
+    }
+
     func testMissingPreferredSubtitleLanguagesTurnSubtitlesOff() {
         let candidates = [SubtitleSelectionCandidate(track: "ja", language: "jpn", title: "Japanese", embedded: true)]
         let decision = preferredSubtitle(candidates: candidates, primary: "English", secondary: "Spanish",

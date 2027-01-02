@@ -117,7 +117,7 @@ pub enum PlayerEvent {
     Next,
     PlayQueued(QueueItem),
     /// Go on with another source for the same video.
-    Switch(StreamCandidate),
+    Switch(Box<StreamCandidate>),
     PlayEpisode(Box<EpisodeSource>),
     /// Open the party dialog.
     WatchTogether,
@@ -790,7 +790,7 @@ impl PlayerView {
                 if current && self.error.is_none() {
                     self.set_drawer(DrawerOpen::Closed, cx);
                 } else {
-                    self.leave(PlayerEvent::Switch(source.as_ref().clone()), cx);
+                    self.leave(PlayerEvent::Switch(source.clone()), cx);
                 }
             }
         }
@@ -928,10 +928,16 @@ impl PlayerView {
         }));
     }
 
-    /// Lists subtitles from add-ons in the menu, sorted by language.
-    pub fn offer_subtitles(&mut self, subtitles: Vec<Subtitle>, cx: &mut Context<Self>) {
+    /// Lists separate subtitles in the menu, sorted by language. `complete` says that every add-on
+    /// answered.
+    pub fn offer_subtitles(
+        &mut self,
+        subtitles: Vec<Subtitle>,
+        complete: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.addon_subtitles = name_subtitles(subtitles);
-        self.addons_ready = true;
+        self.addons_ready = complete;
         self.choose_automatically(cx);
         cx.notify();
     }

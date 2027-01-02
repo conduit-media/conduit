@@ -35,8 +35,9 @@ The source with a resolution in its name, like **Jellyfin 1080p**, plays the ori
 Choose one before you play, or switch during playback, under **Quality** in the web app, **Sources** on phones and TVs, and the source's name at the top on desktop. The next episode keeps your choice.
 
 - The desktop app cannot change quality during playback, so Auto stays at 720p there. So do phones and TVs while they play with mpv.
-- Converted versions have stereo sound and the main audio track only. With Emby they also leave out subtitles that are inside the video file.
+- Converted versions have stereo sound and the main audio track only.
 - They are missing when the server does not let the account convert video. Converting takes processing power on the media server.
+- Subtitles made of images, such as PGS and VobSub, are missing from converted versions and in browsers. Play the original in an app to see them.
 
 ## What syncs
 

@@ -15,14 +15,21 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Instant
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import media.conduit.mobile.account.ConduitApi
+import media.conduit.mobile.account.InstalledAddonSummary
 import media.conduit.mobile.account.MediaServer
 import media.conduit.mobile.account.PlexAddress
 import media.conduit.mobile.account.PlexUser
 import media.conduit.mobile.account.PlexUsers
 import media.conduit.mobile.account.ServerRequestException
+import media.conduit.mobile.account.StreamItem
+import media.conduit.mobile.account.sourceSubtitles
 
 class MediaServersTest {
     private val seen = mutableListOf<String>()
@@ -57,6 +64,29 @@ class MediaServersTest {
         val api = api("""{"message":"Jellyfin rejected that user name or password"}""", HttpStatusCode.BadRequest)
         val error = assertFailsWith<ServerRequestException> { api.mediaServers("http://conduit", "token", "p1") }
         assertEquals("Jellyfin rejected that user name or password", error.message)
+    }
+
+    @Test
+    fun oneSlowAddOnDoesNotCostTheOthersTheirSubtitles() = runTest {
+        val api = ConduitApi(HttpClient(MockEngine { request ->
+            if (request.url.host == "slow") delay(60_000)
+            val body = """{"subtitles":[{"id":"2","url":"http://den/2.srt","lang":"eng","label":"SDH"}]}"""
+            respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+        }) { install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) } })
+        val addons = listOf("slow", "jellyfin").map { name ->
+            val manifest = """{"id":"$name","name":"$name","version":"1.0.0","resources":["subtitles"],"types":["movie"],"catalogs":[]}"""
+            InstalledAddonSummary(name, name, "http://$name/manifest.json", Json.parseToJsonElement(manifest).jsonObject, 0, true)
+        }
+        // In real time, because the test clock would not wait for the answer.
+        val found = withContext(Dispatchers.Default) { api.loadSubtitles(addons, "movie", "tt1", timeoutMs = 2_000) }
+        assertEquals(listOf("SDH · jellyfin"), found.map { it.addonName })
+    }
+
+    @Test
+    fun aSourceNamesItsOwnSubtitles() {
+        val subtitles = """[{"id":"2","url":"http://den/2.srt","lang":"eng","label":"Forced"},{"id":"3"},{"id":"4","url":"http://den/4.srt"}]"""
+        val found = StreamItem(subtitles = Json.parseToJsonElement(subtitles)).sourceSubtitles("Jellyfin")
+        assertEquals(listOf("Forced · Jellyfin", "Jellyfin"), found.map { it.addonName })
     }
 
     @Test
