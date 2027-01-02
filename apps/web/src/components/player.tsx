@@ -1251,7 +1251,8 @@ function WebPlayer({
     const pick = subtitles.find((subtitle) => subtitle.key === pendingPick.current)
     if (!pick || (pick.embedded && !embeddedDiscoveryReady.current)) return
     pendingPick.current = undefined
-    void chooseSubtitle(pick.key)
+    // Counts as picked already, and must not replace an image that was picked since.
+    void chooseSubtitle(pick.key, undefined, true)
   }, [chooseSubtitle, subtitleMetadataReady, subtitles])
 
   useEffect(() => {

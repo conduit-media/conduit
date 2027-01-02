@@ -351,6 +351,22 @@ describe("browser subtitle selection", () => {
       await render([nativeTracks[1]!], [], [image])
       expect(nativeTracks[1]!.mode).toBe("disabled")
     })
+    it("plays the image picked on the way back to text", async () => {
+      vi.mocked(fetch).mockResolvedValue(new Response("#EXTM3U"))
+      const other = { id: "6", lang: "fre", burnIn: "https://server.test/burned.mp4?subtitle=6" } as core.Subtitle
+      await render([nativeTracks[1]!], [], [image, other])
+      click(/^Subtitles:/)
+      await act(async () => click("German1"))
+      await render([], [], [image, other])
+      await act(async () => click("English1"))
+      const answer = deferred<Response>()
+      vi.mocked(fetch).mockReturnValue(answer.promise)
+      click("French1")
+      await render([nativeTracks[1]!], [], [image, other])
+      expect(nativeTracks[1]!.mode).toBe("showing")
+      await act(async () => answer.resolve(new Response("#EXTM3U")))
+      expect(source()).toBe(other.burnIn)
+    })
     it("goes back to the subtitles from before when the converted version fails", async () => {
       vi.mocked(fetch).mockResolvedValue(new Response("#EXTM3U"))
       const video = await render([nativeTracks[1]!], [], [image])
