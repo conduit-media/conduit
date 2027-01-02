@@ -2,7 +2,7 @@
 //! `apps/web/src/components/collections-settings.tsx`. Home rows orders and
 //! hides them.
 
-use super::{SettingsPage, divider, problem};
+use super::{Setting, SettingsPage, divider, problem};
 use crate::{
     api::{Addon, Api, TmdbList},
     collections::{Collection, KnownSource, NAME_LENGTH, Source, TMDB_LISTS},
@@ -564,15 +564,16 @@ impl Render for Collections {
                 .items_center()
                 .gap(px(6.))
                 .child(icon("plus", px(14.)).text_color(theme::zinc_300()))
-                .child("New collection");
+                .child(Setting::NewCollection.title());
             theme::small(theme::ghost_button("new-collection", label))
+                .child(Setting::NewCollection.mark())
                 .on_press(cx.listener(|this, _, window, cx| this.edit(None, window, cx)))
         });
         let title = match &self.editor {
-            None => "Collections",
+            None => Setting::Collections.title(),
             Some(editor) if editor.is_new => "New collection",
             Some(_) => "Edit collection",
         };
-        section(title, "", div().children(new), content)
+        section(title, "", div().children(new), content).child(Setting::Collections.mark_around())
     }
 }

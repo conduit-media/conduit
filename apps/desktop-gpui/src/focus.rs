@@ -359,7 +359,7 @@ pub fn prompt(focus: &FocusHandle, cx: &mut App) {
 
 /// Scrolls to the button at `button`. `mask` is the part of the window that what
 /// it is in may paint to.
-fn reveal(button: Bounds<Pixels>, mask: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+pub fn reveal(button: Bounds<Pixels>, mask: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     let frame = cx.default_global::<Frame>();
     let around = |view: Bounds<Pixels>| {
         view.contains(&mask.origin)

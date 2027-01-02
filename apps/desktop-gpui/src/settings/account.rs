@@ -1,6 +1,6 @@
 //! Signing in: the password, recovery codes and signing out.
 
-use super::{SettingsEvent, SettingsPage, labeled, problem, sections, titled};
+use super::{Setting, SettingsEvent, SettingsPage, labeled, problem, sections, titled};
 use crate::{
     api::{Api, SignInMethods},
     input::{Kind, Submitted, TextField},
@@ -246,7 +246,7 @@ impl AccountSettings {
         div()
             .p(px(20.))
             .child(labeled(
-                "Recovery codes",
+                Setting::RecoveryCodes.title(),
                 "Each code works once. Generating a new set invalidates the old one.",
                 4.,
             ))
@@ -261,6 +261,7 @@ impl AccountSettings {
                 ),
             )
             .children(self.codes_error.as_ref().map(|e| problem(e).mt(px(12.))))
+            .child(Setting::RecoveryCodes.mark())
     }
 }
 
@@ -285,7 +286,8 @@ impl Render for AccountSettings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let glyph = icon("log-out", px(15.)).text_color(theme::red_200());
         let sign_out = theme::destructive_button("sign-out", glyph)
-            .child("Sign out")
+            .child(Setting::SignOut.title())
+            .child(Setting::SignOut.mark())
             .on_click(cx.listener(|this, _, _, cx| {
                 let _ = this
                     .page

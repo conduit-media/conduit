@@ -1,6 +1,6 @@
 //! Exports and imports a profile. Follows `DataSettings` in the web app.
 
-use super::{SettingsEvent, SettingsPage, migrate::MigrateSettings, problem, sections};
+use super::{Setting, SettingsEvent, SettingsPage, migrate::MigrateSettings, problem, sections};
 use crate::{
     api::{Api, ImportPreview, Profile},
     page::{card, section},
@@ -202,7 +202,7 @@ impl DataSettings {
             .child(
                 div()
                     .text_color(theme::zinc_200())
-                    .child("Include add-on URLs")
+                    .child(Setting::IncludeUrls.title())
                     .child(
                         div()
                             .mt(px(4.))
@@ -212,8 +212,13 @@ impl DataSettings {
                             .child("URLs can contain credentials. Store this file securely."),
                     ),
             )
-            .child(theme::switch(self.include_secrets));
-        let label = icon_label("download", theme::zinc_100(), "Export profile");
+            .child(theme::switch(self.include_secrets))
+            .child(Setting::IncludeUrls.mark());
+        let label = icon_label(
+            "download",
+            theme::zinc_100(),
+            Setting::ExportProfile.title(),
+        );
         card()
             .p(px(20.))
             .text_size(px(14.))
@@ -226,6 +231,7 @@ impl DataSettings {
             .child(
                 div().mt(px(20.)).flex().child(
                     theme::secondary_button("export", label)
+                        .child(Setting::ExportProfile.mark())
                         .when(self.busy, |button| button.opacity(0.5))
                         .on_click(cx.listener(|this, _, _, cx| this.export(cx))),
                 ),
@@ -401,11 +407,12 @@ impl Render for DataSettings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         sections([
             section(
-                "Migrate",
+                Setting::Migrate.title(),
                 "Bring a Stremio account or Nuvio profile into this profile.",
                 div(),
                 card().child(self.migrate.clone()),
-            ),
+            )
+            .child(Setting::Migrate.mark_around()),
             section(
                 "Export",
                 "Move this profile between conduit servers.",
@@ -413,11 +420,12 @@ impl Render for DataSettings {
                 self.export_card(cx),
             ),
             section(
-                "Import",
+                Setting::Import.title(),
                 "Preview changes before applying them.",
                 div(),
                 self.import_card(cx),
-            ),
+            )
+            .child(Setting::Import.mark_around()),
         ])
         .children(self.error.as_ref().map(problem))
     }
