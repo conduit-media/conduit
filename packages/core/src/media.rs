@@ -5,6 +5,8 @@ use time::{Date, OffsetDateTime};
 
 const LEGACY_COMPLETION_MARKER_PREFIX: &str = "conduit:completion:";
 const NEW_EPISODE_WINDOW_MS: i64 = 60 * 24 * 60 * 60 * 1_000;
+/// How long a series taken out of Continue Watching stays in the calendar.
+const DISMISSED_SERIES_WINDOW_MS: i64 = 90 * 24 * 60 * 60 * 1_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -19,6 +21,9 @@ pub struct Progress {
     pub position_ms: i64,
     pub duration_ms: i64,
     pub watched: bool,
+    /// Taken out of Continue Watching.
+    #[serde(default)]
+    pub dismissed: bool,
     #[serde(default)]
     pub updated_at: String,
     #[serde(default)]
@@ -268,6 +273,50 @@ pub fn group_continue_watching(progress: &[Progress]) -> Vec<usize> {
     }
     let mut indices = grouped.into_values().collect::<Vec<_>>();
     indices.sort_by(|&left, &right| compare_progress(&progress[right], &progress[left]));
+    indices
+}
+
+/// The series the calendar shows besides the `saved` titles, given by type and id: those in Continue
+/// Watching that are not saved, under any of their ids. One taken out of Continue Watching stays for
+/// a while if an episode was finished, because that hides the next episode and does not drop the
+/// series. Returns the newest row of each.
+pub fn unsaved_series(
+    progress: &[Progress],
+    saved: &[(String, String)],
+    now_ms: i64,
+) -> Vec<usize> {
+    let saved = saved
+        .iter()
+        .map(|(media_type, id)| (media_type.as_str(), id.as_str()))
+        .collect::<HashSet<_>>();
+    let is_saved =
+        |entry: &Progress| saved.contains(&(entry.media_type.as_str(), entry.media_id.as_str()));
+    let saved_titles = progress
+        .iter()
+        .filter(|entry| is_saved(entry))
+        .filter_map(|entry| entry.canonical_title_id.as_deref())
+        .collect::<HashSet<_>>();
+    let shown = |entry: &Progress| {
+        let recent = now_ms - progress_timestamp(entry) < DISMISSED_SERIES_WINDOW_MS;
+        !entry.dismissed || entry.watched && recent
+    };
+    let (positions, rows): (Vec<_>, Vec<_>) = progress
+        .iter()
+        .cloned()
+        .enumerate()
+        .filter(|(_, entry)| shown(entry))
+        .unzip();
+    let mut indices = group_continue_watching(&rows)
+        .into_iter()
+        .map(|index| positions[index])
+        .collect::<Vec<_>>();
+    indices.retain(|&index| {
+        let entry = &progress[index];
+        let title = entry.canonical_title_id.as_deref();
+        entry.media_type == "series"
+            && !is_saved(entry)
+            && !title.is_some_and(|title| saved_titles.contains(title))
+    });
     indices
 }
 
@@ -613,6 +662,7 @@ mod tests {
             position_ms: 0,
             duration_ms: 1_000,
             watched,
+            dismissed: false,
             updated_at: updated_at.into(),
             canonical_title_id: None,
             canonical_episode_key: None,
@@ -627,6 +677,45 @@ mod tests {
             Some("2024-02-29")
         );
         assert_eq!(release_date_key(Some("2023-02-29")), None);
+    }
+
+    #[test]
+    fn finds_watched_series_that_are_not_saved() {
+        let row = |media_type: &str, id: &str, title: Option<&str>, updated_at: &str| Progress {
+            media_type: media_type.into(),
+            media_id: id.into(),
+            canonical_title_id: title.map(Into::into),
+            ..progress("s1e1", true, updated_at)
+        };
+        let progress = [
+            row("series", "saved", None, "2026-01-05T00:00:00Z"),
+            row("series", "older", None, "2026-01-01T00:00:00Z"),
+            row("movie", "film", None, "2026-01-02T00:00:00Z"),
+            row("series", "newer", None, "2026-01-03T00:00:00Z"),
+            // Saved under one id and last watched under another.
+            row("series", "tt1", Some("one"), "2026-01-01T00:00:00Z"),
+            row("series", "tmdb:1", Some("one"), "2026-01-04T00:00:00Z"),
+        ];
+        let saved = [("series", "saved"), ("series", "tt1"), ("movie", "older")]
+            .map(|(media_type, id)| (media_type.to_owned(), id.to_owned()));
+        let now = parse_instant("2026-06-01T00:00:00Z").unwrap();
+        assert_eq!(unsaved_series(&progress, &saved, now), [3, 1]);
+    }
+
+    #[test]
+    fn keeps_dismissed_series_with_a_recently_finished_episode() {
+        let row = |id: &str, watched: bool, updated_at: &str| Progress {
+            media_id: id.into(),
+            dismissed: true,
+            ..progress("s1e1", watched, updated_at)
+        };
+        let progress = [
+            row("finished", true, "2026-05-01T00:00:00Z"),
+            row("unfinished", false, "2026-05-01T00:00:00Z"),
+            row("long ago", true, "2026-03-01T00:00:00Z"),
+        ];
+        let now = parse_instant("2026-06-01T00:00:00Z").unwrap();
+        assert_eq!(unsaved_series(&progress, &[], now), [0]);
     }
 
     #[test]

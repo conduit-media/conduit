@@ -1948,6 +1948,8 @@ private fun DestinationContent(
                     onBack = { dispatch(AppAction.Navigate(AppDestination.Library)) },
                     onBackCancelled = { dispatch(AppAction.Navigate(AppDestination.Calendar)) },
                     onSelect = onSelectMedia,
+                    view = preferences.calendarView,
+                    onViewChanged = { onPreferencesChanged(preferences.copy(calendarView = it)) },
                     modifier = tabModifier,
                 )
                 AppDestination.Downloads -> DownloadsScreen(

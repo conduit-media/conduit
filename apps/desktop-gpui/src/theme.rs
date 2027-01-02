@@ -362,6 +362,7 @@ icons![
     "square",
     "star",
     "star-filled",
+    "stretch-horizontal",
     "trash-2",
     "upload",
     "user-round",

@@ -4,16 +4,24 @@ import media.conduit.mobile.account.CatalogItem
 import media.conduit.mobile.account.LibraryItemSummary
 import media.conduit.mobile.account.MetaItem
 import media.conduit.mobile.account.VideoItem
+import media.conduit.mobile.account.titleKey
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Instant
 
 internal data class CalendarMonth(val year: Int, val month: Int)
 
 internal data class CalendarDate(val year: Int, val month: Int, val day: Int) {
     val calendarMonth: CalendarMonth get() = CalendarMonth(year, month)
     val key: String get() = calendarDateKey(calendarMonth, day)
+
+    fun plusDays(days: Int): CalendarDate {
+        val parts = (Instant.parse("${key}T00:00:00Z") + days.days).toString().take(10).split('-')
+        return CalendarDate(parts[0].toInt(), parts[1].toInt(), parts[2].toInt())
+    }
 }
 
 internal data class MobileCalendarRelease(
@@ -21,7 +29,11 @@ internal data class MobileCalendarRelease(
     val date: String,
     val item: CatalogItem,
     val video: VideoItem? = null,
+    /** The movie or series, for finding its other releases. */
+    val titleKey: String,
+    /** A wide picture, of the episode if there is one. */
     val image: String? = null,
+    val poster: String? = null,
     val title: String,
     val subtitle: String,
 ) {
@@ -39,7 +51,9 @@ internal fun buildMobileCalendarReleases(
                     key = "movie:${saved.id}:$date",
                     date = date,
                     item = item,
-                    image = meta.poster ?: meta.background,
+                    titleKey = titleKey(saved.type, saved.id),
+                    image = meta.background ?: meta.poster,
+                    poster = meta.poster ?: meta.background,
                     title = meta.name,
                     subtitle = "Movie release",
                 ),
@@ -53,7 +67,9 @@ internal fun buildMobileCalendarReleases(
                 date = date,
                 item = item,
                 video = video,
+                titleKey = titleKey(saved.type, saved.id),
                 image = video.thumbnail ?: meta.background ?: meta.poster,
+                poster = meta.poster ?: video.thumbnail ?: meta.background,
                 title = meta.name,
                 subtitle = buildString {
                     val season = video.season
@@ -72,8 +88,47 @@ internal fun buildMobileCalendarReleases(
 }.sortedWith(
     compareBy<MobileCalendarRelease>(MobileCalendarRelease::date)
         .thenBy { it.title.lowercase() }
+        .thenBy { it.video?.season ?: 0 }
+        .thenBy { it.video?.episode ?: 0 }
         .thenBy(MobileCalendarRelease::key),
 )
+
+/** A title's [releases] on one day, such as a whole season, as one entry that opens the first. */
+internal data class CalendarReleaseGroup(val releases: List<MobileCalendarRelease>) {
+    val first: MobileCalendarRelease get() = releases.first()
+    val key: String get() = "${first.date}:${first.titleKey}"
+    val subtitle: String get() {
+        val season = first.video?.season
+        val episode = first.video?.episode
+        val inARow = season != null && season > 0 && episode != null &&
+            releases.withIndex().all { (index, it) -> it.video?.season == season && it.video.episode == episode + index }
+        return when {
+            releases.size == 1 -> first.subtitle
+            inARow -> "S${season}E$episode–E${episode!! + releases.size - 1}"
+            else -> "${releases.size} episodes"
+        }
+    }
+}
+
+/** Keeps the order of [releases]. */
+internal fun groupCalendarReleases(releases: List<MobileCalendarRelease>): List<CalendarReleaseGroup> =
+    releases.groupBy { it.date to it.titleKey }.values.map(::CalendarReleaseGroup)
+
+internal val CalendarMonthNames = listOf(
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+)
+private val WeekdayNames = listOf("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday")
+
+/** "Yesterday", "Today", "Tomorrow" or the date, with the year if it is a later one. */
+internal fun calendarDayLabel(date: CalendarDate, today: CalendarDate): String {
+    if (date == today.plusDays(-1)) return "Yesterday"
+    if (date == today) return "Today"
+    if (date == today.plusDays(1)) return "Tomorrow"
+    val weekday = WeekdayNames[(calendarMonthOffset(date.calendarMonth) + date.day - 1) % 7]
+    val year = if (date.year <= today.year) "" else ", ${date.year}"
+    return "$weekday, ${CalendarMonthNames[date.month - 1]} ${date.day}$year"
+}
 
 internal fun parseCalendarDate(value: String): CalendarDate? {
     val key = releaseDateKey(value) ?: return null

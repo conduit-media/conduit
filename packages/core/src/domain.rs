@@ -5,8 +5,8 @@ use crate::library_filter::{filter_library, LibraryFacts, LibraryFilter};
 use crate::media::{
     audio_track_display, continue_watching, eligible_watch_videos, episode_progress,
     episode_watch_state, group_continue_watching, is_playback_complete, order_library,
-    poster_watch_state, release_date_key, AudioTrackInfo, LibraryItem, LibrarySort, Progress,
-    Video,
+    poster_watch_state, release_date_key, unsaved_series, AudioTrackInfo, LibraryItem, LibrarySort,
+    Progress, Video,
 };
 use crate::playback::{
     is_playable_stream_url, playback_source, PlaybackSource, Stream, StreamCandidate,
@@ -97,6 +97,12 @@ enum DomainAction {
     },
     GroupContinueWatching {
         progress: Vec<Progress>,
+    },
+    UnsavedSeries {
+        progress: Vec<Progress>,
+        /// The type and id of each saved title.
+        saved: Vec<(String, String)>,
+        now_ms: i64,
     },
     ContinueWatching {
         progress: Progress,
@@ -275,6 +281,11 @@ pub fn evaluate_json(json: &str) -> String {
         DomainAction::GroupContinueWatching { progress } => {
             value_response(group_continue_watching(&progress))
         }
+        DomainAction::UnsavedSeries {
+            progress,
+            saved,
+            now_ms,
+        } => value_response(unsaved_series(&progress, &saved, now_ms)),
         DomainAction::ContinueWatching {
             progress,
             videos,
