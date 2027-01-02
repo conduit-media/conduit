@@ -487,13 +487,16 @@ describe("media servers", () => {
           MediaStreams: [
             { Type: "Video", Index: 0, Codec: "hevc", Width: 1920, Height: 800, BitRate: 9_000_000 },
             { Type: "Audio", Index: 1, Codec: "eac3", Channels: 6 },
+            { Type: "Audio", Index: 7, Codec: "aac", Channels: 2 },
             { Type: "Subtitle", Index: 2, IsTextSubtitleStream: true, Language: "eng", DisplayTitle: 'The "best"' },
-            { Type: "Subtitle", Index: 3, IsTextSubtitleStream: false, Language: "eng" },
+            { Type: "Subtitle", Index: 3, IsTextSubtitleStream: false, Language: "eng", Codec: "PGSSUB" },
             { Type: "Subtitle", Index: 4, IsExternal: true, Language: "fre", IsHearingImpaired: true },
+            { Type: "Subtitle", Index: 5, IsTextSubtitleStream: false, Language: "ger", Codec: "dvd_subtitle" },
           ],
         },
       ],
     }
+    let mayConvert = true
     const seen: Array<{ url: string; fields: string | null; authorization?: string; emby?: unknown }> = []
     const server = createServer((request, response) => {
       seen.push({
@@ -517,6 +520,8 @@ describe("media servers", () => {
                 ? film
                 : path.endsWith("/Views")
                   ? { Items: [{ Id: "lib", Name: "Films", CollectionType: "movies" }] }
+                  : path.endsWith("/Users/u1")
+                    ? { Policy: { EnableVideoPlaybackTranscoding: mayConvert } }
                   : { Items: [] }
         response.writeHead(wrong ? 401 : 200, { "content-type": "application/json" })
         response.end(JSON.stringify(answer))
@@ -544,11 +549,16 @@ describe("media servers", () => {
         const { streams } = (await app.inject({ url, headers: { "user-agent": agent } })).json()
         return streams
           .slice(0, 2)
-          .map(({ subtitles }: { subtitles: Array<{ lang: string }> }) => subtitles.map(({ lang }) => lang))
+          .map(({ subtitles }: { subtitles: Array<{ lang: string; url?: string }> }) =>
+            subtitles.map(({ lang, url }) => (url ? lang : `${lang} image`)),
+          )
       }
       // Only browsers miss what is inside the file, and Jellyfin's playlist has it.
-      expect(await languages("libmpv")).toEqual([["fre"], ["fre"]])
-      expect(await languages("Mozilla/5.0")).toEqual([["eng", "fre"], ["fre"]])
+      expect(await languages("libmpv")).toEqual([["fre"], ["fre", "eng image", "ger image"]])
+      expect(await languages("Mozilla/5.0")).toEqual([
+        ["eng", "fre", "eng image", "ger image"],
+        ["fre", "eng image", "ger image"],
+      ])
       expect(streams[0].subtitles).toMatchObject([{ lang: "fre", label: "SDH" }])
       // Another group each, so that the next episode keeps the choice.
       const groups = JSON.stringify(streams).match(/"bingeGroup":"[^"]+"/g)
@@ -578,7 +588,27 @@ describe("media servers", () => {
         expect(fixed.body).toContain(`SegmentContainer=${agent === "libmpv" ? "mp4" : "ts"}`)
       }
       expect((await app.inject(`${pathname}?token=wrong`)).statusCode).toBe(404)
+
+      // Images are drawn into the quality that plays.
+      const [english, german] = streams[3].subtitles.slice(1)
+      expect([english.lang, german.lang]).toEqual(["eng", "ger"])
+      expect(JSON.stringify(english)).not.toContain("secret-token")
+      const burned = (address: string) => app.inject(address.replace("http://conduit.test", ""))
+      const { body } = await burned(`${german.burnIn}&audio=1`)
+      expect(body.match(/RESOLUTION=\w+/g)).toEqual(["RESOLUTION=854x356"])
+      expect(body).toContain("SubtitleStreamIndex=5&SubtitleMethod=Encode")
+      expect(body).toContain("AudioStreamIndex=7")
+      // A player would show a second one on top.
+      expect(body).not.toContain("TYPE=SUBTITLES")
+      expect((await burned(german.burnIn.replace("subtitle=5", "subtitle=1"))).statusCode).toBe(404)
+      mayConvert = false
+      const refused = await burned(german.burnIn)
+      expect(refused.statusCode).toBe(400)
+      expect(refused.json().message).toBe("Jellyfin does not let this account convert video")
+
       film.MediaSources[0]!.SupportsTranscoding = false
+      // Jellyfin itself says it like this, for which the reason is the same.
+      expect((await burned(german.burnIn)).json().message).toBe(refused.json().message)
       expect((await resource("stream/movie/tt1727587.json")).json().streams).toHaveLength(1)
       expect((await app.inject(pathname + search)).statusCode).toBe(404)
 
@@ -591,7 +621,7 @@ describe("media servers", () => {
       await expect.poll(() => seen.map(({ fields }) => fields)).toContain("UserDataLastPlayedDate")
       // Emby's playlist leaves them out, so every player gets them.
       film.MediaSources[0]!.SupportsTranscoding = true
-      expect(await languages("libmpv")).toEqual([["fre"], ["eng", "fre"]])
+      expect(await languages("libmpv")).toEqual([["fre"], ["eng", "fre", "eng image", "ger image"]])
       expect(JSON.stringify(warn.mock.calls)).not.toContain("secret-token")
     } finally {
       await new Promise((resolve) => server.close(resolve))

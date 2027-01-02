@@ -233,7 +233,7 @@ internal class CastController(
     private fun currentLoad(): String? = session.state.request?.let { "${session.state.sessionId}|${it.streamKeyForPlayback()}" }
 
     private fun mediaFor(request: PlaybackRequest, type: String, live: Boolean, positionMs: Long, playing: Boolean) = CastMedia(
-        url = request.url,
+        url = request.playbackUrl,
         contentType = type,
         title = castTitle(request),
         subtitle = playerEpisodeLabel(request),

@@ -15,6 +15,8 @@ export interface SubtitlePickerItem {
   title: string
   detail: string
   embedded?: boolean
+  /** Made of images, as PGS and VobSub are. */
+  image?: boolean
   active: boolean
 }
 
@@ -103,7 +105,7 @@ export function SubtitlePicker({
             }`}
             onClick={() => {
               setSelectedCode(group.code)
-              const embeddedTrack = group.tracks.find((track) => track.embedded)
+              const embeddedTrack = group.tracks.find((track) => track.embedded && !track.image)
               onSelect(embeddedTrack?.key ?? group.tracks[0]!.key)
             }}
             aria-expanded={selectedCode === group.code}

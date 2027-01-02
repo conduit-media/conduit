@@ -31,6 +31,21 @@ class PlayerPanelsTest {
     }
 
     @Test
+    fun imagesStayBehindTextThatArrivesLater() {
+        val places = mutableMapOf<String, Int>()
+        val image = track("de", "Image", external = true).copy(image = true)
+        fun menu(tracks: List<PlayerTrack>) = subtitleLanguages(tracks, "en").keepPlaces(places).first().second
+        assertEquals("Image", menu(listOf(image)).firstPlayable().name)
+        val later = menu(listOf(image, track("de", "Z add-on", external = true)))
+        assertEquals(listOf("Z add-on", "Image"), later.map(PlayerTrack::name))
+        assertEquals("Z add-on", later.firstPlayable().name)
+        assertEquals(
+            listOf(true, true, true, true, false, false, false),
+            listOf("hdmv_pgs_subtitle", "dvd_subtitle", "application/pgs", "application/vobsub", "subrip", "application/x-subrip", null).map(::isImageSubtitle),
+        )
+    }
+
+    @Test
     fun audioRowsAlwaysShowTheLanguage() {
         assertEquals("Hungarian · 5.1, AC-3", audio("Dolby Digital", "Hungarian", "ac3", 6).detail)
         val commentary = audio("English (Commentary)", "English", "mp4a.40.2", 2)

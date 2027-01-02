@@ -2399,8 +2399,26 @@ private fun BoxScope.PlaybackSessionHost(
         onPauseOrDispose { playerLevels?.leave() }
     }
     // Read once per load so a pick during playback does not re-run automatic selection.
-    val titleChoices = remember(session.sessionId, request.identity) { titlePlayback.load(request.identity) }
+    val titleChoices = remember(session.sessionId, request.identity) {
+        val saved = titlePlayback.load(request.identity)
+        if (request.burnIn?.backToNone == true) saved.copy(subtitleLanguage = SubtitlesOff) else saved
+    }
     val languages = preferences.languagesFor(titleChoices)
+    val burnInMenu = remember(request, controller, titlePlayback) {
+        BurnInMenu(
+            request,
+            start = { subtitle, tracks ->
+                controller.burnIn(subtitle, tracks, onShown = {
+                    titlePlayback.remember(request.identity, subtitleChoice(true, subtitle.lang, subtitle.label))
+                })
+            },
+            stop = { track ->
+                titlePlayback.remember(request.identity, subtitleChoice(track != null, track?.languageKey, null))
+                controller.stopBurnIn(track)
+            },
+            onOtherPicked = controller::cancelBurnIn,
+        )
+    }
     var subtitleDelayMs by remember(session.sessionId, request.identity) { mutableStateOf(titleChoices.subtitleDelayMs ?: 0L) }
 
     Box(
@@ -2474,6 +2492,7 @@ private fun BoxScope.PlaybackSessionHost(
             LocalPlayerEngineBridge provides engineBridge.takeIf { tv != null },
             LocalTranslucentPlayerPanels provides preferences.translucentPlayerPanels,
             LocalAppPlayerPanelOpen provides (appPlayerPanelOpen || showPlaybackError),
+            LocalBurnInMenu provides burnInMenu,
         ) {
         if (cast != null && casting) CastPlayer(
             cast = cast,
@@ -2491,7 +2510,7 @@ private fun BoxScope.PlaybackSessionHost(
             onDevice = { castPanelOpen = true },
             modifier = playerModifier,
         ) else NativePlayer(
-            url = request.url,
+            url = request.playbackUrl,
             live = isLiveType(request.identity.mediaType),
             loadId = session.sessionId,
             controlsEnabled = playbackTransition == null && miniMotion.fillsScreen,
@@ -2502,7 +2521,8 @@ private fun BoxScope.PlaybackSessionHost(
             command = session.command,
             startPositionMs = request.startPositionMs,
             requestHeaders = request.requestHeaders,
-            subtitles = request.subtitles,
+            // A second one would cover those in the picture.
+            subtitles = if (request.burnIn?.subtitle == null) request.subtitles else emptyList(),
             subtitlesResolved = request.subtitlesResolved,
             contentLogo = request.logo,
             contentTitle = request.title,

@@ -43,6 +43,8 @@ interface IndexedBlock {
 const SUBTITLE_TRACK_TYPE = 17
 const TEXT_CODECS = new Set(["S_TEXT/UTF8", "S_TEXT/ASS", "S_TEXT/SSA", "S_TEXT/WEBVTT"])
 const IMAGE_CODEC = "S_HDMV/PGS"
+/** What the ids of image tracks on the video element start with. */
+export const IMAGE_TRACK_ID = "image-subtitles-"
 /** Bytes read per subtitle block; text blocks are a few hundred bytes. */
 const BLOCK_BYTES = 4096
 
@@ -273,6 +275,7 @@ export function attachMatroskaSubtitles(
     element.label = [track.name, track.forced ? "Forced" : ""].filter(Boolean).join(" · ")
     element.srclang = track.language
     element.src = empty
+    if (track.codec === IMAGE_CODEC) element.id = IMAGE_TRACK_ID + track.number
     video.append(element)
     return { track, element }
   })

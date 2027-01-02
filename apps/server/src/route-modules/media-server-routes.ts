@@ -196,7 +196,8 @@ export function registerMediaServerRoutes(app: FastifyInstance, context: RouteCo
 
   app.get("/v1/media-auto/:connection/:item/:source", async (request, reply) => {
     const { connection, item, source } = request.params as Record<string, string>
-    const { token, quality } = request.query as { token?: string; quality?: string }
+    const { token, ...query } = request.query as Record<string, string | undefined>
+    const number = (name: string) => (/^\d+$/.test(query[name] ?? "") ? Number(query[name]) : undefined)
     const mpv = /mpv/i.test(request.headers["user-agent"] ?? "")
     return answer(reply, async () => {
       const playlist = await mediaServers.playlist(
@@ -204,8 +205,12 @@ export function registerMediaServerRoutes(app: FastifyInstance, context: RouteCo
         item!,
         source!.replace(/\.m3u8$/, ""),
         String(token),
-        mpv,
-        Number(quality) || undefined,
+        {
+          mpv,
+          height: number("quality") || undefined,
+          subtitle: number("subtitle"),
+          audio: number("audio"),
+        },
       )
       if (!playlist) return reply.notFound()
       return reply

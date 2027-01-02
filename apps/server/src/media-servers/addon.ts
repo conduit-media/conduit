@@ -14,6 +14,8 @@ import {
  */
 
 const PAGE_SIZE = 100
+/** The best converted quality, which stands in for the original file. */
+const BURN_IN_HEIGHT = 1080
 
 export interface AddonServer {
   kind: MediaServerKind
@@ -117,17 +119,20 @@ export async function addonResource(
     case "stream": {
       const sources = await sourcesFor(context, type, id)
       return {
-        streams: sources.flatMap(({ item, ...source }) => [
-          stream(context.server, source, context.browser),
-          ...(source.converted
-            ? convertedStreams(
-                context.server,
-                // Only a title with several files needs to say which one this is.
-                sources.length > 1 ? source : { ...source, filename: undefined },
-                context.playlist(item, source.converted.id),
-              )
-            : []),
-        ]),
+        streams: sources.flatMap(({ item, ...source }) => {
+          const playlist = source.converted && context.playlist(item, source.converted.id)
+          return [
+            stream(context.server, source, context.browser, playlist),
+            ...(playlist
+              ? convertedStreams(
+                  context.server,
+                  // Only a title with several files needs to say which one this is.
+                  sources.length > 1 ? source : { ...source, filename: undefined },
+                  playlist,
+                )
+              : []),
+          ]
+        }),
       }
     }
     case "subtitles": {
@@ -229,6 +234,7 @@ function plain(text: string) {
 /** The embedded ones only for a player that cannot find them in the video. */
 function subtitlesOf({ subtitles }: ServerSource, withEmbedded: boolean) {
   return subtitles
+    .filter(({ url }) => url)
     .filter(({ embedded }) => withEmbedded || !embedded)
     .map(({ id, url, language, label, embedded }) => ({
       id,
@@ -240,13 +246,34 @@ function subtitlesOf({ subtitles }: ServerSource, withEmbedded: boolean) {
     }))
 }
 
-function stream(server: AddonServer, source: ServerSource, browser: boolean) {
+/**
+ * Subtitles made of images, which no player can load on their own. Instead of a file they have the
+ * address of a playlist with them in the picture, so apps that do not know it leave them out.
+ */
+function burnInSubtitles({ subtitles }: ServerSource, playlist: string, original?: { browser: boolean }) {
+  return subtitles
+    .filter(({ burnIn }) => burnIn !== undefined)
+    // Apps show the ones inside the original themselves. A browser may find some of them, too.
+    .filter(({ embedded }) => !original || original.browser || !embedded)
+    .map(({ id, burnIn, language, label, embedded, unknownToBrowsers }) => ({
+      id,
+      burnIn: `${playlist}&subtitle=${burnIn}`,
+      lang: language ?? "und",
+      label,
+      ...(original && embedded && !unknownToBrowsers && { embedded }),
+    }))
+}
+
+function stream(server: AddonServer, source: ServerSource, browser: boolean, playlist?: string) {
   const facts = ["Full quality", ...source.details, source.size && fileSize(source.size)].filter(Boolean)
   return {
     name: [SERVER_NAMES[server.kind], label(resolution(source))].filter(Boolean).join(" "),
     description: [facts.join(" · "), source.filename].filter(Boolean).join("\n"),
     url: source.url,
-    subtitles: subtitlesOf(source, browser),
+    subtitles: [
+      ...subtitlesOf(source, browser),
+      ...(playlist ? burnInSubtitles(source, `${playlist}&quality=${BURN_IN_HEIGHT}`, { browser }) : []),
+    ],
     behaviorHints: {
       // Keeps the next episode on this server.
       bingeGroup: ownIdPrefix(server).slice(0, -1),
@@ -263,7 +290,10 @@ function convertedStreams(server: AddonServer, source: ServerSource, url: string
     description: [description, source.filename].filter(Boolean).join("\n"),
     url: address,
     // Jellyfin's playlist has the embedded ones. Emby leaves them out.
-    subtitles: subtitlesOf(source, server.kind === "emby"),
+    subtitles: [
+      ...subtitlesOf(source, server.kind === "emby"),
+      ...burnInSubtitles(source, address),
+    ],
     // Of its own, so that the next episode keeps the choice.
     behaviorHints: { bingeGroup: ownIdPrefix(server) + quality.toLowerCase() },
   })

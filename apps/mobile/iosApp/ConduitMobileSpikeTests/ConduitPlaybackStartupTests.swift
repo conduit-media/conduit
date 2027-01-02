@@ -147,6 +147,23 @@ final class ConduitPlaybackStartupTests: XCTestCase {
         )
     }
 
+    func testVersionsConvertedByAMediaServerStartAtTheExactPosition() {
+        XCTAssertEqual(
+            playbackFileOptions(initialPositionMs: 42_000, url: "https://conduit.test/v1/media-auto/a/b/c.m3u8?token=t"),
+            ["start=42.000", "hr-seek-demuxer-offset=6"]
+        )
+    }
+
+    func testTheSameTracksComeBackWhenTheVideoLoadsAgain() {
+        XCTAssertEqual(playbackFileOptions(initialPositionMs: 0, audioTrack: 1), ["start=0.000", "aid=2"])
+        XCTAssertTrue(isPickedSubtitle("3", id: 3, url: ""))
+        XCTAssertFalse(isPickedSubtitle("3", id: 4, url: ""))
+        // A separate file has another id each time.
+        XCTAssertTrue(isPickedSubtitle("https://a.test/1.srt", id: -2, url: "https://a.test/1.srt"))
+        XCTAssertFalse(isPickedSubtitle("3", id: 3, url: "https://a.test/1.srt"))
+        XCTAssertFalse(isPickedSubtitle(nil, id: 3, url: ""))
+    }
+
     func testCustomBufferOptionsAreBoundedAndAutomaticDoesNotRetainAnOverride() {
         let custom = playbackFileOptions(initialPositionMs: 42_000, readAheadSeconds: 900, hardwareDecoding: false, deviceMemoryBytes: 4 << 30)
         XCTAssertTrue(custom.contains("cache-secs=120"))

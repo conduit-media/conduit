@@ -20,8 +20,11 @@ export function subtitleLanguageName(code: string): string {
   }
 }
 
-/** What an open menu lists stays in place, and what is found later goes last. `places` is what it listed before. */
-export function keepPlaces<T extends { key: string }>(
+/**
+ * What an open menu lists stays in place, and what is found later goes last. `places` is what it listed before.
+ * Images still come after all text in their language.
+ */
+export function keepPlaces<T extends { key: string; image?: boolean }>(
   groups: SubtitleLanguageGroup<T>[],
   places: Map<string, number>,
 ): SubtitleLanguageGroup<T>[] {
@@ -32,7 +35,10 @@ export function keepPlaces<T extends { key: string }>(
   const ordered = groups.map((group) => {
     place(`language ${group.code}`)
     group.tracks.forEach((track) => place(track.key))
-    return { ...group, tracks: [...group.tracks].sort((a, b) => place(a.key) - place(b.key)) }
+    const tracks = [...group.tracks].sort(
+      (a, b) => Number(a.image ?? false) - Number(b.image ?? false) || place(a.key) - place(b.key),
+    )
+    return { ...group, tracks }
   })
   return ordered.sort((a, b) => place(`language ${a.code}`) - place(`language ${b.code}`))
 }

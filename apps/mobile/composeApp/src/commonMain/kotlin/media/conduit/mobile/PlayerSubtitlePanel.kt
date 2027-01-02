@@ -34,7 +34,8 @@ import androidx.compose.ui.unit.dp
 import media.conduit.mobile.foundation.SubtitleStyle
 
 /** One audio or subtitle track, from whichever engine is playing. */
-internal data class PlayerTrack(
+data class PlayerTrack(
+    /** Stays the same when the video loads again. */
     val key: String,
     val languageKey: String,
     val languageName: String,
@@ -44,20 +45,27 @@ internal data class PlayerTrack(
     val supported: Boolean = true,
     /** From an add-on rather than the video file. */
     val external: Boolean = false,
+    /** Made of images, as PGS and VobSub are. */
+    val image: Boolean = false,
     val onSelect: () -> Unit,
 )
 
+internal fun isImageSubtitle(codec: String?): Boolean = codec?.contains(Regex("pgs|vobsub|dvd_?sub|dvb_?sub", RegexOption.IGNORE_CASE)) == true
+
 /**
  * Subtitles by language, with [preferredLanguage] at the top. The video's own subtitles come before those from
- * add-ons, so choosing a language picks an embedded track when there is one.
+ * add-ons, so choosing a language picks an embedded track when there is one. Images come last.
  */
 internal fun subtitleLanguages(tracks: List<PlayerTrack>, preferredLanguage: String?): List<Pair<String, List<PlayerTrack>>> =
-    tracks.sortedWith(compareBy({ it.external }, { it.name.lowercase() }))
+    tracks.sortedWith(compareBy({ it.image }, { it.external }, { it.name.lowercase() }))
         .groupBy(PlayerTrack::languageKey)
         .toList()
         .sortedWith(compareBy({ it.first != preferredLanguage }, { it.first == "und" }, { it.second.first().languageName }))
 
-/** [subtitleLanguages] for an open menu: what it lists stays in place, and what add-ons find later goes last. */
+/**
+ * [subtitleLanguages] for an open menu: what it lists stays in place, and what add-ons find later goes last, but
+ * still before images in the same language.
+ */
 @Composable
 internal fun rememberSubtitleLanguages(tracks: List<PlayerTrack>, preferredLanguage: String?): List<Pair<String, List<PlayerTrack>>> {
     val places = remember { mutableMapOf<String, Int>() }
@@ -68,7 +76,7 @@ internal fun List<Pair<String, List<PlayerTrack>>>.keepPlaces(places: MutableMap
     fun place(key: String) = places.getOrPut(key) { places.size }
     return map { (language, tracks) ->
         place("language $language")
-        language to tracks.onEach { place(it.key) }.sortedBy { place(it.key) }
+        language to tracks.onEach { place(it.key) }.sortedWith(compareBy({ it.image }, { place(it.key) }))
     }.sortedBy { place("language ${it.first}") }
 }
 
@@ -77,11 +85,11 @@ internal fun List<PlayerTrack>.firstPlayable(): PlayerTrack = firstOrNull(Player
 
 @Composable
 internal fun PlayerSubtitlePanel(
-    tracks: List<PlayerTrack>,
+    playerTracks: List<PlayerTrack>,
     preferredLanguage: String?,
     /** Add-ons are still being asked for subtitles. */
     loading: Boolean,
-    onOff: () -> Unit,
+    onPlayerOff: () -> Unit,
     style: SubtitleStyle,
     onStyleChange: (SubtitleStyle) -> Unit,
     delayMs: Long,
@@ -90,6 +98,9 @@ internal fun PlayerSubtitlePanel(
     onAutoSync: suspend () -> SubtitleAutoSyncResult,
     onDismiss: () -> Unit,
 ) {
+    val burnIn = LocalBurnInMenu.current
+    val tracks = burnIn?.tracks(playerTracks) ?: playerTracks
+    val onOff = burnIn?.turnOff(onPlayerOff) ?: onPlayerOff
     val languages = rememberSubtitleLanguages(tracks, preferredLanguage)
     // The engine reports a choice a moment later, so the rows follow the tap until then.
     val reported = tracks.firstOrNull(PlayerTrack::selected)?.key
@@ -102,6 +113,8 @@ internal fun PlayerSubtitlePanel(
         chosen = track.key
         lastLanguage = track.languageKey
         track.onSelect()
+        // The video loads again, or a message says why not.
+        if (track.image && track.external) onDismiss()
     }
     Column(Modifier.widthIn(max = 1_100.dp)) {
         PlayerPanelHeader("Subtitles", onDismiss)

@@ -226,6 +226,7 @@ actual fun NativePlayer(
         }
     }
 
+    val burnInMenu = LocalBurnInMenu.current
     LaunchedEffect(bridge, loadId, url, encodedHeaders, startPositionMs) {
         showRemainingTime = false
         resizeMode = 0
@@ -246,6 +247,8 @@ actual fun NativePlayer(
                 hardwareDecoding = playbackTuning.hardwareDecoding,
                 headersJson = encodedHeaders,
                 subtitlesJson = encodedSubtitles,
+                audioTrack = burnInMenu?.audio ?: -1,
+                pickedSubtitle = burnInMenu?.picked?.key,
             )
             if (active) bridge.play() else bridge.pause()
         }
@@ -356,6 +359,7 @@ actual fun NativePlayer(
                 videoHeight = bridge.getVideoHeight(),
                 streamDetails = if (readStreamDetails && !bridge.getIsLoading()) bridge.streamDetails() else null,
                 chapters = if (live || bridge.getIsLoading()) emptyList() else parseMpvChapters(bridge.getChaptersJson()),
+                audioTrack = bridge.readAudioTracks().map(IosTrack::selected).playingTrack(),
                 ended = bridge.getIsEnded(),
                 error = bridge.getErrorMessage().ifBlank { null },
                 engine = NativePlaybackEngine.MPVKit,
@@ -742,20 +746,21 @@ actual fun NativePlayer(
                     fun select(trackId: Int) {
                         bridge.selectSubtitleTrack(trackId)
                         val track = subtitleTracks.firstOrNull { it.id == trackId }
+                        burnInMenu?.onOtherPicked?.invoke()
                         onTrackChoice(subtitleChoice(track != null, track?.language, track?.label))
                         subtitleTracks = subtitleTracks.map { it.copy(selected = it.id == trackId) }
                     }
                     PlayerSubtitlePanel(
-                        tracks = subtitleTracks.map { track ->
+                        playerTracks = subtitleTracks.map { track ->
                             PlayerTrack(
                                 // An add-on subtitle gets another id once it is downloaded.
                                 track.url.ifBlank { track.id.toString() }, track.languageKey, track.languageName, track.variantName,
-                                selected = track.selected, external = track.external,
+                                selected = track.selected, external = track.external, image = isImageSubtitle(track.codec),
                             ) { select(track.id) }
                         },
                         preferredLanguage = iosPreferredLanguageCode(preferredSubtitleLanguage),
                         loading = !subtitlesResolved,
-                        onOff = { select(-1) },
+                        onPlayerOff = { select(-1) },
                         style = subtitleStyle,
                         onStyleChange = onSubtitleStyleChanged,
                         delayMs = subtitleDelayMs,

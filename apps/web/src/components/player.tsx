@@ -36,7 +36,7 @@ import {
 } from "../lib/player-shortcuts"
 import { PlayerFlash, usePlayerFlash } from "./player-flash"
 import type { WebMediaEngine, WebSource } from "../lib/web-engine/engine"
-import { MatroskaSubtitles, attachMatroskaSubtitles } from "../lib/web-engine/matroska-subtitles"
+import { IMAGE_TRACK_ID, MatroskaSubtitles, attachMatroskaSubtitles } from "../lib/web-engine/matroska-subtitles"
 import {
   PLAYBACK_MEDIA_EVENTS,
   type PlaybackMedia,
@@ -91,6 +91,8 @@ interface PlayerSubtitle extends Subtitle {
   embedded?: boolean
   /** Closed captions, which can be empty. */
   captions?: boolean
+  /** PGS that this player draws itself. */
+  image?: boolean
   /** A media server's copy of what is inside the video. */
   copy?: boolean
 }
@@ -159,6 +161,35 @@ export interface PlayerQuality {
   onSelect: (position?: number) => void
 }
 
+/** The version with image subtitles in the picture, or the return from it. */
+interface BurnIn {
+  /** Undefined after going back. */
+  subtitle?: PlayerSubtitle
+  /** What to show after going back, or what showed before. */
+  pick?: string
+  /** Goes on from here, in seconds. */
+  position?: number
+  /** Which of the original's audio tracks was playing. */
+  audio?: number
+  paused?: boolean
+  rate?: number
+}
+
+const withAudio = (url: string, audio?: number) => (audio === undefined ? url : `${url}&audio=${audio}`)
+
+/** Why the media server does not convert, or undefined when it does. */
+async function burnInProblem(url: string): Promise<string | undefined> {
+  const failed = "The media server could not show these subtitles."
+  try {
+    const response = await fetch(url)
+    if (response.ok) return undefined
+    const body = (await response.json()) as { message?: string }
+    return body.message ?? failed
+  } catch {
+    return failed
+  }
+}
+
 /** How long the engine may spend reading a source's headers before `<video>` takes over. */
 const PROBE_TIMEOUT_MS = 10_000
 
@@ -222,6 +253,10 @@ export function Player({
   onWatchParty?: () => void
   onRemoteMedia?: (media?: WatchPartyMedia) => void
 }) {
+  const [burnIn, setBurnIn] = useState<BurnIn & { source: string }>()
+  // Another source starts without, and so does this one when it is chosen again.
+  if (burnIn && burnIn.source !== url) setBurnIn(undefined)
+  const current = burnIn?.source === url ? burnIn : undefined
   if (isDesktop()) {
     return (
       <DesktopPlayer
@@ -253,7 +288,9 @@ export function Player({
   return (
     <WebPlayer
       accountId={accountId}
-      url={url}
+      url={current?.subtitle?.burnIn ? withAudio(current.subtitle.burnIn, current.audio) : url}
+      burnIn={current}
+      onBurnIn={(change) => setBurnIn({ ...change, source: url })}
       type={type}
       videoId={videoId}
       profileId={profileId}
@@ -274,7 +311,7 @@ export function Player({
       onAutoRecoveryFailed={onAutoRecoveryFailed}
       onSourceFailed={onSourceFailed}
       qualities={qualities}
-      startPosition={startPosition}
+      startPosition={current ? current.position : startPosition}
       notice={notice}
       onClose={onClose}
       partySession={partySession}
@@ -286,6 +323,8 @@ export function Player({
 
 function WebPlayer({
   url,
+  burnIn,
+  onBurnIn,
   type,
   videoId,
   profileId,
@@ -316,6 +355,8 @@ function WebPlayer({
 }: {
   accountId?: string
   url: string
+  burnIn?: BurnIn
+  onBurnIn: (change: BurnIn) => void
   type: string
   videoId: string
   profileId: string
@@ -390,7 +431,7 @@ function WebPlayer({
     const inVideo = foundSubtitles.some((subtitle) => subtitle.embedded && !subtitle.captions)
     const own = (Array.isArray(sourceSubtitles) ? sourceSubtitles : [])
       // Any add-on can send these, so odd ones must not break the player.
-      .filter((subtitle) => subtitle?.url && typeof subtitle.url === "string")
+      .filter((subtitle) => typeof (subtitle?.url || subtitle?.burnIn) === "string")
       .map((subtitle, index) => separateSubtitle(subtitle, index, "source", sourceName))
       // The one that is showing stays.
       .filter((subtitle) => !(inVideo && subtitle.copy) || subtitle.key === selectedSubtitle)
@@ -401,7 +442,11 @@ function WebPlayer({
   const [subtitleLoading, setSubtitleLoading] = useState(true)
   const [subtitleMetadataReady, setSubtitleMetadataReady] = useState(false)
   const subtitleSelectionGeneration = useRef(0)
+  /** Counts what makes the media server's answer about image subtitles too late. */
+  const burnInCheck = useRef(0)
   const manualSubtitleSelection = useRef(false)
+  /** Waits for the version without subtitles in the picture to list it. */
+  const pendingPick = useRef<string | undefined>(undefined)
   const lastAutomaticSubtitle = useRef<string | null | undefined>(undefined)
   const embeddedDiscoveryReady = useRef(false)
   const addonLookupReady = useRef(false)
@@ -448,10 +493,26 @@ function WebPlayer({
     setWaiting(true)
     mediaRef.current?.pause()
   }
+  /** Goes on from here with subtitles in the picture, or without them. */
+  const restartWith = useEffectEvent((change: BurnIn) =>
+    onBurnIn({
+      position: reachedPosition() ?? startPosition,
+      // A version that never played goes by the one before it.
+      paused: playbackStarted ? mediaRef.current?.paused : burnIn?.paused,
+      rate: playbackStarted ? mediaRef.current?.playbackRate : burnIn?.rate,
+      audio: burnIn?.subtitle || !audioChoices.length ? burnIn?.audio : audioChoices.length > 1 ? selectedAudio : undefined,
+      pick: burnIn?.subtitle ? burnIn.pick : selectedSubtitle,
+      ...change,
+    }),
+  )
   /** Gives way to another source, or shows [message]. */
   const failSource = useEffectEvent((message: string) => {
     if (sourceFailed.current) return
-    if (autoRecoveryAttempt && !autoRecoveryStarted.current) {
+    if (burnIn?.subtitle) {
+      // The version without them still works.
+      flash("The media server could not show these subtitles.", 4_000)
+      restartWith({})
+    } else if (autoRecoveryAttempt && !autoRecoveryStarted.current) {
       sourceFailed.current = true
       reportAutoRecoveryFailure()
       waitForNextSource()
@@ -492,11 +553,13 @@ function WebPlayer({
   useEffect(() => continueOnNextSource(), [url])
 
   // Anything that still arrives restarts the limit. An automatic start has its own, shorter one.
+  // Converting takes longer, and has the version before it to go back to.
+  const converted = Boolean(burnIn?.subtitle)
   const stalled =
-    preferences.sourceFallbackTries > 0 &&
+    (preferences.sourceFallbackTries > 0 || converted) &&
     waiting &&
     !playbackError &&
-    (playbackStarted ? playing : !autoRecoveryAttempt)
+    (playbackStarted ? playing : !autoRecoveryAttempt || converted)
   useEffect(() => {
     if (!stalled) return
     const timeout = window.setTimeout(
@@ -511,10 +574,10 @@ function WebPlayer({
   }, [stalled, playbackStarted, currentTime, bufferedEnd, url])
 
   useEffect(() => {
-    if (!autoRecoveryAttempt) return
+    if (!autoRecoveryAttempt || converted) return
     const timeout = window.setTimeout(reportAutoRecoveryFailure, AUTO_SELECTION_STARTUP_TIMEOUT_MS)
     return () => window.clearTimeout(timeout)
-  }, [autoRecoveryAttempt, reportAutoRecoveryFailure, url])
+  }, [autoRecoveryAttempt, converted, reportAutoRecoveryFailure, url])
 
   const markAutoRecoveryStarted = useCallback(() => {
     if (!autoRecoveryAttemptRef.current || autoRecoveryStarted.current) return
@@ -647,10 +710,20 @@ function WebPlayer({
     }
   }, [duration, progress.data, progress.isSuccess, startPosition])
 
+  // While subtitles are in the picture, the menu stays that of the version without them.
+  const burnInRef = useRef(burnIn)
+  burnInRef.current = burnIn
   /** Picks the preferred audio track once per stream, as soon as a matching track is listed. */
   const preferredAudioChoice = useCallback((choices: AudioChoice[]) => {
     const language = preferredAudioLanguage.current
-    if (preferredAudioApplied.current || !language) return undefined
+    if (preferredAudioApplied.current) return undefined
+    const before = burnInRef.current
+    const same = before && !before.subtitle && choices.find((choice) => choice.id === before.audio)
+    if (same) {
+      preferredAudioApplied.current = true
+      return same
+    }
+    if (!language) return undefined
     const match = choices.find((choice) =>
       matchesTrackLanguage(language, choice.language, choice.label),
     )
@@ -660,7 +733,7 @@ function WebPlayer({
 
   const refreshNativeTracks = useCallback(() => {
     const video = videoRef.current
-    if (!video) return
+    if (!video || burnInRef.current?.subtitle) return
     const embedded = Array.from(video.textTracks).flatMap((track, index) =>
       addonTextTracks.current.has(track)
         ? []
@@ -673,6 +746,7 @@ function WebPlayer({
               display: track.label || languageName(track.language) || `Embedded ${index + 1}`,
               embedded: true,
               captions: track.kind === "captions",
+              image: track.id.startsWith(IMAGE_TRACK_ID),
             },
           ],
     )
@@ -829,6 +903,7 @@ function WebPlayer({
         setDuration(target.duration || 0)
         break
       case "loadedmetadata":
+        if (burnIn?.rate !== undefined) target.playbackRate = burnIn.rate
         if (target === videoRef.current) refreshNativeTracks()
         repositionVisibleSubtitles()
         break
@@ -837,6 +912,7 @@ function WebPlayer({
         setMuted(target.muted)
         break
       case "canplay":
+        if (burnIn?.subtitle) rememberSubtitle(burnIn.subtitle)
         break
     }
   })
@@ -846,7 +922,9 @@ function WebPlayer({
     const canvas = canvasRef.current
     if (!video || !canvas) return
     video.volume = preferences.volume / 100
-    video.autoplay = preferences.autoplay
+    const restart = burnInRef.current
+    const autoplay = restart?.paused === undefined ? preferences.autoplay : !restart.paused
+    video.autoplay = autoplay
     let cancelled = false
     let hls: Hls | undefined
     let source: WebSource | undefined
@@ -858,16 +936,19 @@ function WebPlayer({
     setWaiting(true)
     setPlaybackError(undefined)
     setAudioChoices([])
-    manualSubtitleSelection.current = false
+    manualSubtitleSelection.current = restart !== undefined
+    pendingPick.current = restart?.subtitle ? undefined : restart?.pick
     preferredAudioApplied.current = false
     nextTransitionSuppressed.current = false
     nextTransitionRequested.current = false
     lastAutomaticSubtitle.current = undefined
     embeddedDiscoveryReady.current = false
     subtitleSelectionGeneration.current += 1
+    burnInCheck.current += 1
     setSubtitleMetadataReady(false)
-    setSelectedSubtitle("off")
-    setSubtitles((current) => current.filter((subtitle) => !subtitle.embedded))
+    setSelectedSubtitle(restart?.subtitle?.key ?? "off")
+    if (!restart?.subtitle)
+      setSubtitles((current) => current.filter((subtitle) => !subtitle.embedded))
 
     const attach = (target: PlaybackMedia) => {
       detach()
@@ -933,7 +1014,7 @@ function WebPlayer({
       engineRef.current = engine
       setRoute("engine")
       attach(engine)
-      await engine.load({ autoplay: preferences.autoplay })
+      await engine.load({ autoplay })
       if (cancelled || engine.error) return
       const choices = engine.audioTracks.map((track, index) => {
         const display = audioTrackDisplay(
@@ -1063,6 +1144,7 @@ function WebPlayer({
   useEffect(() => {
     return () => {
       subtitleSelectionGeneration.current += 1
+      burnInCheck.current += 1
       externalSubtitleTrack.current?.remove()
       externalSubtitleTrack.current = null
       if (subtitleObjectUrl.current) URL.revokeObjectURL(subtitleObjectUrl.current)
@@ -1071,12 +1153,32 @@ function WebPlayer({
 
   const chooseSubtitle = useCallback(
     async (key: string, cuePosition = subtitlePosition, automatic = false) => {
-      if (!automatic) manualSubtitleSelection.current = true
-      const generation = ++subtitleSelectionGeneration.current
+      if (!automatic) burnInCheck.current += 1
       const video = videoRef.current
       if (!video) return
-      setSelectedSubtitle(key)
       setSubtitleError(undefined)
+      const subtitle = subtitles.find((candidate) => candidate.key === key)
+      if (burnIn?.subtitle && subtitle?.key === burnIn.subtitle.key) return
+      if (subtitle?.burnIn) {
+        // Until the server agrees, nothing changes, and text may still be chosen automatically.
+        const check = burnInCheck.current
+        const problem = await burnInProblem(subtitle.burnIn)
+        if (check !== burnInCheck.current) return
+        if (problem) {
+          setSubtitleError(problem)
+          flash(problem, 4_000)
+          return
+        }
+      } else if (burnIn?.subtitle) {
+        restartWith({ pick: key })
+        return
+      }
+      if (!automatic) {
+        manualSubtitleSelection.current = true
+        pendingPick.current = undefined
+      }
+      const generation = ++subtitleSelectionGeneration.current
+      setSelectedSubtitle(key)
       externalSubtitleTrack.current?.remove()
       externalSubtitleTrack.current = null
       Array.from(video.textTracks).forEach((track) => {
@@ -1086,9 +1188,11 @@ function WebPlayer({
         URL.revokeObjectURL(subtitleObjectUrl.current)
         subtitleObjectUrl.current = null
       }
-      if (key === "off") return
-      const subtitle = subtitles.find((candidate) => candidate.key === key)
       if (!subtitle) return
+      if (subtitle.burnIn) {
+        restartWith({ subtitle })
+        return
+      }
       if (subtitle.embedded) {
         const index = Number(key.replace("embedded-", ""))
         const textTrack = video.textTracks[index]
@@ -1134,18 +1238,34 @@ function WebPlayer({
         )
       }
     },
-    [currentSubtitlePosition, subtitlePosition, subtitles, syncSubtitleDelay],
+    [
+      burnIn,
+      currentSubtitlePosition,
+      subtitlePosition,
+      subtitles,
+      syncSubtitleDelay,
+    ],
   )
+
+  useEffect(() => {
+    const pick = subtitles.find((subtitle) => subtitle.key === pendingPick.current)
+    if (!pick || (pick.embedded && !embeddedDiscoveryReady.current)) return
+    pendingPick.current = undefined
+    void chooseSubtitle(pick.key)
+  }, [chooseSubtitle, subtitleMetadataReady, subtitles])
 
   useEffect(() => {
     if (manualSubtitleSelection.current) return
     const selected = preferredSubtitle({
-      candidates: subtitles.map((track) => ({
-        track: track.key,
-        language: track.lang ?? track.language,
-        title: track.display,
-        embedded: Boolean(track.embedded || track.copy),
-      })),
+      candidates: subtitles
+        // Only a viewer decides that the media server has to convert the video.
+        .filter((track) => !track.burnIn)
+        .map((track) => ({
+          track: track.key,
+          language: track.lang ?? track.language,
+          title: track.display,
+          embedded: Boolean(track.embedded || track.copy),
+        })),
       primary: languages.subtitleLanguage,
       secondary: languages.secondarySubtitleLanguage,
       embeddedReady: embeddedDiscoveryReady.current && subtitleMetadataReady,
@@ -1242,14 +1362,15 @@ function WebPlayer({
     title: subtitle.embedded
       ? subtitle.display
       : subtitle.label || languageName(subtitle.lang ?? subtitle.language) || "Subtitle",
-    detail: subtitle.embedded ? "Embedded" : subtitle.addonName || "Add-on subtitle",
+    detail: subtitle.embedded
+      ? "Embedded"
+      : [subtitle.burnIn && "Image", subtitle.addonName || "Add-on subtitle"].filter(Boolean).join(" · "),
     embedded: subtitle.embedded,
+    image: Boolean(subtitle.burnIn || subtitle.image),
     active: selectedSubtitle === subtitle.key,
   }))
 
-  /** A manual pick, from the picker or a shortcut, that this title should remember. "off" turns subtitles off. */
-  const chooseSubtitleManually = (key: string) => {
-    const subtitle = subtitles.find((candidate) => candidate.key === key)
+  const rememberSubtitle = (subtitle?: PlayerSubtitle) =>
     rememberTitlePlayback(
       profileId,
       progressMetadata.mediaId,
@@ -1259,6 +1380,12 @@ function WebPlayer({
           : "off",
       ),
     )
+
+  /** A manual pick, from the picker or a shortcut, that this title should remember. "off" turns subtitles off. */
+  const chooseSubtitleManually = (key: string) => {
+    const subtitle = subtitles.find((candidate) => candidate.key === key)
+    // One in the picture is only remembered once the video with it shows.
+    if (!subtitle?.burnIn) rememberSubtitle(subtitle)
     void chooseSubtitle(key)
   }
 

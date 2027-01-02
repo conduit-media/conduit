@@ -282,14 +282,18 @@ export function createMediaBrowser(
           ].filter((detail): detail is string => Boolean(detail)),
           subtitles: streams
             .filter((stream) => stream.Type === "Subtitle")
-            .filter((stream) => stream.IsTextSubtitleStream !== false)
             .map((stream) => {
               const format = ["ass", "ssa", "vtt"].includes(stream.Codec ?? "") ? stream.Codec : "srt"
+              const image = stream.IsTextSubtitleStream === false
               return {
                 id: `${source.Id}-${stream.Index}`,
-                url: fileUrl(
-                  `${path}/${encodeURIComponent(source.Id)}/Subtitles/${stream.Index}/0/Stream.${format}`,
-                ),
+                ...(image
+                  ? { burnIn: stream.Index, unknownToBrowsers: !/pgs/i.test(stream.Codec ?? "") }
+                  : {
+                      url: fileUrl(
+                        `${path}/${encodeURIComponent(source.Id)}/Subtitles/${stream.Index}/0/Stream.${format}`,
+                      ),
+                    }),
                 language: stream.Language,
                 label: subtitleLabel(stream.Title, stream.IsForced, stream.IsHearingImpaired),
                 embedded: !stream.IsExternal,
@@ -299,19 +303,31 @@ export function createMediaBrowser(
       })
     },
 
-    async playlist(itemId, sourceId, mpv, height) {
+    async playlist(itemId, sourceId, { mpv, height, subtitle, audio }) {
       const item = await get<Item>(`${user}/Items/${encodeURIComponent(itemId)}`)
       const source = item.MediaSources?.find(({ Id }) => Id === sourceId)
       const streams = source?.MediaStreams ?? []
       const video = streams.find((stream) => stream.Type === "Video")
-      if (!source?.SupportsTranscoding || !video?.Width || !video.Height) return undefined
-      const hasAudio = streams.some((stream) => stream.Type === "Audio")
+      if (!source || !video?.Width || !video.Height) return undefined
+      if (subtitle !== undefined) {
+        if (!streams.some(({ Type, Index }) => Type === "Subtitle" && Index === subtitle)) return undefined
+        // Without this right, the server plays the video without the subtitles and does not say so.
+        const { Policy } = await get<{ Policy?: { EnableVideoPlaybackTranscoding?: boolean } }>(user)
+        if (Policy?.EnableVideoPlaybackTranscoding === false)
+          throw new MediaServerError(403, `${name} does not let this account convert video`)
+      }
+      if (!source.SupportsTranscoding) return undefined
+      const audioTracks = streams.filter((stream) => stream.Type === "Audio")
+      const hasAudio = audioTracks.length > 0
+      const audioIndex = audio === undefined ? undefined : audioTracks[audio]?.Index
       const session = randomUUID()
       const path = `/Videos/${encodeURIComponent(itemId)}`
       // Apps get subtitle files on their own, but these are only inside the original. Emby has no
       // such playlists.
       const subtitles = streams
         .filter((stream) => kind === "jellyfin" && stream.Type === "Subtitle" && !stream.IsExternal)
+        // With one in the picture, players would show a second.
+        .filter(() => subtitle === undefined)
         .filter((stream) => stream.IsTextSubtitleStream)
         .map(({ Index, DisplayTitle = "", Language }) => {
           const label = DisplayTitle.replaceAll(/["\r\n]/g, "") || `Subtitles ${Index}`
@@ -347,6 +363,11 @@ export function createMediaBrowser(
             // Copied video is cut elsewhere than converted video, which makes switching jump.
             AllowVideoStreamCopy: "false",
             AllowAudioStreamCopy: "false",
+            ...(audioIndex !== undefined && { AudioStreamIndex: String(audioIndex) }),
+            ...(subtitle !== undefined && {
+              SubtitleStreamIndex: String(subtitle),
+              SubtitleMethod: "Encode",
+            }),
           }),
         ],
       )
