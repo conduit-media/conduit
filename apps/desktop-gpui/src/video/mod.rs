@@ -120,6 +120,23 @@ pub struct Track {
     pub external_filename: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Chapter {
+    pub title: Option<String>,
+    /// Where it starts, in seconds.
+    pub time: f64,
+}
+
+/// Reads mpv's `chapter-list`. A single chapter says nothing about the video,
+/// so it counts as none.
+pub fn parse_chapters(json: &str) -> Vec<Chapter> {
+    let chapters: Vec<Chapter> = serde_json::from_str(json).unwrap_or_default();
+    if chapters.len() < 2 {
+        return Vec::new();
+    }
+    chapters
+}
+
 /// What the controls show. Refreshed about four times a second.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Snapshot {
@@ -135,6 +152,8 @@ pub struct Snapshot {
     pub rate: f64,
     pub volume: f64,
     pub tracks: Vec<Track>,
+    /// In the order they play. Empty for most files.
+    pub chapters: Vec<Chapter>,
     pub container: Option<String>,
     pub video_codec: Option<String>,
     pub audio_codec: Option<String>,
@@ -506,6 +525,9 @@ fn read_snapshot(mpv: &Mpv) -> Snapshot {
         volume: number("volume"),
         tracks: text("track-list")
             .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default(),
+        chapters: text("chapter-list")
+            .map(|json| parse_chapters(&json))
             .unwrap_or_default(),
         container: text("file-format"),
         video_codec: text("video-format"),

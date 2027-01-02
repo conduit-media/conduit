@@ -196,3 +196,11 @@ expect fun NativePlayer(
 
 internal fun Float.trimSpeed(): String =
     if (this % 1f == 0f) toInt().toString() else toString()
+
+internal fun formatPlayerTime(milliseconds: Long): String {
+    val seconds = milliseconds.coerceAtLeast(0) / 1_000
+    val hours = seconds / 3_600
+    val minutes = seconds % 3_600 / 60
+    val remainder = seconds % 60
+    return if (hours > 0) "$hours:${minutes.toString().padStart(2, '0')}:${remainder.toString().padStart(2, '0')}" else "$minutes:${remainder.toString().padStart(2, '0')}"
+}

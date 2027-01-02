@@ -73,6 +73,8 @@ interface IosPlayerBridge {
     /** The add-on subtitle URL of an external track, or blank. */
     fun getSubtitleTrackUrl(at: Int): String
     fun isSubtitleTrackSelected(at: Int): Boolean
+    /** mpv's `chapter-list` as JSON. */
+    fun getChaptersJson(): String
     fun selectAudioTrack(trackId: Int)
     fun selectSubtitleTrack(trackId: Int)
 

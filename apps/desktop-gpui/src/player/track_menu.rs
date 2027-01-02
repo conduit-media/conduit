@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 
 const WIDTH: f32 = 736.;
 const SOURCES_WIDTH: f32 = 400.;
+const CHAPTERS_WIDTH: f32 = 360.;
 /// Of the columns in the subtitle menu.
 const HEIGHT: f32 = 320.;
 const PADDING: f32 = 8.;
@@ -40,6 +41,7 @@ pub enum Menu {
     Audio,
     Subtitles,
     Speed,
+    Chapters,
     Sources,
 }
 
@@ -117,6 +119,11 @@ impl TrackMenus {
         self.open.is_some() || self.by_ear.is_some()
     }
 
+    /// Of the first list in a menu.
+    pub fn scroll(&self) -> &ScrollHandle {
+        &self.languages_scroll
+    }
+
     /// Closes the menu or the card. Tells whether one was open.
     pub fn close(&mut self) -> bool {
         self.open.take().is_some() || self.by_ear.take().is_some()
@@ -135,6 +142,11 @@ impl PlayerView {
         if menu == Menu::Subtitles && self.menus.language.is_none() {
             let active = self.subtitle_groups().into_iter().find(Group::selected);
             self.menus.language = active.map(|group| group.code);
+        }
+        if menu == Menu::Chapters
+            && let Some(index) = self.current_chapter()
+        {
+            self.menus.languages_scroll.scroll_to_item(index);
         }
         self.show_controls(cx);
         cx.notify();
@@ -312,10 +324,17 @@ impl PlayerView {
         let bottom = BOTTOM * zoom;
         let height = units(viewport.height);
         let max_height = (height * 0.7).min(height - bottom - 24.);
+        // The arrow, and the button for the chapters once that is open.
+        let more = match (self.can_choose_chapter(cx), self.more) {
+            (false, _) => 0.,
+            (true, false) => 1.,
+            (true, true) => 2.,
+        };
         let (title, width, buttons_after) = match menu {
-            Menu::Subtitles => ("Subtitles", WIDTH, 1.),
-            Menu::Audio => ("Audio", WIDTH, 2.),
-            Menu::Speed => ("Playback speed", 200., 3.),
+            Menu::Chapters => ("Chapters", CHAPTERS_WIDTH, 1.),
+            Menu::Subtitles => ("Subtitles", WIDTH, 1. + more),
+            Menu::Audio => ("Audio", WIDTH, 2. + more),
+            Menu::Speed => ("Playback speed", 200., 3. + more),
             Menu::Sources => return self.source_menu(window),
         };
         let width = width.min(units(viewport.width) - 32.);
@@ -323,6 +342,7 @@ impl PlayerView {
         let right = (SIDE + buttons_after * (BUTTON + BUTTON_GAP)) * zoom;
         let content = match menu {
             Menu::Speed => self.speeds(cx).into_any_element(),
+            Menu::Chapters => self.chapter_list(window, cx).into_any_element(),
             Menu::Sources => return None,
             Menu::Audio => self.audio_tracks(window, cx).into_any_element(),
             Menu::Subtitles => {
@@ -805,7 +825,7 @@ fn note(text: &'static str) -> Div {
         .child(text)
 }
 
-fn row(selected: bool) -> Div {
+pub fn row(selected: bool) -> Div {
     let (fill, hovered, text) = if selected {
         (theme::amber_400(), theme::amber_400(), theme::zinc_950())
     } else {

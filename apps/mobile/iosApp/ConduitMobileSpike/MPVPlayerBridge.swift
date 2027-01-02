@@ -370,6 +370,8 @@ final class ConduitMPVPlayerBridge: NSObject, IosPlayerBridge {
         track(at: at, in: playerViewController?.subtitleTracks)?.selected ?? false
     }
 
+    func getChaptersJson() -> String { playerViewController?.chaptersJson ?? "" }
+
     func selectAudioTrack(trackId: Int32) {
         playerViewController?.selectAudio(Int(trackId))
     }
@@ -567,6 +569,7 @@ final class ConduitMPVPlayerViewController: UIViewController {
     private var videoFrameRate = 30.0
     private lazy var nowPlayingController = ConduitNowPlayingController(owner: self)
 
+    fileprivate var chaptersJson = ""
     fileprivate var audioTracks: [ConduitTrack] = []
     fileprivate var subtitleTracks: [ConduitTrack] = []
     var isPlayerLoading = true
@@ -2367,6 +2370,7 @@ final class ConduitMPVPlayerViewController: UIViewController {
 
         audioTracks = audio
         subtitleTracks = subtitles
+        chaptersJson = getString("chapter-list") ?? ""
         applyPreferredAudioSelection()
         applyPreferredSubtitleSelection()
     }

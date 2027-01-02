@@ -1,6 +1,7 @@
 package media.conduit.mobile
 
 import media.conduit.mobile.tv.TvAudioDrawer
+import media.conduit.mobile.tv.TvChapterDrawer
 import media.conduit.mobile.tv.TvSubtitleDrawer
 import media.conduit.mobile.foundation.LocalScreenReader
 
@@ -290,7 +291,9 @@ actual fun NativePlayer(
     var buffering by remember(player) { mutableStateOf(false) }
     var dragging by remember(player) { mutableStateOf(false) }
     var draggedPosition by remember(player) { mutableFloatStateOf(0f) }
+    var chapters by remember(player, loadId) { mutableStateOf<List<PlayerChapter>>(emptyList()) }
     var trackPanel by remember(loadId, url) { mutableStateOf<Int?>(null) }
+    var chaptersOpen by remember(loadId, url) { mutableStateOf(false) }
     var syncByEarOpen by remember { mutableStateOf(false) }
     val steadySurface = remember { SteadySurface() }
     val moving = interactiveResize || presentation == PlaybackPresentation.Mini
@@ -299,7 +302,7 @@ actual fun NativePlayer(
         if (!moving) delay(SurfaceSettleMillis)
         surfaceHeld = moving
     }
-    LaunchedEffect(trackPanel) { onOverlayVisibilityChanged(trackPanel != null) }
+    LaunchedEffect(trackPanel, chaptersOpen) { onOverlayVisibilityChanged(trackPanel != null || chaptersOpen) }
     // Android TV draws its own control bar in the session host and calls back through this bridge.
     val engineBridge = LocalPlayerEngineBridge.current
     var tracksRevision by remember { mutableIntStateOf(0) }
@@ -718,6 +721,7 @@ actual fun NativePlayer(
                     videoWidth = mpvSnapshot.videoWidth,
                     videoHeight = mpvSnapshot.videoHeight,
                     streamDetails = mpvSnapshot.streamDetails.takeIf { readStreamDetails },
+                    chapters = if (live) emptyList() else mpvSnapshot.chapters,
                     ended = mpvSnapshot.ended,
                     error = playbackError,
                     pipReady = landscape &&
@@ -752,6 +756,7 @@ actual fun NativePlayer(
                     videoWidth = player.videoSize.width,
                     videoHeight = player.videoSize.height,
                     streamDetails = if (readStreamDetails && initialLoadComplete) player.streamDetails() else null,
+                    chapters = if (live) emptyList() else player.currentTracks.chapters(),
                     ended = player.playbackState == Player.STATE_ENDED,
                     error = playbackError,
                     pipReady = playerPipReady,
@@ -779,6 +784,7 @@ actual fun NativePlayer(
             }
             if (!dragging) positionMs = next.positionMs
             durationMs = next.durationMs
+            chapters = next.chapters
             bufferedPositionMs = next.bufferedPositionMs
             playing = next.playing
             buffering = next.buffering
@@ -882,7 +888,7 @@ actual fun NativePlayer(
             mpvView?.let { view -> withContext(Dispatchers.IO) { view.applyResizeMode(resizeMode) } }
         }
     }
-    val playerPanelOpen = LocalAppPlayerPanelOpen.current || trackPanel != null
+    val playerPanelOpen = LocalAppPlayerPanelOpen.current || trackPanel != null || chaptersOpen
     val showMobileChrome = engineBridge == null && controlsEnabled && presentation == PlaybackPresentation.FullScreen
     var playerHeight by remember { mutableIntStateOf(0) }
     var bottomControlsHeight by remember { mutableIntStateOf(0) }
@@ -957,13 +963,15 @@ actual fun NativePlayer(
         SideEffect {
             engineBridge.openAudio = { trackPanel = C.TRACK_TYPE_AUDIO }
             engineBridge.openSubtitles = { trackPanel = C.TRACK_TYPE_TEXT }
+            engineBridge.openChapters = { chaptersOpen = true }
             engineBridge.cycleSpeed = cyclePlaybackSpeed
             engineBridge.cycleScale = { resizeMode = nextAndroidResizeMode(resizeMode) }
             engineBridge.speedLabel = "$playbackSpeed×"
             engineBridge.scaleLabel = androidResizeModeLabel(resizeMode)
-            engineBridge.panelOpen = trackPanel != null || syncByEarOpen
+            engineBridge.panelOpen = trackPanel != null || chaptersOpen || syncByEarOpen
         }
         BackHandler(enabled = trackPanel != null) { trackPanel = null }
+        BackHandler(enabled = chaptersOpen) { chaptersOpen = false }
     }
     Box(modifier.background(Color.Black).onSizeChanged { playerHeight = it.height }.pointerInput(player, activeEngine, resizeMode) { detectTransformGestures { _, _, zoom, _ ->
         val next = when { zoom > 1.04f -> ANDROID_RESIZE_MODE_ZOOM; zoom < .96f -> AspectRatioFrameLayout.RESIZE_MODE_FIT; else -> resizeMode }
@@ -1076,6 +1084,8 @@ actual fun NativePlayer(
                         compact = compactControls,
                         bufferedPositionMs = bufferedPositionMs,
                         enabled = timelineAvailable && transportEnabled,
+                        chapters = chapters,
+                        seeking = dragging,
                         value = if (dragging) draggedPosition else positionMs.toFloat(),
                         onValueChange = { dragging = true; draggedPosition = it },
                         onValueChangeFinished = { seekTo(draggedPosition.toLong()); dragging = false; controlsVisible = true },
@@ -1182,6 +1192,13 @@ actual fun NativePlayer(
                         val episodes: PlayerOption = {
                             PlayerBottomAction(if (compactControls) Icons.Rounded.VideoLibrary else Icons.Rounded.PlaylistPlay, "Episodes", showLabel, onClick = onEpisodes)
                         }
+                        val chapterList: PlayerOption = {
+                            PlayerBottomAction(Icons.Rounded.Theaters, "Chapters", showLabel) {
+                                chaptersOpen = true
+                                controlsVisible = true
+                            }
+                        }
+                        val hasChapters = chapters.isNotEmpty() && transportEnabled
                         val actions = buildList {
                             if (compactControls) {
                                 add(subtitlesOption)
@@ -1209,6 +1226,7 @@ actual fun NativePlayer(
                             onExpandedChange = { optionsExpanded = it },
                             time = { if (live) PlayerTimePill("● Live") else CompactPlayerTime(elapsed, end, showRemainingTime, toggleTime) },
                             actions = actions,
+                            hidden = if (hasChapters) listOf(chapterList) else emptyList(),
                         )
                     }
                 }
@@ -1299,6 +1317,14 @@ actual fun NativePlayer(
                 PlayerPanel(if (type == C.TRACK_TYPE_AUDIO) "Audio tracks" else "Subtitles", onDismiss = { trackPanel = null }) { trackPicker() }
             } else {
                 trackPicker()
+            }
+        }
+        if (chaptersOpen) {
+            val dismiss = { chaptersOpen = false }
+            if (engineBridge == null) {
+                PlayerPanel("Chapters", dismiss) { PlayerChapterSheet(chapters, positionMs, seekTo, dismiss) }
+            } else {
+                TvChapterDrawer(chapters, positionMs, seekTo, dismiss)
             }
         }
         if (syncByEarOpen && !playerPanelOpen) {
@@ -1618,14 +1644,6 @@ private data class PlayerTrackOption(val group: Tracks.Group, val index: Int) {
         val languageOnly = normalizedLabel in setOf("english", "spanish", "español", "german", "deutsch", "arabic", "japanese", "turkish", "zh", "chinese", "indonesian", "french", "italian", "portuguese")
         return if (label.isBlank() || languageOnly) "Embedded" else "$label · Embedded"
     }
-}
-
-private fun formatPlayerTime(milliseconds: Long): String {
-    val seconds = milliseconds.coerceAtLeast(0) / 1_000
-    val hours = seconds / 3_600
-    val minutes = seconds % 3_600 / 60
-    val remainder = seconds % 60
-    return if (hours > 0) "$hours:${minutes.toString().padStart(2, '0')}:${remainder.toString().padStart(2, '0')}" else "$minutes:${remainder.toString().padStart(2, '0')}"
 }
 
 private fun ExoPlayer.streamDetails(): PlaybackStreamDetails {

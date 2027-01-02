@@ -127,6 +127,23 @@ A web page cannot safely or silently install a loopback media service. Conduit
 also does not send unsupported sources through the hosted API, because doing so
 would change its privacy, bandwidth, abuse, and operating-cost model.
 
+## Chapters
+
+When a file has two or more chapters, the player marks them on the timeline and shows the
+chapter's name while you seek. To jump to one, open the arrow at the end of the player's
+controls and pick **Chapters**. Chapters without a name are numbered. Files without chapters
+look the same as before, and so do live channels and videos playing on another device through
+casting.
+
+| Client | Chapters |
+|---|---|
+| Desktop | Yes, from libmpv |
+| iOS | Yes, from mpv |
+| Android and Android TV | Yes, with Media3 and libmpv. Media3 reads them from MKV and MP4 files |
+| Web | No. Browsers do not report a file's chapters |
+
+In a watch party, only the host can open the chapter list.
+
 ## External players
 
 Direct HTTP and HTTPS sources can be played outside Conduit. On the web and

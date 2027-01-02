@@ -6,8 +6,10 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -37,7 +39,6 @@ private val ExpandedTrackHeight = 9.dp
 // remains available for gestures without pushing captions higher.
 internal val CompactSubtitleClearanceAdjustment = 6.dp - (CompactTimelineHeight - ExpandedTrackHeight) / 2
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PlayerTimeline(
     compact: Boolean,
@@ -45,6 +46,26 @@ internal fun PlayerTimeline(
     value: Float,
     durationMs: Long,
     enabled: Boolean,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+    chapters: List<PlayerChapter> = emptyList(),
+    seeking: Boolean = false,
+) {
+    Box {
+        PlayerSlider(compact, bufferedPositionMs, value, durationMs, enabled, chapters, onValueChange, onValueChangeFinished)
+        if (seeking) ChapterName(chapters, value.toLong(), durationMs, Modifier.offset(y = if (compact) (-24).dp else (-34).dp))
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BoxScope.PlayerSlider(
+    compact: Boolean,
+    bufferedPositionMs: Long,
+    value: Float,
+    durationMs: Long,
+    enabled: Boolean,
+    chapters: List<PlayerChapter>,
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit,
 ) {
@@ -61,6 +82,7 @@ internal fun PlayerTimeline(
             colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent, inactiveTrackColor = inactive),
             modifier = Modifier.height(30.dp),
         )
+        ChapterMarks(chapters, durationMs, Modifier.align(Alignment.Center).fillMaxWidth().height(16.dp), handleMs = value)
         return
     }
 
@@ -107,6 +129,7 @@ internal fun PlayerTimeline(
                 Box(Modifier.fillMaxWidth().height(thickness).background(inactive, CircleShape))
                 Box(Modifier.fillMaxWidth(buffered).height(thickness).background(Color.White.copy(alpha = .42f), CircleShape))
                 Box(Modifier.fillMaxWidth(progress).height(thickness).background(accent, CircleShape))
+                ChapterMarks(chapters, durationMs, Modifier.fillMaxWidth().height(thickness))
             }
         },
     )

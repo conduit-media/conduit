@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 
 internal typealias PlayerOption = @Composable () -> Unit
 
+/** The [hidden] actions only show behind the arrow at the end. */
 @Composable
 internal fun PlayerOptionsRow(
     compact: Boolean,
@@ -35,10 +36,13 @@ internal fun PlayerOptionsRow(
     onExpandedChange: (Boolean) -> Unit,
     time: @Composable () -> Unit,
     actions: List<PlayerOption>,
+    hidden: List<PlayerOption> = emptyList(),
 ) {
+    val all = actions + hidden
     if (!compact) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            actions.forEach { it() }
+            (if (expanded) all else actions).forEach { it() }
+            if (hidden.isNotEmpty()) MoreOptionsButton(expanded, onExpandedChange)
         }
         return
     }
@@ -47,11 +51,11 @@ internal fun PlayerOptionsRow(
         BoxWithConstraints(Modifier.weight(1f)) {
             val cell = if (maxWidth >= 360.dp) 56.dp else 48.dp
             val slots = (maxWidth / cell).toInt()
-            val hasMore = actions.size > minOf(slots, 5)
+            val hasMore = hidden.isNotEmpty() || actions.size > minOf(slots, 5)
             val shown = if (hasMore && !expanded) {
                 actions.take((slots - 1).coerceIn(0, 5))
             } else {
-                actions
+                all
             }
             val scroll = rememberScrollState()
             LaunchedEffect(expanded, scroll.maxValue) {
@@ -67,18 +71,21 @@ internal fun PlayerOptionsRow(
                         Box(Modifier.width(cell), contentAlignment = Alignment.Center) { action() }
                     }
                 }
-                if (hasMore) {
-                    IconButton(onClick = { onExpandedChange(!expanded) }, modifier = Modifier.width(cell)) {
-                        Icon(
-                            if (expanded) Icons.AutoMirrored.Rounded.KeyboardArrowLeft else Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = if (expanded) "Fewer playback options" else "More playback options",
-                            tint = Color.White,
-                        )
-                    }
-                }
+                if (hasMore) MoreOptionsButton(expanded, onExpandedChange, Modifier.width(cell))
             }
         }
         time()
+    }
+}
+
+@Composable
+private fun MoreOptionsButton(expanded: Boolean, onExpandedChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+    IconButton(onClick = { onExpandedChange(!expanded) }, modifier = modifier) {
+        Icon(
+            if (expanded) Icons.AutoMirrored.Rounded.KeyboardArrowLeft else Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = if (expanded) "Fewer playback options" else "More playback options",
+            tint = Color.White,
+        )
     }
 }
 
