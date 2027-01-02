@@ -523,12 +523,34 @@ impl SettingsPage {
             |preferences, on| preferences.home_hero = on,
             cx,
         );
+        let posters = self.toggle(
+            "Poster cards",
+            "Show posters instead of wide pictures on Home.",
+            preferences.continue_posters,
+            |preferences, on| preferences.continue_posters = on,
+            cx,
+        );
+        let upcoming = self.toggle(
+            "Upcoming row",
+            "Move episodes that are not out yet to their own row on Home.",
+            preferences.upcoming_row,
+            |preferences, on| preferences.upcoming_row = on,
+            cx,
+        );
+        let blur = self.toggle(
+            "Blur unwatched episodes",
+            "Hide the picture of an episode until you start it. Posters stay clear.",
+            preferences.blur_episodes,
+            |preferences, on| preferences.blur_episodes = on,
+            cx,
+        );
         sections([
             titled(
                 "Theme",
                 [black.into_any_element(), accent.into_any_element()],
             ),
             titled("Display", [titles, ratings, hero]),
+            titled("Continue Watching", [posters, upcoming, blur]),
         ])
     }
 

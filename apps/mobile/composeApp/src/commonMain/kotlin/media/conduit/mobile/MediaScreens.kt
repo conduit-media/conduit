@@ -4496,6 +4496,11 @@ private fun AppearanceSettingsScreen(platform: PlatformInfo, preferences: Device
             SettingsValueAction("Navigation style", displayedNavigationStyle.label) { showNavigation = true }
             SettingsValueAction("Navigation placement", if (preferences.railOnTablets) "Left rail" else "Bottom bar") { showPlacement = true }
         }
+        SettingsGroup("Continue Watching") {
+            SettingsToggle("Poster cards", "Show posters instead of wide pictures on Home", preferences.continuePosters) { update(preferences.copy(continuePosters = it)) }
+            SettingsToggle("Upcoming row", "Move episodes that are not out yet to their own row on Home", preferences.upcomingRow) { update(preferences.copy(upcomingRow = it)) }
+            SettingsToggle("Blur unwatched episodes", "Hide the picture of an episode until you start it. Posters stay clear", preferences.blurEpisodes) { update(preferences.copy(blurEpisodes = it)) }
+        }
     }
     if (showNavigation) ConduitDialog("Navigation style", onDismiss = { showNavigation = false }, cancel = null) {
         navigationStyles.forEach { style -> DialogChoice(style.label, style == displayedNavigationStyle, style.description) { update(preferences.copy(navigationStyle = style)); showNavigation = false } }

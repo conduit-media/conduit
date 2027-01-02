@@ -105,6 +105,17 @@ internal class ContinueWatchingEntry(val input: Input, val presentation: Continu
     /** The wide picture of the card, or until the title has loaded the one it had last time. */
     val picture: String? = presentation.video?.thumbnail ?: metadata?.background ?: input.savedPicture
 
+    /** Whether [picture] can spoil an episode. One that was started has been seen. A saved picture can be of any episode. */
+    val spoils: Boolean = progress.mediaType == "series" && picture != null && picture != metadata?.background &&
+        !(presentation.kind == ContinueWatchingKind.InProgress && progress.positionMs > 0)
+
+    val episodeLabel: String? = run {
+        val season = presentation.video?.season ?: progress.season
+        val episode = presentation.video?.episode ?: progress.episode
+        if (progress.mediaType == "series" && season != null && episode != null) "S$season E$episode" else null
+    }
+    val episodeTitle: String? = presentation.video?.let { it.title ?: it.name } ?: progress.videoTitle
+
     /** The video a tap plays, or null when there is nothing to play yet. */
     val targetVideoId: String? = when (presentation.kind) {
         ContinueWatchingKind.InProgress -> progress.videoId

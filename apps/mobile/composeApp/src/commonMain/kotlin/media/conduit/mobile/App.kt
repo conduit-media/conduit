@@ -163,6 +163,8 @@ fun App() {
         LocalPosterTitles provides preferences.posterTitles,
         LocalPosterRatings provides preferences.posterRatings,
         LocalHomeHero provides preferences.homeHero,
+        LocalContinueWatchingDisplay provides
+            ContinueWatchingDisplay(preferences.continuePosters, preferences.upcomingRow, preferences.blurEpisodes),
     ) {
     PicturesFadeIn()
     ConduitTheme(preferences.amoledBlack, preferences.accentColor) {

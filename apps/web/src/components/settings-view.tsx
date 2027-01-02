@@ -748,6 +748,28 @@ function AppearanceSettings({ preferences, update }: PreferencePageProps) {
           <span className="text-sm text-zinc-400">System default</span>
         </SettingRow>
       </Section>
+      <Section title="Continue Watching">
+        <SettingToggle
+          label="Poster cards"
+          description="Show posters instead of wide pictures on Home."
+          checked={preferences.continuePosters}
+          onChange={(value) => update("continuePosters", value)}
+        />
+        <Divider />
+        <SettingToggle
+          label="Upcoming row"
+          description="Move episodes that are not out yet to their own row on Home."
+          checked={preferences.upcomingRow}
+          onChange={(value) => update("upcomingRow", value)}
+        />
+        <Divider />
+        <SettingToggle
+          label="Blur unwatched episodes"
+          description="Hide the picture of an episode until you start it. Posters stay clear."
+          checked={preferences.blurEpisodes}
+          onChange={(value) => update("blurEpisodes", value)}
+        />
+      </Section>
     </div>
   )
 }
@@ -2104,6 +2126,9 @@ function importedPreferences(
     "posterRatings",
     "homeHero",
     "posterTrailers",
+    "continuePosters",
+    "upcomingRow",
+    "blurEpisodes",
     "subtitleOutline",
     "rememberLastProfile",
     "debugLogging",

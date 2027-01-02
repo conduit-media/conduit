@@ -304,6 +304,43 @@ class ContinueWatchingTest {
         assertEquals(null, picture(mapOf("series:show" to MetaItem("show", "series", "Show"))))
     }
 
+    private fun entry(name: String, kind: ContinueWatchingKind, video: VideoItem?, positionMs: Long = 0, savedPicture: String? = null) =
+        ContinueWatchingEntry(
+            ContinueWatchingEntry.Input(
+                progress(mediaId = name, watched = false, positionMs = positionMs),
+                MetaItem(name, "series", name, background = "show.jpg", videos = listOfNotNull(video)).takeIf { savedPicture == null },
+                emptySet(), Instant.parse("2026-08-12T12:00:00Z"), savedPicture,
+            ),
+            ContinueWatchingPresentation(kind, video),
+        )
+
+    @Test
+    fun episodesThatAreNotOutYetCanHaveTheirOwnList() {
+        fun episode(released: String?) = VideoItem("next", season = 1, episode = 3, released = released)
+        val (ready, upcoming) = splitUpcoming(
+            listOf(
+                entry("undated", ContinueWatchingKind.CaughtUp, episode(null)),
+                entry("later", ContinueWatchingKind.Scheduled, episode("2026-09-20")),
+                entry("watching", ContinueWatchingKind.InProgress, episode("2020-01-01")),
+                entry("sooner", ContinueWatchingKind.Scheduled, episode("2026-08-20T01:00:00Z")),
+                // Its details could not be loaded, so nothing says that an episode is missing.
+                entry("unknown", ContinueWatchingKind.CaughtUp, null),
+            ),
+        )
+        assertEquals(listOf("watching", "unknown"), ready.map { it.item.id })
+        assertEquals(listOf("sooner", "later", "undated"), upcoming.map { it.item.id })
+    }
+
+    @Test
+    fun onlyPicturesOfEpisodesThatWereNotStartedCanSpoil() {
+        val still = VideoItem("next", season = 1, episode = 3, thumbnail = "still.jpg")
+        assertEquals(true, entry("a", ContinueWatchingKind.NextUp, still).spoils)
+        assertEquals(true, entry("a", ContinueWatchingKind.InProgress, still).spoils)
+        assertEquals(false, entry("a", ContinueWatchingKind.InProgress, still, positionMs = 1).spoils)
+        assertEquals(false, entry("a", ContinueWatchingKind.NextUp, still.copy(thumbnail = null)).spoils)
+        assertEquals(true, entry("a", ContinueWatchingKind.CaughtUp, null, savedPicture = "saved.jpg").spoils)
+    }
+
     private fun progress(
         videoId: String = "s1e2",
         mediaType: String = "series",

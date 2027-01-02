@@ -373,6 +373,37 @@ pub fn watching(
         )
 }
 
+/// A poster in Continue Watching on Home, with `badge` on it and `below` under
+/// the title.
+pub fn continuing(
+    item: &CatalogItem,
+    width: f32,
+    fraction: f32,
+    badge: Option<Div>,
+    dots: Stateful<Div>,
+    below: Div,
+) -> Div {
+    let name = div()
+        .truncate()
+        .text_size(px(14.))
+        .line_height(px(TITLE_LINE))
+        .font_weight(theme::MEDIUM)
+        .child(SharedString::from(item.name.clone()));
+    let picture = poster(item, (width, width * 1.5), PosterWatchState::Unwatched);
+    div()
+        .group("poster")
+        .w(px(width))
+        .cursor_pointer()
+        .child(with_progress(picture, fraction, false).children(badge))
+        .child(
+            div()
+                .mt(px(8.))
+                .flex()
+                .child(div().flex_1().min_w_0().child(name).child(below))
+                .child(dots.mt(px(-4.))),
+        )
+}
+
 fn with_progress(poster: Div, fraction: f32, resumable: bool) -> Div {
     poster
         .when(fraction > 0., |poster| {

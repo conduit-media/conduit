@@ -44,15 +44,37 @@ pub struct Home {
     hero_turn: Option<Task<()>>,
     continue_cards: Vec<ContinueCard>,
     continue_scroll: ScrollHandle,
+    /// The last of `continue_cards`, when they have a row of their own.
+    upcoming: usize,
+    upcoming_scroll: ScrollHandle,
     /// One entry for the banner and Continue Watching, then one per row. Rows without titles
     /// are empty, so rows that load late never move the scroll position.
     list: ListState,
-    /// Whether posters had titles, and Home a banner, when `list` measured its
-    /// rows.
-    measured: (bool, bool),
+    /// What the settings were when `list` measured its rows.
+    measured: Measured,
     error: Option<SharedString>,
     /// Keeps what is shown for the next start, once it stops changing.
     saving: Task<()>,
+}
+
+/// The settings that change the height of a row.
+#[derive(Clone, Copy, PartialEq)]
+struct Measured {
+    poster_titles: bool,
+    hero: bool,
+    continue_posters: bool,
+    upcoming_row: bool,
+}
+
+impl Measured {
+    fn now() -> Self {
+        Self {
+            poster_titles: preferences::poster_titles(),
+            hero: preferences::home_hero(),
+            continue_posters: preferences::continue_posters(),
+            upcoming_row: preferences::upcoming_row(),
+        }
+    }
 }
 
 struct Row {
@@ -106,8 +128,10 @@ impl Home {
             hero_turn: None,
             continue_cards: Vec::new(),
             continue_scroll: ScrollHandle::new(),
+            upcoming: 0,
+            upcoming_scroll: ScrollHandle::new(),
             list,
-            measured: (preferences::poster_titles(), preferences::home_hero()),
+            measured: Measured::now(),
             error: None,
             saving: Task::ready(()),
         };
@@ -194,6 +218,9 @@ impl Home {
         if std::mem::replace(&mut self.hero_day, hero::today()) != self.hero_day {
             self.hero = Hero::Waiting;
             self.pick_hero(cx);
+        }
+        if self.measured.upcoming_row != preferences::upcoming_row() {
+            self.update_continue_cards(cx);
         }
     }
 
@@ -303,6 +330,12 @@ impl Home {
 
     fn update_continue_cards(&mut self, cx: &mut Context<Self>) {
         self.continue_cards = continuing::cards(&self.library, cx);
+        self.upcoming = if preferences::upcoming_row() {
+            let ready = continuing::split_upcoming(&mut self.continue_cards);
+            self.continue_cards.len() - ready
+        } else {
+            0
+        };
         self.pick_hero(cx);
         if self.library.read(cx).is_limited() {
             // Rows come and go with the ratings of their titles.
@@ -336,18 +369,42 @@ impl Home {
         });
     }
 
-    fn continue_row(&self, width: f32, cx: &mut Context<Self>) -> AnyElement {
-        if self.continue_cards.is_empty() {
-            return div().into_any_element();
-        }
-        let step = CARD_WIDTH + GAP;
-        let shown = shown(
-            &self.continue_scroll,
-            step,
-            width,
-            self.continue_cards.len(),
-        );
+    fn continue_rows(&self, width: f32, cx: &mut Context<Self>) -> [Option<AnyElement>; 2] {
+        let count = self.continue_cards.len();
+        let ready = count - self.upcoming;
+        let all = see_all("see-all-continue")
+            .on_press(cx.listener(|_, _, _, cx| cx.emit(BrowseTarget::ContinueWatching)));
+        let watch = (ready > 0).then(|| {
+            let cards = self.continue_row("continue", &self.continue_scroll, 0..ready, width, cx);
+            section("Continue Watching".into(), Some(all), cards)
+        });
+        let upcoming = (self.upcoming > 0).then(|| {
+            let cards =
+                self.continue_row("upcoming", &self.upcoming_scroll, ready..count, width, cx);
+            section("Upcoming".into(), None, cards)
+        });
+        [watch, upcoming]
+    }
+
+    /// The `range` of the cards to go on with.
+    fn continue_row(
+        &self,
+        id: &'static str,
+        scroll: &ScrollHandle,
+        range: Range<usize>,
+        width: f32,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let posters = preferences::continue_posters();
+        let card_width = if posters {
+            poster_width(width)
+        } else {
+            CARD_WIDTH
+        };
+        let step = card_width + GAP;
+        let shown = shown(scroll, step, width, range.len());
         let cards = shown.clone().map(|index| {
+            let index = range.start + index;
             let card = &self.continue_cards[index];
             let open = card.open.clone();
             let ahead = open.clone();
@@ -358,30 +415,33 @@ impl Home {
                     continuing::open_menu(card, posters, library, event.position(), window, cx);
                 }
             });
-            let dots = menu_button(("continue-menu", index), "continue-card", menu)
-                .absolute()
-                .right(px(8.))
-                .bottom(px(12.));
-            continuing::card_view(index, card, cx)
-                .mr(px(GAP))
-                .group("continue-card")
-                .on_hover(cx.listener(move |this, hovered, window, cx| {
-                    this.posters.update(cx, |posters, cx| {
-                        posters.hover(&ahead, *hovered, window, cx);
-                    });
-                }))
-                .on_press(cx.listener(move |this, _, _, cx| {
-                    this.posters.update(cx, |_, cx| cx.emit(open.clone()));
-                }))
-                .child(dots)
+            let hover = cx.listener(move |this, hovered: &bool, window, cx| {
+                this.posters.update(cx, |posters, cx| {
+                    posters.hover(&ahead, *hovered, window, cx);
+                });
+            });
+            let press = cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.posters.update(cx, |_, cx| cx.emit(open.clone()));
+            });
+            let card = if posters {
+                let dots = menu_button(("continue-menu", index), "poster", menu);
+                continuing::poster_view(index, card, card_width, dots)
+                    .on_press_picture(card_width * 1.5, press)
+            } else {
+                let dots = menu_button(("continue-menu", index), "continue-card", menu)
+                    .absolute()
+                    .right(px(8.))
+                    .bottom(px(12.));
+                continuing::card_view(index, card, cx)
+                    .group("continue-card")
+                    .on_press(press)
+                    .child(dots)
+            };
+            card.mr(px(GAP)).on_hover(hover)
         });
         let cards: Vec<_> = cards.collect();
-        let count = self.continue_cards.len();
-        focus::scrolls_sideways(&self.continue_scroll, cx);
-        let cards = strip("continue", &self.continue_scroll, step, shown, count, cards);
-        let all = see_all("see-all-continue")
-            .on_press(cx.listener(|_, _, _, cx| cx.emit(BrowseTarget::ContinueWatching)));
-        section("Continue Watching".into(), Some(all), cards)
+        focus::scrolls_sideways(scroll, cx);
+        strip(id, scroll, step, shown, range.len(), cards)
     }
 
     /// The titles of a row that the profile may see.
@@ -423,7 +483,7 @@ impl Home {
     fn poster_row(&self, index: usize, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let row = &self.rows[index];
         let columns = poster_columns(width);
-        let poster_width = (width - GAP * (columns - 1) as f32) / columns as f32;
+        let poster_width = poster_width(width);
         let poster_height = poster_width * 1.5;
         let allowed = row.items.as_ref().map(|items| self.shown_items(items, cx));
         let Some(items) = allowed
@@ -431,7 +491,7 @@ impl Home {
             .map(|allowed| allowed.items)
         else {
             // Holds the row's place while its catalog loads.
-            let title = if self.measured.0 { 28. } else { 0. };
+            let title = if self.measured.poster_titles { 28. } else { 0. };
             let placeholder = div().h(px(poster_height + title));
             return section(row.title.clone(), None, placeholder);
         };
@@ -470,7 +530,7 @@ impl Render for Home {
         if !self.library.read(cx).answered() {
             return div().size_full();
         }
-        let measured = (preferences::poster_titles(), preferences::home_hero());
+        let measured = Measured::now();
         if std::mem::replace(&mut self.measured, measured) != measured {
             self.list.remeasure();
         }
@@ -483,7 +543,7 @@ impl Render for Home {
                 move |this, index: usize, window, cx| match index.checked_sub(1) {
                     None => div()
                         .children(this.hero(width + PADDING * 2., window, cx))
-                        .child(this.continue_row(width, cx))
+                        .children(this.continue_rows(width, cx).into_iter().flatten())
                         .into_any_element(),
                     Some(row) => this.poster_row(row, width, cx),
                 },
@@ -655,6 +715,12 @@ fn section(
         .into_any_element()
 }
 
+/// A poster in a row that is `width` wide.
+fn poster_width(width: f32) -> f32 {
+    let columns = poster_columns(width);
+    (width - GAP * (columns - 1) as f32) / columns as f32
+}
+
 fn see_all(id: impl Into<ElementId>) -> Stateful<Div> {
     div()
         .id(id)
@@ -696,7 +762,7 @@ fn strip(
     shown: Range<usize>,
     count: usize,
     cards: Vec<Stateful<Div>>,
-) -> impl IntoElement {
+) -> Stateful<Div> {
     let space = |count: usize| div().flex_none().w(px(count as f32 * step));
     div()
         .id(id)

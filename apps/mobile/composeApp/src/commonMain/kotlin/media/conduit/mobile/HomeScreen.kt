@@ -117,6 +117,11 @@ internal fun HomeScreen(
     }
 
     val continueWatching = rememberVisibleContinueWatching(sync.snapshot, metadataCache, active, sync.offline, cache)
+    val display = LocalContinueWatchingDisplay.current
+    val (ready, upcoming) = remember(continueWatching, display.upcomingRow) {
+        val entries = continueWatching.orEmpty()
+        if (display.upcomingRow) splitUpcoming(entries) else entries to emptyList()
+    }
     val catalogs = remember(result) { result?.catalogs.orEmpty().filter { it.items.isNotEmpty() } }
     val allowed = rememberAllowedRows(catalogs, CHECKED_PER_HOME_ROW)
     val visibleCatalogs = allowed.items
@@ -128,9 +133,34 @@ internal fun HomeScreen(
     val heroPull = rememberHeroPull(listState)
     KeepHomeAtTop(
         listState,
-        rowKeys = listOf(hero.isNotEmpty(), sync.offline, sync.issue != null, continueWatching.isNullOrEmpty(), loading, catalogError) + visibleCatalogs.map { it.key },
+        rowKeys = listOf(hero.isNotEmpty(), sync.offline, sync.issue != null, ready.isEmpty(), upcoming.isEmpty(), loading, catalogError) + visibleCatalogs.map { it.key },
     )
-    val continueRowState = rememberHomeRowState(continueWatching.orEmpty().map { progressTitleUiKey(it.progress) })
+    val continueRowState = rememberHomeRowState(ready.map { progressTitleUiKey(it.progress) })
+    val upcomingRowState = rememberHomeRowState(upcoming.map { progressTitleUiKey(it.progress) })
+    val continueRow: @Composable (List<ContinueWatchingEntry>, LazyListState) -> Unit = { entries, state ->
+        LazyRow(state = state, contentPadding = PaddingValues(horizontal = PageGutter), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(entries, key = { progressTitleUiKey(it.progress) }) { entry ->
+                LaunchedEffect(entry.item.type, entry.item.id, sync.offline) {
+                    metadataCache.load(entry.item, includeMovies = true)
+                }
+                ContinueWatchingCard(
+                    entry = entry,
+                    onClick = { onSelectContinueWatching(entry.item, entry.targetVideoId) },
+                    onActions = {
+                        actionTarget = MediaActionTarget(
+                            entry.item,
+                            MediaActionContext.Continue,
+                            entry.progress,
+                            entry.presentation.video,
+                            canPlay = entry.targetVideoId != null,
+                        )
+                    },
+                    // A step larger than the poster shelves so the row leads Home, with the next card peeking.
+                    modifier = Modifier.width(if (display.posters) 112.dp else 256.dp),
+                )
+            }
+        }
+    }
     LazyColumn(
         state = listState,
         modifier = modifier.fillMaxSize().then(if (hero.isNotEmpty()) Modifier.nestedScroll(heroPull.connection) else Modifier),
@@ -154,32 +184,14 @@ internal fun HomeScreen(
         } else if (sync.issue != null) {
             item(key = "sync") { SyncStatusRow(sync, onRetrySync) }
         }
-        if (!continueWatching.isNullOrEmpty()) {
+        if (ready.isNotEmpty()) {
             item(key = "continue") {
-                Shelf("Continue Watching", onOpenContinueWatching) {
-                    LazyRow(state = continueRowState, contentPadding = PaddingValues(horizontal = PageGutter), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(continueWatching, key = { progressTitleUiKey(it.progress) }) { entry ->
-                            LaunchedEffect(entry.item.type, entry.item.id, sync.offline) {
-                                metadataCache.load(entry.item, includeMovies = true)
-                            }
-                            ContinueWatchingCard(
-                                entry = entry,
-                                onClick = { onSelectContinueWatching(entry.item, entry.targetVideoId) },
-                                onActions = {
-                                    actionTarget = MediaActionTarget(
-                                        entry.item,
-                                        MediaActionContext.Continue,
-                                        entry.progress,
-                                        entry.presentation.video,
-                                        canPlay = entry.targetVideoId != null,
-                                    )
-                                },
-                                // A step larger than the poster shelves so the row leads Home, with the next card peeking.
-                                modifier = Modifier.width(256.dp),
-                            )
-                        }
-                    }
-                }
+                Shelf("Continue Watching", onOpenContinueWatching) { continueRow(ready, continueRowState) }
+            }
+        }
+        if (upcoming.isNotEmpty()) {
+            item(key = "upcoming") {
+                Shelf("Upcoming") { continueRow(upcoming, upcomingRowState) }
             }
         }
         if (visibleCatalogs.isEmpty() && (loading || allowed.checking)) {

@@ -27,7 +27,6 @@ import { readLastProfileId, rememberLastProfileId } from "./lib/profile-preferen
 import {
   posterCaptionButtonClass,
   posterCaptionClass,
-  posterColumnsForWidth,
   posterCoverClass,
   posterTitleClass,
 } from "./lib/poster-layout"
@@ -53,6 +52,7 @@ import { PosterWatchStatus, PosterWatchStatusProvider } from "./components/poste
 import { ContinueWatching, ContinueWatchingView, NO_PROGRESS, progressTitle, useProgressList } from "./components/progress-view"
 import { RatingGate, RatingLimitNotice } from "./components/rating-limit"
 import { applyPreferences, readPreferences } from "./lib/preferences"
+import { useShelfColumns } from "./lib/use-shelf-columns"
 import { isDesktop } from "./lib/desktop"
 import {
   beginDesktopAuthCallback,
@@ -1779,29 +1779,6 @@ function MediaHome({
       )}
     </main>
   )
-}
-
-function useShelfColumns() {
-  const ref = useRef<HTMLDivElement>(null)
-  const [columns, setColumns] = useState(6)
-  // Before paint: a row that scrolls back in at the wrong height pushes the page down, so Home
-  // cannot be scrolled up.
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const update = () => {
-      setColumns(posterColumnsForWidth(el.clientWidth))
-    }
-    update()
-    const ro = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(update)
-    if (el) ro?.observe(el)
-    window.addEventListener("resize", update)
-    return () => {
-      ro?.disconnect()
-      window.removeEventListener("resize", update)
-    }
-  }, [])
-  return { ref, columns }
 }
 
 function CatalogShelf({

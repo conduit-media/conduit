@@ -53,6 +53,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import media.conduit.mobile.ContinueWatchingCard
 import media.conduit.mobile.ContinueWatchingEntry
+import media.conduit.mobile.LocalContinueWatchingDisplay
 import media.conduit.mobile.CHECKED_PER_HOME_ROW
 import media.conduit.mobile.KeepHomeAtTop
 import media.conduit.mobile.rated
@@ -75,6 +76,7 @@ import media.conduit.mobile.latestProgress
 import media.conduit.mobile.progressTitleUiKey
 import media.conduit.mobile.rememberPosterWatches
 import media.conduit.mobile.rememberVisibleContinueWatching
+import media.conduit.mobile.splitUpcoming
 import media.conduit.mobile.rememberWatchMetadataCache
 
 /** What the hero area above the rows describes: always the focused tile. */
@@ -127,6 +129,10 @@ internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean,
     val loadedContinueWatching =
         rememberVisibleContinueWatching(sync.snapshot, metadataCache, active, sync.offline, cache)
     val continueWatching = loadedContinueWatching.orEmpty()
+    val splitsUpcoming = LocalContinueWatchingDisplay.current.upcomingRow
+    val (readyToWatch, upcoming) = remember(continueWatching, splitsUpcoming) {
+        if (splitsUpcoming) splitUpcoming(continueWatching) else continueWatching to emptyList()
+    }
     val loadedCatalogs = remember(result) { result?.catalogs.orEmpty().filter { it.items.isNotEmpty() } }
     val allowed = rememberAllowedRows(loadedCatalogs, CHECKED_PER_HOME_ROW)
     val catalogs = allowed.items
@@ -139,10 +145,14 @@ internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean,
     }
     KeepHomeAtTop(
         listState,
-        rowKeys = listOf(continueWatching.isEmpty(), sync.offline, sync.issue != null, catalogError) + catalogs.map { it.key },
+        rowKeys = listOf(readyToWatch.isEmpty(), upcoming.isEmpty(), sync.offline, sync.issue != null, catalogError) + catalogs.map { it.key },
     )
     val continueRowState =
-        rememberTvRowState(continueWatching.map { "continue:${progressTitleUiKey(it.progress)}" }, memory, focused, firstTile)
+        rememberTvRowState(readyToWatch.map { "continue:${progressTitleUiKey(it.progress)}" }, memory, focused, firstTile)
+    val ownFirstUpcoming = remember { FocusRequester() }
+    val firstUpcoming = if (readyToWatch.isEmpty()) firstTile else ownFirstUpcoming
+    val upcomingRowState =
+        rememberTvRowState(upcoming.map { "continue:${progressTitleUiKey(it.progress)}" }, memory, focused, firstUpcoming)
     var lookedUp by remember { mutableStateOf<String?>(null) }
     // Enrich the hero after focus settles so fast scrolling does not fan out requests.
     LaunchedEffect(hero?.item?.id) {
@@ -169,18 +179,21 @@ internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean,
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 var rowIndex = 0
-                if (continueWatching.isNotEmpty()) {
-                    val index = rowIndex++
-                    item(key = "continue") {
-                        TvRow("Continue Watching", tileSpec, continueRowState) {
-                            items(continueWatching, key = { progressTitleUiKey(it.progress) }) { entry ->
+                fun continueRow(
+                    key: String, title: String, entries: List<ContinueWatchingEntry>, state: LazyListState, first: FocusRequester,
+                ) {
+                    if (entries.isEmpty()) return
+                    rowIndex++
+                    item(key = key) {
+                        TvRow(title, tileSpec, state) {
+                            items(entries, key = { progressTitleUiKey(it.progress) }) { entry ->
                                 TvContinueCard(
                                     entry = entry,
                                     model = model,
                                     metadataCache = metadataCache,
                                     onActions = { actionTarget = it },
                                     modifier = Modifier
-                                        .then(if (index == 0 && entry === continueWatching.first()) Modifier.focusRequester(firstTile) else Modifier)
+                                        .then(if (entry === entries.first()) Modifier.focusRequester(first) else Modifier)
                                         .tvRememberFocus(memory, "continue:${progressTitleUiKey(entry.progress)}"),
                                     onFocused = { focusedItem = it },
                                 )
@@ -188,6 +201,8 @@ internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean,
                         }
                     }
                 }
+                continueRow("continue", "Continue Watching", readyToWatch, continueRowState, firstTile)
+                continueRow("upcoming", "Upcoming", upcoming, upcomingRowState, firstUpcoming)
                 if (sync.offline) {
                     rowIndex++
                     item(key = "offline") { Text("Offline. Showing saved activity.", color = TvColors.Warning, style = MaterialTheme.typography.bodyMedium) }
@@ -284,6 +299,7 @@ private fun TvContinueCard(
     val video = entry.presentation.video
     val season = video?.season ?: entry.progress.season
     val episode = video?.episode ?: entry.progress.episode
+    val posters = LocalContinueWatchingDisplay.current.posters
     val openActions = {
         onActions(MediaActionTarget(item, MediaActionContext.Continue, entry.progress, video, canPlay = entry.targetVideoId != null))
     }
@@ -291,7 +307,7 @@ private fun TvContinueCard(
         entry = entry,
         onClick = { model.onResume(item, entry.targetVideoId) },
         onActions = openActions,
-        modifier = modifier.width(168.dp).tvMenuKey(openActions).focusRing(RoundedCornerShape(12.dp), width = 3.dp) {
+        modifier = modifier.width(if (posters) 104.dp else 168.dp).tvMenuKey(openActions).focusRing(RoundedCornerShape(if (posters) 8.dp else 12.dp), width = 3.dp) {
             onFocused(
                 TvHeroItem(
                     item,

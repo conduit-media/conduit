@@ -49,6 +49,12 @@ export interface DevicePreferences {
   homeHero: boolean
   /** A trailer from YouTube when the pointer rests on a poster. */
   posterTrailers: boolean
+  /** Posters instead of wide pictures in Continue Watching on Home. */
+  continuePosters: boolean
+  /** Episodes that are not out yet get a row of their own on Home. */
+  upcomingRow: boolean
+  /** Hides what happens in an episode until it is started. Only in Continue Watching. */
+  blurEpisodes: boolean
   subtitleOutline: boolean
   rememberLastProfile: boolean
   debugLogging: boolean
@@ -81,6 +87,9 @@ export const defaultPreferences: DevicePreferences = {
   posterRatings: false,
   homeHero: false,
   posterTrailers: false,
+  continuePosters: false,
+  upcomingRow: false,
+  blurEpisodes: false,
   subtitleOutline: true,
   rememberLastProfile: true,
   debugLogging: false,

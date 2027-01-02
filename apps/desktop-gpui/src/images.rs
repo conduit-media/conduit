@@ -28,6 +28,9 @@ const MEMORY_LIMIT: usize = 96 << 20;
 /// to. Browsers use the same distance for lazy images.
 const LOAD_AHEAD: f32 = 1250.;
 
+/// A blurred picture is this many times as wide as its blur, as in the web app.
+const BLUR: f32 = 12.;
+
 /// How long a picture's size must hold before it loads again at that size.
 const RESIZE_PAUSE: Duration = Duration::from_millis(150);
 
@@ -76,6 +79,8 @@ struct Key {
 enum Fit {
     /// Fills the space, and is cropped.
     Cover,
+    /// The same, too blurred to make out.
+    Blurred,
     /// Is seen whole.
     Contain,
     /// The same at the bottom left, and white if it is too dark to read.
@@ -104,6 +109,14 @@ pub fn artwork(url: impl Into<SharedString>, size: (f32, f32)) -> Artwork {
         size,
         fit: Fit::Cover,
         style: StyleRefinement::default(),
+    }
+}
+
+/// An image that only shows its colors, so that it spoils nothing.
+pub fn blurred(url: impl Into<SharedString>, size: (f32, f32)) -> Artwork {
+    Artwork {
+        fit: Fit::Blurred,
+        ..artwork(url, size)
     }
 }
 
@@ -302,7 +315,7 @@ fn paint(
     style.paint(bounds, window, cx, |window, _| {
         let corners = style.corner_radii.to_pixels(window.rem_size());
         let picture = match fit {
-            Fit::Cover => ObjectFit::Cover.get_bounds(bounds, image.size(0)),
+            Fit::Cover | Fit::Blurred => ObjectFit::Cover.get_bounds(bounds, image.size(0)),
             Fit::Contain => ObjectFit::Contain.get_bounds(bounds, image.size(0)),
             Fit::Title => {
                 let mut picture = ObjectFit::Contain.get_bounds(bounds, image.size(0));
@@ -432,7 +445,7 @@ fn decode(bytes: &[u8], (width, height): (u32, u32), fit: Fit) -> Result<RgbaIma
     let image = image::load_from_memory(bytes)?;
     let (mut width, mut height) = (width.max(1), height.max(1));
     let mut options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Bilinear));
-    if fit == Fit::Cover {
+    if matches!(fit, Fit::Cover | Fit::Blurred) {
         options = options.fit_into_destination(None);
     } else {
         let (w, h) = (image.width() as f32, image.height() as f32);
@@ -443,6 +456,9 @@ fn decode(bytes: &[u8], (width, height): (u32, u32), fit: Fit) -> Result<RgbaIma
     let mut resized = DynamicImage::new(width, height, image.color());
     Resizer::new().resize(&image, &mut resized, &options)?;
     let mut image = resized.into_rgba8();
+    if fit == Fit::Blurred {
+        image = image::imageops::fast_blur(&image, width as f32 / BLUR);
+    }
     if fit == Fit::Title && is_dark(&image) {
         for pixel in image.as_chunks_mut::<4>().0 {
             pixel[..3].fill(255);
@@ -474,6 +490,25 @@ fn is_dark(image: &RgbaImage) -> bool {
 mod tests {
     use super::*;
     use image::Rgba;
+
+    #[test]
+    fn blurred_pictures_fill_their_space_without_detail() {
+        // Black and white stripes.
+        let picture = RgbaImage::from_fn(120, 60, |x, _| {
+            let shade = if x / 5 % 2 == 0 { 0 } else { 255 };
+            Rgba([shade, shade, shade, 255])
+        });
+        let mut png = std::io::Cursor::new(Vec::new());
+        picture.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let contrast = |fit| {
+            let image = decode(png.get_ref(), (160, 90), fit).unwrap();
+            assert_eq!(image.dimensions(), (160, 90));
+            let middle = (40..120).map(|x| image.get_pixel(x, 45).0[0]);
+            middle.clone().max().unwrap() - middle.min().unwrap()
+        };
+        assert!(contrast(Fit::Cover) > 200);
+        assert!(contrast(Fit::Blurred) < 20);
+    }
 
     #[test]
     fn dark_logos_turn_white_and_keep_their_shape() {

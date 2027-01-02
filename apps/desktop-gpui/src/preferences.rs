@@ -87,6 +87,13 @@ pub struct Preferences {
     pub poster_ratings: bool,
     /// One large title at the top of Home.
     pub home_hero: bool,
+    /// Posters instead of wide pictures in Continue Watching on Home.
+    pub continue_posters: bool,
+    /// Episodes that are not out yet get a row of their own on Home.
+    pub upcoming_row: bool,
+    /// Hides what happens in an episode until it is started. Only in Continue
+    /// Watching.
+    pub blur_episodes: bool,
     /// The size of everything, in percent. Not in the web app: browsers have it.
     pub zoom: u32,
     /// Whose sources a title's page lists. `None` lists everyone's.
@@ -122,6 +129,9 @@ impl Default for Preferences {
             poster_titles: true,
             poster_ratings: false,
             home_hero: false,
+            continue_posters: false,
+            upcoming_row: false,
+            blur_episodes: false,
             zoom: 100,
             last_stream_addon_id: None,
         }
@@ -204,6 +214,18 @@ pub fn poster_ratings() -> bool {
 
 pub fn home_hero() -> bool {
     CURRENT.read().home_hero
+}
+
+pub fn continue_posters() -> bool {
+    CURRENT.read().continue_posters
+}
+
+pub fn upcoming_row() -> bool {
+    CURRENT.read().upcoming_row
+}
+
+pub fn blur_episodes() -> bool {
+    CURRENT.read().blur_episodes
 }
 
 pub fn update(change: impl FnOnce(&mut Preferences)) {
