@@ -54,6 +54,7 @@ pub struct AddonSubtitle {
     /// The language and label, with a number when there are several: "English · SDH 2".
     pub name: String,
     pub provider: usize,
+    pub image: bool,
 }
 
 /// What belongs to the menus while a video plays.
@@ -170,24 +171,43 @@ impl PlayerView {
 
     /// Sorted by name, with the unknown language last. Those already listed stay first.
     fn subtitle_groups(&self) -> Vec<Group> {
-        let tracks = self.snapshot.tracks.iter();
+        let shown = self.shown_subtitle();
+        let tracks = self.listed_tracks(TrackKind::Sub).iter();
         let tracks = tracks.filter(|track| track.kind == TrackKind::Sub);
         // Loaded add-on subtitles keep their place among the add-ons.
         let (loaded, embedded): (Vec<_>, Vec<_>) = tracks.partition(|track| track.external);
         let embedded = embedded.into_iter().map(|track| {
+            let choice = Choice::Track(Some(track.id));
             let variant = Variant {
-                choice: Choice::Track(Some(track.id)),
+                selected: choice == shown,
+                choice,
                 name: embedded_name(track.title.as_deref(), track.lang.as_deref()),
                 detail: track_detail(track),
-                selected: track.selected,
             };
-            (track.lang.as_deref().or(track.title.as_deref()), variant)
+            let lang = track.lang.as_deref().or(track.title.as_deref());
+            (lang, variant, track.is_image())
         });
         let addons = self.addon_subtitles.iter().map(|subtitle| {
+            let choice = Choice::Addon(subtitle.url.clone());
+            if subtitle.image {
+                let checking = self.checking.as_ref();
+                let loading = checking.is_some_and(|(url, _)| *url == subtitle.url);
+                let variant = Variant {
+                    selected: choice == shown,
+                    choice,
+                    name: subtitle.name.clone(),
+                    detail: if loading {
+                        "Loading…".into()
+                    } else {
+                        format!("{} · Converts the video", subtitle.lang)
+                    },
+                };
+                return (Some(subtitle.lang.as_str()), variant, true);
+            }
             let track = loaded
                 .iter()
                 .find(|track| track.external_filename.as_ref() == Some(&subtitle.url));
-            let selected = track.is_some_and(|track| track.selected);
+            let selected = choice == shown;
             let detail = match (&self.picked_subtitle, track) {
                 (Some((request, url)), _) if *url == subtitle.url && !selected => {
                     if self.snapshot.failed_subtitle == Some(*request) {
@@ -200,38 +220,17 @@ impl PlayerView {
                 _ => format!("{} · External", subtitle.lang),
             };
             let variant = Variant {
-                choice: Choice::Addon(subtitle.url.clone()),
+                choice,
                 name: format!("{} · External", subtitle.name),
                 detail,
                 selected,
             };
-            (Some(subtitle.lang.as_str()), variant)
+            (Some(subtitle.lang.as_str()), variant, false)
         });
-        let mut groups: Vec<Group> = Vec::new();
-        for (lang, variant) in embedded.chain(addons) {
-            let code = language::track_language_code(lang, lang).unwrap_or_else(|| UNKNOWN.into());
-            match groups.iter_mut().find(|group| group.code == code) {
-                Some(group) => group.variants.push(variant),
-                None => groups.push(Group {
-                    label: language_name(lang, lang).unwrap_or_else(|| "Unknown language".into()),
-                    code,
-                    variants: vec![variant],
-                }),
-            }
-        }
-        let listed = &self.menus.listed;
-        groups.sort_by_key(|group| {
-            let place = listed.iter().position(|code| *code == group.code);
-            (
-                place.unwrap_or(listed.len()),
-                group.code == UNKNOWN,
-                group.label.clone(),
-            )
-        });
-        groups
+        by_language(embedded.chain(addons), &self.menus.listed)
     }
 
-    /// Lists a language's subtitles and picks one. Embedded ones go first.
+    /// Lists a language's subtitles and picks one. Embedded ones go first, and images last.
     fn choose_language(&mut self, code: &str, cx: &mut Context<Self>) {
         self.menus.language = Some(code.to_owned());
         self.menus.variants_scroll = ScrollHandle::new();
@@ -976,6 +975,37 @@ fn track_detail(track: &Track) -> String {
     parts.into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
+/// One group for each language, from its name, the row and whether it is made of images. Those
+/// `listed` stay first, and images go last in each.
+fn by_language<'a>(
+    variants: impl Iterator<Item = (Option<&'a str>, Variant, bool)>,
+    listed: &[String],
+) -> Vec<Group> {
+    let mut variants: Vec<_> = variants.collect();
+    variants.sort_by_key(|(_, _, image)| *image);
+    let mut groups: Vec<Group> = Vec::new();
+    for (lang, variant, _) in variants {
+        let code = language::track_language_code(lang, lang).unwrap_or_else(|| UNKNOWN.into());
+        match groups.iter_mut().find(|group| group.code == code) {
+            Some(group) => group.variants.push(variant),
+            None => groups.push(Group {
+                label: language_name(lang, lang).unwrap_or_else(|| "Unknown language".into()),
+                code,
+                variants: vec![variant],
+            }),
+        }
+    }
+    groups.sort_by_key(|group| {
+        let place = listed.iter().position(|code| *code == group.code);
+        (
+            place.unwrap_or(listed.len()),
+            group.code == UNKNOWN,
+            group.label.clone(),
+        )
+    });
+    groups
+}
+
 /// Sorts by language and numbers the ones that share a language.
 pub fn name_subtitles(subtitles: Vec<Subtitle>) -> Vec<AddonSubtitle> {
     let mut named: Vec<_> = subtitles
@@ -999,10 +1029,15 @@ pub fn name_subtitles(subtitles: Vec<Subtitle>) -> Vec<AddonSubtitle> {
                 lang,
                 label,
                 provider,
+                image,
             } = subtitle;
             let name = match label.filter(|label| !label.trim().is_empty()) {
                 Some(label) => format!("{language} · {label}"),
                 None => language,
+            };
+            let name = match image {
+                true => format!("{name} · Image"),
+                false => name,
             };
             let count = seen.entry(name.clone()).or_insert(0);
             *count += 1;
@@ -1015,6 +1050,7 @@ pub fn name_subtitles(subtitles: Vec<Subtitle>) -> Vec<AddonSubtitle> {
                 lang,
                 name,
                 provider,
+                image,
             }
         })
         .collect()
@@ -1051,6 +1087,7 @@ mod tests {
             lang: lang.into(),
             label: label.map(Into::into),
             provider: 0,
+            image: false,
         });
         let names: Vec<_> = name_subtitles(subtitles.into())
             .into_iter()
@@ -1066,6 +1103,28 @@ mod tests {
                 "Unknown language"
             ]
         );
+    }
+
+    #[test]
+    fn images_come_after_all_text_in_their_language() {
+        let variants = [
+            ("eng", "pgs", true),
+            ("fra", "vobsub", true),
+            ("eng", "late", false),
+        ];
+        let variants = variants.map(|(lang, name, image)| {
+            let variant = Variant {
+                choice: Choice::Track(None),
+                name: name.into(),
+                detail: String::new(),
+                selected: false,
+            };
+            (Some(lang), variant, image)
+        });
+        let groups = by_language(variants.into_iter(), &[]);
+        let names = groups.iter().flat_map(|group| &group.variants);
+        let names: Vec<_> = names.map(|variant| variant.name.as_str()).collect();
+        assert_eq!(names, ["late", "pgs", "vobsub"]);
     }
 
     #[test]
