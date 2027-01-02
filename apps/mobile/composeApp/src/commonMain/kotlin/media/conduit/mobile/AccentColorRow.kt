@@ -27,8 +27,8 @@ import media.conduit.mobile.foundation.AccentColor
 
 @Composable
 internal fun AccentColorRow(selected: AccentColor, onSelect: (AccentColor) -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("Accent color", style = SettingsTitleStyle, modifier = Modifier.weight(1f))
+    Row(Modifier.searchTarget(Setting.AccentColor).fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(Setting.AccentColor.title, style = SettingsTitleStyle, modifier = Modifier.weight(1f))
         // Each target is wider than its circle, so shift the last circle to the edge the other rows end on.
         Row(Modifier.offset(x = 8.dp).selectableGroup()) {
             AccentColor.entries.forEach { accent ->

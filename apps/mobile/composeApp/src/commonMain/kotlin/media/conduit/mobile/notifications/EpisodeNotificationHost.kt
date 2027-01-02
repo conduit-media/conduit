@@ -16,9 +16,10 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import media.conduit.mobile.LocalTvPresentation
-import media.conduit.mobile.SettingsAction
+import media.conduit.mobile.Setting
 import media.conduit.mobile.SettingsGroup
 import media.conduit.mobile.SettingsToggle
+import media.conduit.mobile.UnlistedAction
 import media.conduit.mobile.account.AccountStatus
 import media.conduit.mobile.account.ConduitApi
 import media.conduit.mobile.account.LibraryItemSummary
@@ -133,7 +134,7 @@ internal fun EpisodeNotificationSettings(preferences: DevicePreferences, update:
     LaunchedEffect(access.allowed) { if (access.allowed == true) notifications.refresh() }
     SettingsGroup("Notifications") {
         SettingsToggle(
-            "New episodes",
+            Setting.NewEpisodes,
             "Tells you when a show in your library has a new episode",
             preferences.episodeNotifications,
         ) { on ->
@@ -141,7 +142,7 @@ internal fun EpisodeNotificationSettings(preferences: DevicePreferences, update:
             if (on) scope.launch { access.ask() }
         }
         if (preferences.episodeNotifications && access.allowed == false) {
-            SettingsAction("Notifications are blocked", "Allow them for conduit in system settings", onClick = access::openSystemSettings)
+            UnlistedAction("Notifications are blocked", "Allow them for conduit in system settings", onClick = access::openSystemSettings)
         }
     }
 }

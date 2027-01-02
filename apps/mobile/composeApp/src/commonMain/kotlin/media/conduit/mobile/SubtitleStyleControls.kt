@@ -75,6 +75,7 @@ fun SubtitleStyleControls(
         SubtitleStylePreview(style)
         SubtitleStepper(
             label = "Size",
+            modifier = Modifier.searchTarget(Setting.SubtitleSize),
             value = "${style.sizePercent}%",
             contentColor = contentColor,
             canDecrease = style.sizePercent > SubtitleStyle.SizeRange.first,
@@ -86,6 +87,7 @@ fun SubtitleStyleControls(
         )
         SubtitleStepper(
             label = "Position",
+            modifier = Modifier.searchTarget(Setting.SubtitlePosition),
             value = if (style.offsetPercent == 0) "Bottom" else "+${style.offsetPercent}%",
             contentColor = contentColor,
             canDecrease = style.offsetPercent > SubtitleStyle.OffsetRange.first,
@@ -112,7 +114,7 @@ fun SubtitleStyleControls(
             }
             SubtitleSyncActions(onSyncByEar, onAutoSync, onDelayChange, contentColor)
         }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.searchTarget(Setting.SubtitleOutline).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Outline", color = contentColor, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
             Switch(style.outline, { onChange(style.copy(outline = it)) }, modifier = Modifier.focusRing(RoundedCornerShape(50), Color.White))
         }
@@ -204,9 +206,10 @@ private fun SubtitleStepper(
     canIncrease: Boolean,
     repeatOnHold: Boolean = false,
     startsFocus: Boolean = false,
+    modifier: Modifier = Modifier,
     onStep: (Int) -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, color = contentColor, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
         SubtitleStepButton(-1, "Decrease $label", Icons.Rounded.Remove, canDecrease, repeatOnHold, contentColor, onStep)
         Text(value, color = contentColor, textAlign = TextAlign.Center, modifier = Modifier.width(64.dp))

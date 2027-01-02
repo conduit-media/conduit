@@ -1978,14 +1978,14 @@ private fun DestinationContent(
                     onOpenTitle = { onSelectMedia(CatalogItem(it.mediaId, it.mediaType, it.name, poster = it.poster), it.videoId) },
                     modifier = tabModifier,
                 )
-                AppDestination.Profile -> ProfileSettingsScreen(
+                AppDestination.Profile -> CompositionLocalProvider(LocalSettingsSearch provides remember { SettingsSearch() }) { ProfileSettingsScreen(
                     state, platform, account, activeProfile, profileSync, api, active, dispatch, onSignOut,
                     onProfilesChanged, { if (active) onProfileFlowChanged(it) }, onProfileDataChanged,
                     onProfileMutation, onSelectMedia,
                     preferences, onPreferencesChanged, shareText = shareText,
                     settingsListState = settingsListState,
                     launchRequest = profileLaunchRequest, modifier = tabModifier,
-                )
+                ) }
                 AppDestination.ContinueWatching -> MobileContinueWatchingScreen(
                     snapshot = profileSync.snapshot, api = api, onMutation = onProfileMutation,
                     active = active,

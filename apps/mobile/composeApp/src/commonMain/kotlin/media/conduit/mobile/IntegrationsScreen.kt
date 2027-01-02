@@ -78,6 +78,9 @@ private fun rememberRequestRunner(): RequestRunner {
     return remember { RequestRunner(scope) }
 }
 
+/** Keyed as [MediaServerNames]. */
+internal val MediaServerSettings = linkedMapOf("jellyfin" to Setting.Jellyfin, "plex" to Setting.Plex, "emby" to Setting.Emby, "silo" to Setting.Silo)
+
 /** Connects the profile to Jellyfin, Plex, Emby, and Silo servers. */
 @Composable
 internal fun IntegrationsScreen(
@@ -126,10 +129,10 @@ internal fun IntegrationsScreen(
                         Note(server.status(Clock.System.now()))
                         server.lastError?.let { ErrorNote(it) }
                     }
-                    SettingsToggle("Sync progress", "Keep watched state and positions the same", server.syncProgress, enabled = !runner.busy) { on ->
+                    UnlistedToggle("Sync progress", "Keep watched state and positions the same", server.syncProgress, enabled = !runner.busy) { on ->
                         runner.launch { show(api.configureMediaServer(baseUrl, token, profileId, server.id, syncProgress = on)) }
                     }
-                    SettingsToggle("List before add-ons", "Put its sources and libraries first", server.listedFirst, enabled = !runner.busy) { on ->
+                    UnlistedToggle("List before add-ons", "Put its sources and libraries first", server.listedFirst, enabled = !runner.busy) { on ->
                         runner.launch { show(api.configureMediaServer(baseUrl, token, profileId, server.id, listedFirst = on)) }
                     }
                     DialogButtons(Modifier.padding(vertical = 12.dp)) { button ->
@@ -148,7 +151,7 @@ internal fun IntegrationsScreen(
             }
             (runner.error ?: loadError)?.let { ErrorNote(it) }
             SettingsGroup("Connect a media server") {
-                MediaServerNames.forEach { (kind, name) -> SettingsValueAction(name, "") { adding = kind } }
+                MediaServerSettings.forEach { (kind, setting) -> SettingsValueAction(setting, "") { adding = kind } }
             }
             Note("Browse and play your own libraries. Progress syncs both ways.")
         }

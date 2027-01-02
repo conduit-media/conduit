@@ -23,6 +23,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -59,6 +60,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.draw.drawWithContent
@@ -4114,6 +4116,9 @@ internal fun ProfileSettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     var route by remember { mutableStateOf<ProfileRoute>(ProfileRoute.Settings) }
+    val search = LocalSettingsSearch.current
+    // The page that was opened from the menu or from a search result, which Back leaves for there.
+    var openedRoute by remember { mutableStateOf<ProfileRoute?>(null) }
     // True while watch history was opened from the library header, so Back
     // returns to Library instead of the settings root.
     var historyFromLibrary by remember { mutableStateOf(false) }
@@ -4130,6 +4135,8 @@ internal fun ProfileSettingsScreen(
     val launched = launchRequest != handledRequest
     if (launched) {
         handledRequest = launchRequest
+        openedRoute = null
+        if (route != ProfileRoute.Settings || launchRequest?.target != ProfileLaunchTarget.Settings) search.query = ""
         when (launchRequest?.target) {
             ProfileLaunchTarget.Addons -> route = ProfileRoute.Addons
             ProfileLaunchTarget.Manage -> route = ProfileRoute.Switcher
@@ -4143,6 +4150,15 @@ internal fun ProfileSettingsScreen(
             }
         }
     }
+    fun leave() {
+        // The user went on to a page outside the opened one.
+        if (generateSequence(route) { it.parent() }.none { it == openedRoute }) openedRoute = null
+        route = if (route == openedRoute) ProfileRoute.Settings else route.parent() ?: return
+    }
+    fun enter(next: ProfileRoute) {
+        openedRoute = next
+        route = next
+    }
     LaunchedEffect(route) { onProfileFlowChanged(route != ProfileRoute.Settings) }
     DisposableEffect(Unit) { onDispose { onProfileFlowChanged(false) } }
     val licenseNotices = licenseNotices(platform.name)
@@ -4150,7 +4166,7 @@ internal fun ProfileSettingsScreen(
         interactiveBackRoute = route
         interactiveBackHistoryFromLibrary = historyFromLibrary
         interactiveBackDestination = state.destination
-        if (route == ProfileRoute.History) closeHistory() else route.parent()?.let { route = it }
+        if (route == ProfileRoute.History) closeHistory() else leave()
     }
     fun cancelInteractiveBack() {
         interactiveBackDestination?.let { destination ->
@@ -4182,27 +4198,28 @@ internal fun ProfileSettingsScreen(
     val upcomingTitles = if (route == ProfileRoute.Overview || route == ProfileRoute.Calendar) {
         rememberUpcomingTitleCount(profileSync.snapshot, calendarMetadata, active && route == ProfileRoute.Overview)
     } else null
+    val support = remember(platform, preferences, activeProfile, account.bootstrap) { SettingsSupport(platform, preferences, activeProfile, account.bootstrap) }
     when (val current = route) {
-        ProfileRoute.Overview -> return ProfileOverviewScreen(activeProfile, profileSync.snapshot, upcomingTitles, { route = ProfileRoute.Settings }, { route = ProfileRoute.Switcher }, { activeProfile?.let { route = ProfileRoute.Edit(it) } }, { route = ProfileRoute.Calendar }, modifier)
+        ProfileRoute.Overview -> return ProfileOverviewScreen(activeProfile, profileSync.snapshot, upcomingTitles, ::leave, { route = ProfileRoute.Switcher }, { activeProfile?.let { route = ProfileRoute.Edit(it) } }, { route = ProfileRoute.Calendar }, modifier)
         ProfileRoute.Calendar -> return MobileCalendarScreen(
             profileSync.snapshot, api, active, ::navigateBack, ::cancelInteractiveBack, onSelectMedia,
             preferences.calendarView, { onPreferencesChanged(preferences.copy(calendarView = it)) },
             modifier, calendarMetadata, backLabel = "Back to profile",
         )
-        ProfileRoute.Switcher -> return ProfileSwitcherScreen(account.bootstrap.households.flatMap { it.profiles }, activeProfile, { route = ProfileRoute.Overview }, { route = ProfileRoute.Edit(it) }, { route = ProfileRoute.Create }, { dispatch(AppAction.SelectProfile(it.id)); route = ProfileRoute.Overview }, modifier)
-        ProfileRoute.Create -> return ProfileEditorScreen(null, activeProfile, api, state, account, { route = ProfileRoute.Switcher }, onProfilesChanged, onProfileDataChanged, modifier)
-        is ProfileRoute.Edit -> return ProfileEditorScreen(current.profile, activeProfile, api, state, account, { route = ProfileRoute.Overview }, onProfilesChanged, onProfileDataChanged, modifier)
-        ProfileRoute.Addons -> return AddonManagerScreen(activeProfile, profileSync, api, state, account, { route = ProfileRoute.Settings }, onProfileDataChanged, { onProfilesChanged(null) }, modifier)
+        ProfileRoute.Switcher -> return ProfileSwitcherScreen(account.bootstrap.households.flatMap { it.profiles }, activeProfile, ::leave, { route = ProfileRoute.Edit(it) }, { route = ProfileRoute.Create }, { dispatch(AppAction.SelectProfile(it.id)); enter(ProfileRoute.Overview) }, modifier)
+        ProfileRoute.Create -> return ProfileEditorScreen(null, activeProfile, api, state, account, ::leave, onProfilesChanged, onProfileDataChanged, modifier)
+        is ProfileRoute.Edit -> return ProfileEditorScreen(current.profile, activeProfile, api, state, account, ::leave, onProfilesChanged, onProfileDataChanged, modifier)
+        ProfileRoute.Addons -> return AddonManagerScreen(activeProfile, profileSync, api, state, account, ::leave, onProfileDataChanged, { onProfilesChanged(null) }, modifier)
         ProfileRoute.Data -> return activeProfile?.let { profile ->
             ProfileTransferScreen(profile, requireNotNull(state.endpoint).baseUrl, account.session.token, api,
-                onBack = { route = ProfileRoute.Settings },
+                onBack = ::leave,
                 onImported = { onProfilesChanged(profile.id); onProfileDataChanged() }, modifier = modifier)
         } ?: Unit
         ProfileRoute.History -> return WatchHistoryScreen(profileSync.snapshot, api, closeHistory, onSelectMedia, onProfileMutation, modifier, profileSync, onProfileDataChanged)
-        ProfileRoute.Account -> return AccountSettingsScreen(state, account, api, onSignOut, { route = ProfileRoute.Settings }, modifier)
-        ProfileRoute.Appearance -> return AppearanceSettingsScreen(platform, preferences, onPreferencesChanged, { route = ProfileRoute.Settings }, modifier)
-        ProfileRoute.Content -> return ContentSettingsScreen({ route = ProfileRoute.Settings }, { route = ProfileRoute.Addons }, { route = ProfileRoute.HomeRows }, { route = ProfileRoute.Collections }.takeIf { activeProfile?.collections != null }, preferences, onPreferencesChanged, modifier)
-        ProfileRoute.Collections -> return CollectionsSettingsScreen(activeProfile?.collections.orEmpty(), { route = ProfileRoute.EditCollection(it) }, { route = ProfileRoute.Content }, modifier)
+        ProfileRoute.Account -> return AccountSettingsScreen(state, account, api, onSignOut, ::leave, modifier)
+        ProfileRoute.Appearance -> return AppearanceSettingsScreen(platform, preferences, onPreferencesChanged, ::leave, modifier)
+        ProfileRoute.Content -> return ContentSettingsScreen(::leave, { route = ProfileRoute.Addons }, { route = ProfileRoute.HomeRows }, { route = ProfileRoute.Collections }.takeIf { support.has(Setting.Collections) }, preferences, onPreferencesChanged, modifier)
+        ProfileRoute.Collections -> return CollectionsSettingsScreen(activeProfile?.collections.orEmpty(), { route = ProfileRoute.EditCollection(it) }, ::leave, modifier)
         is ProfileRoute.EditCollection -> return activeProfile?.let { profile ->
             val baseUrl = requireNotNull(state.endpoint).baseUrl
             CollectionEditorScreen(
@@ -4212,17 +4229,17 @@ internal fun ProfileSettingsScreen(
                 onFindTmdbLists = api::findTmdbLists.takeIf { account.bootstrap.tmdbListsEnabled },
                 onSave = { api.saveCollection(baseUrl, account.session.token, profile.id, it); onProfilesChanged(null) },
                 onDelete = { api.deleteCollection(baseUrl, account.session.token, profile.id, current.collection.id); onProfilesChanged(null) },
-                onBack = { route = ProfileRoute.Collections },
+                onBack = ::leave,
                 modifier = modifier,
             )
         } ?: Unit
-        ProfileRoute.HomeRows -> return HomeRowsSettingsScreen(activeProfile, remember(profileSync.snapshot?.addons, activeProfile?.collections) { profileSync.snapshot?.addons.orEmpty().withCollections(activeProfile?.collections) }, api, state, account, { route = ProfileRoute.Content }, onProfilesChanged, modifier)
-        ProfileRoute.Playback -> return PlaybackSettingsScreen(platform, preferences, onPreferencesChanged, { route = ProfileRoute.Settings }, modifier)
-        ProfileRoute.Advanced -> return AdvancedSettingsScreen(platform, preferences, onPreferencesChanged, { route = ProfileRoute.Settings }, { route = ProfileRoute.Diagnostics }, modifier)
-        ProfileRoute.Integrations -> return IntegrationsScreen(activeProfile?.id, requireNotNull(state.endpoint).baseUrl, account.session.token, api, { route = ProfileRoute.Settings }, onProfileDataChanged, modifier)
-        ProfileRoute.Supporters -> return InformationalSettingsScreen("Supporters & contributors", "conduit is open source", listOf("Contributors are acknowledged through the project repository.", "https://github.com/conduit-media/conduit", "A server-funding goal will appear here once a verified funding source is configured."), { route = ProfileRoute.Settings }, modifier)
-        ProfileRoute.Privacy -> return InformationalSettingsScreen("Privacy policy", "Your server, your data", listOf("conduit stores account, profile, library, and viewing data on the server you choose.", "https://github.com/conduit-media/conduit#data-and-privacy-model"), { route = ProfileRoute.Settings }, modifier)
-        ProfileRoute.Licenses -> return InformationalSettingsScreen("Licenses & attribution", "Open-source software", licenseNotices, { route = ProfileRoute.Settings }, modifier, showTmdb = account.bootstrap.tmdbEnabled)
+        ProfileRoute.HomeRows -> return HomeRowsSettingsScreen(activeProfile, remember(profileSync.snapshot?.addons, activeProfile?.collections) { profileSync.snapshot?.addons.orEmpty().withCollections(activeProfile?.collections) }, api, state, account, ::leave, onProfilesChanged, modifier)
+        ProfileRoute.Playback -> return PlaybackSettingsScreen(platform, preferences, onPreferencesChanged, ::leave, modifier)
+        ProfileRoute.Advanced -> return AdvancedSettingsScreen(platform, preferences, onPreferencesChanged, ::leave, { route = ProfileRoute.Diagnostics }, modifier)
+        ProfileRoute.Integrations -> return IntegrationsScreen(activeProfile?.id, requireNotNull(state.endpoint).baseUrl, account.session.token, api, ::leave, onProfileDataChanged, modifier)
+        ProfileRoute.Supporters -> return InformationalSettingsScreen("Supporters & contributors", "conduit is open source", listOf("Contributors are acknowledged through the project repository.", "https://github.com/conduit-media/conduit", "A server-funding goal will appear here once a verified funding source is configured."), ::leave, modifier)
+        ProfileRoute.Privacy -> return InformationalSettingsScreen("Privacy policy", "Your server, your data", listOf("conduit stores account, profile, library, and viewing data on the server you choose.", "https://github.com/conduit-media/conduit#data-and-privacy-model"), ::leave, modifier)
+        ProfileRoute.Licenses -> return InformationalSettingsScreen("Licenses & attribution", "Open-source software", licenseNotices, ::leave, modifier, showTmdb = account.bootstrap.tmdbEnabled)
         ProfileRoute.Diagnostics -> return DebugLogsScreen(
             platform = platform,
             server = state.endpoint?.baseUrl,
@@ -4230,7 +4247,7 @@ internal fun ProfileSettingsScreen(
             addonCount = profileSync.snapshot?.addons?.size ?: 0,
             debugLogging = preferences.debugLogging,
             shareText = shareText,
-            onBack = { route = ProfileRoute.Advanced },
+            onBack = ::leave,
             modifier = modifier,
         )
         ProfileRoute.Settings -> Unit
@@ -4238,53 +4255,59 @@ internal fun ProfileSettingsScreen(
     val sections = remember {
         listOf(
             SettingSection("Account", listOf(
-                SettingEntry("Profile", "Profiles and viewing stats", Icons.Outlined.Person),
-                SettingEntry("Sign-in & security", "Password and recovery codes", Icons.Outlined.Lock),
+                Setting.Profile to Icons.Outlined.Person,
+                Setting.Account to Icons.Outlined.Lock,
             )),
             SettingSection("General", listOf(
-                SettingEntry("Watch history", "Recently watched", Icons.Outlined.History),
-                SettingEntry("Appearance & layout", "Theme and navigation", Icons.Outlined.Tune),
-                SettingEntry("Content & discovery", "Add-ons, home rows, and notifications", Icons.Outlined.Explore),
-                SettingEntry("Playback", "Player and subtitles", Icons.Outlined.Movie),
-                SettingEntry("Profile data", "Import and export", Icons.Outlined.Inventory2),
-                SettingEntry("Integrations", "Jellyfin, Plex, Emby, and Silo", Icons.Outlined.Link),
+                Setting.History to Icons.Outlined.History,
+                Setting.Appearance to Icons.Outlined.Tune,
+                Setting.Content to Icons.Outlined.Explore,
+                Setting.Playback to Icons.Outlined.Movie,
+                Setting.ProfileData to Icons.Outlined.Inventory2,
+                Setting.Integrations to Icons.Outlined.Link,
             )),
             SettingSection("About", listOf(
-                SettingEntry("Supporters & contributors", "Community and open source", Icons.Outlined.FavoriteBorder),
-                SettingEntry("Privacy policy", "Data and privacy details", Icons.Outlined.PrivacyTip),
-                SettingEntry("Licenses & attribution", "Open-source software", Icons.Outlined.Description),
+                Setting.Supporters to Icons.Outlined.FavoriteBorder,
+                Setting.Privacy to Icons.Outlined.PrivacyTip,
+                Setting.Licenses to Icons.Outlined.Description,
             )),
             SettingSection("Advanced", listOf(
-                SettingEntry("Advanced settings", "Server and diagnostics", Icons.Outlined.Build),
+                Setting.Advanced to Icons.Outlined.Build,
             )),
         )
     }
-    var settingsQuery by remember { mutableStateOf("") }
-    val visibleSections = remember(settingsQuery) {
-        val query = settingsQuery.trim()
-        sections.mapNotNull { section ->
-            val entries = section.entries.filter { query.isBlank() || "${section.title} ${it.title} ${it.description}".contains(query, ignoreCase = true) }
-            entries.takeIf { it.isNotEmpty() }?.let { SettingSection(section.title, it) }
-        }
+    val searching = search.query.searchWords().isNotEmpty()
+    val results = remember(search.query, support) {
+        val icons = sections.flatMap { it.entries }.toMap()
+        searchSettings(search.query, support).map { it to icons.getValue(it.withPages.last()) }
     }
-    fun openEntry(title: String) {
-        when (title) {
-            "Profile" -> route = ProfileRoute.Overview
-            "Sign-in & security" -> route = ProfileRoute.Account
-            "Watch history" -> {
-                historyFromLibrary = false
-                route = ProfileRoute.History
-            }
-            "Appearance & layout" -> route = ProfileRoute.Appearance
-            "Content & discovery" -> route = ProfileRoute.Content
-            "Playback" -> route = ProfileRoute.Playback
-            "Profile data" -> route = ProfileRoute.Data
-            "Integrations" -> route = ProfileRoute.Integrations
-            "Supporters & contributors" -> route = ProfileRoute.Supporters
-            "Privacy policy" -> route = ProfileRoute.Privacy
-            "Licenses & attribution" -> route = ProfileRoute.Licenses
-            "Advanced settings" -> route = ProfileRoute.Advanced
-        }
+    fun routeOf(setting: Setting): ProfileRoute? = when (setting) {
+        Setting.Profile -> ProfileRoute.Overview
+        Setting.SwitchProfile -> ProfileRoute.Switcher
+        Setting.AddProfile -> ProfileRoute.Create
+        Setting.EditProfile -> activeProfile?.let { ProfileRoute.Edit(it) }
+        Setting.Account -> ProfileRoute.Account
+        Setting.History -> ProfileRoute.History
+        Setting.Appearance -> ProfileRoute.Appearance
+        Setting.Content -> ProfileRoute.Content
+        Setting.Addons -> ProfileRoute.Addons
+        Setting.Collections -> ProfileRoute.Collections
+        Setting.HomeRows -> ProfileRoute.HomeRows
+        Setting.Playback -> ProfileRoute.Playback
+        Setting.ProfileData -> ProfileRoute.Data
+        Setting.Integrations -> ProfileRoute.Integrations
+        Setting.Supporters -> ProfileRoute.Supporters
+        Setting.Privacy -> ProfileRoute.Privacy
+        Setting.Licenses -> ProfileRoute.Licenses
+        Setting.Advanced -> ProfileRoute.Advanced
+        Setting.DebugLogs -> ProfileRoute.Diagnostics
+        else -> null
+    }
+    /** Opens the page of [setting], and has it point out the row that leads there. */
+    fun open(setting: Setting) {
+        historyFromLibrary = false
+        search.target = setting.withPages.takeWhile { routeOf(it) == null }.lastOrNull()
+        enter(setting.withPages.firstNotNullOf(::routeOf))
     }
     LazyColumn(
         state = settingsListState,
@@ -4295,7 +4318,7 @@ internal fun ProfileSettingsScreen(
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 4.dp)) {
-                ProfileAvatar(activeProfile, 44, Modifier.clip(CircleShape).clickable { route = ProfileRoute.Overview })
+                ProfileAvatar(activeProfile, 44, Modifier.clip(CircleShape).clickable { enter(ProfileRoute.Overview) })
                 Spacer(Modifier.width(14.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(activeProfile?.name ?: "Profile", style = PageTitleStyle.copy(fontSize = 22.sp, lineHeight = 28.sp), fontWeight = FontWeight.SemiBold)
@@ -4305,39 +4328,28 @@ internal fun ProfileSettingsScreen(
         }
         stickyHeader {
             PillSearchField(
-                value = settingsQuery,
-                onValueChange = { settingsQuery = it },
+                value = search.query,
+                onValueChange = {
+                    // New results start at the top, below this field.
+                    if (it != search.query && settingsListState.firstVisibleItemIndex > 1) settingsListState.requestScrollToItem(1)
+                    search.query = it
+                },
                 placeholder = "Search settings",
                 modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(vertical = 8.dp).height(mainTopBarHeight(LocalDensity.current.fontScale)),
             )
         }
         // One grouped surface per section, rows split by hairlines, matching the settings sub-pages.
-        visibleSections.forEach { section ->
+        if (!searching) sections.forEach { section ->
             item(key = "section-${section.title}") {
-                Column(Modifier.padding(top = if (section == visibleSections.first()) 8.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.padding(top = if (section == sections.first()) 8.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(section.title, style = SectionLabelStyle)
-                    Surface(color = SettingsGroupColor, shape = RoundedCornerShape(12.dp)) {
-                        Column {
-                            section.entries.forEachIndexed { index, entry ->
-                                if (index > 0) HorizontalDivider(Modifier.padding(start = 54.dp), color = Color.White.copy(.06f))
-                                Row(
-                                    Modifier.fillMaxWidth().clickable { openEntry(entry.title) }.heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    // Single-line rows, like Infuse; descriptions still feed settings search.
-                                    Icon(entry.icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
-                                    Spacer(Modifier.width(16.dp))
-                                    Text(entry.title, style = SettingsTitleStyle, modifier = Modifier.weight(1f))
-                                    Icon(Icons.Rounded.ChevronRight, null, tint = TertiaryText, modifier = Modifier.size(20.dp).offset(x = 7.dp))
-                                }
-                            }
-                        }
-                    }
+                    SettingsMenu(section.entries, ::open)
                 }
             }
-        }
-        if (visibleSections.isEmpty()) {
-            item { Text("No settings match “$settingsQuery”.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
+        } else if (results.isNotEmpty()) {
+            item(key = "results") { SettingsMenu(results, ::open, Modifier.padding(top = 8.dp)) }
+        } else {
+            item { Text("No settings match “${search.query}”.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
         }
         item {
             Column(Modifier.padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -4348,11 +4360,38 @@ internal fun ProfileSettingsScreen(
     }
 }
 
+/** The pages of a section, or search results, which also say where they are. */
+@Composable
+private fun SettingsMenu(entries: List<Pair<Setting, ImageVector>>, onOpen: (Setting) -> Unit, modifier: Modifier = Modifier) {
+    Surface(modifier, color = SettingsGroupColor, shape = RoundedCornerShape(12.dp)) {
+        Column {
+            entries.forEachIndexed { index, (setting, icon) ->
+                if (index > 0) HorizontalDivider(Modifier.padding(start = 54.dp), color = Color.White.copy(.06f))
+                Row(
+                    Modifier.fillMaxWidth().clickable { onOpen(setting) }.heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // Single-line pages, like Infuse; what is on them is in [Setting].
+                    Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(16.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(setting.title, style = SettingsTitleStyle)
+                        if (setting.page != null) Text(setting.path, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Icon(Icons.Rounded.ChevronRight, null, tint = TertiaryText, modifier = Modifier.size(20.dp).offset(x = 7.dp))
+                }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun SettingsPage(title: String, onBack: () -> Unit, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val scroll = rememberScrollState()
+    val viewport = remember(scroll) { SettingsViewport(scroll) }
     Column(modifier.fillMaxSize()) {
         ProfileHeader(title, onBack)
-        Column(Modifier.weight(1f).verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = PageGutter).navigationBarsPadding().padding(bottom = 112.dp), verticalArrangement = Arrangement.spacedBy(24.dp), content = content)
+        CompositionLocalProvider(LocalSettingsViewport provides viewport) { Column(Modifier.weight(1f).onPlaced { viewport.coordinates = it }.verticalScroll(scroll).padding(horizontal = PageGutter).navigationBarsPadding().padding(bottom = 112.dp), verticalArrangement = Arrangement.spacedBy(24.dp), content = content) }
     }
 }
 
@@ -4431,10 +4470,15 @@ private fun ConduitSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)
 }
 
 @Composable
-internal fun SettingsToggle(title: String, description: String, checked: Boolean, enabled: Boolean = true, onChanged: (Boolean) -> Unit) {
+internal fun SettingsToggle(setting: Setting, description: String, checked: Boolean, enabled: Boolean = true, onChanged: (Boolean) -> Unit) =
+    UnlistedToggle(setting.title, description, checked, enabled, Modifier.searchTarget(setting), onChanged)
+
+/** A [SettingsToggle] that search can't find, for what depends on the server's answer. */
+@Composable
+internal fun UnlistedToggle(title: String, description: String, checked: Boolean, enabled: Boolean = true, modifier: Modifier = Modifier, onChanged: (Boolean) -> Unit) {
     // The whole row toggles, so the switch can drop its own 48dp touch padding and every row keeps one height.
     Row(
-        Modifier.fillMaxWidth()
+        modifier.fillMaxWidth()
             .toggleable(value = checked, enabled = enabled, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onChanged)
             .heightIn(min = 60.dp).padding(vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -4449,9 +4493,9 @@ internal fun SettingsToggle(title: String, description: String, checked: Boolean
 
 /** A picker row: one line, the current value in gray at the trailing edge, then a chevron. */
 @Composable
-internal fun SettingsValueAction(title: String, value: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, style = SettingsTitleStyle, modifier = Modifier.weight(1f))
+internal fun SettingsValueAction(setting: Setting, value: String, onClick: () -> Unit) {
+    Row(Modifier.searchTarget(setting).fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
+        Text(setting.title, style = SettingsTitleStyle, modifier = Modifier.weight(1f))
         Text(value, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp), maxLines = 1, modifier = Modifier.padding(start = 12.dp))
         Spacer(Modifier.width(8.dp))
         Icon(Icons.Rounded.ChevronRight, null, tint = TertiaryText, modifier = Modifier.size(20.dp).offset(x = 7.dp))
@@ -4460,8 +4504,13 @@ internal fun SettingsValueAction(title: String, value: String, onClick: () -> Un
 
 /** An action row with a description line under its title. */
 @Composable
-internal fun SettingsAction(title: String, description: String, destructive: Boolean = false, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(onClick = onClick).padding(vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+internal fun SettingsAction(setting: Setting, description: String, title: String = setting.title, onClick: () -> Unit) =
+    UnlistedAction(title, description, modifier = Modifier.searchTarget(setting), onClick = onClick)
+
+/** A [SettingsAction] that search can't find, for what the user made or what depends on the server's answer. */
+@Composable
+internal fun UnlistedAction(title: String, description: String, destructive: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Row(modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(onClick = onClick).padding(vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) { Text(title, style = SettingsTitleStyle, color = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface); Text(description, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp)) }
         // The glyph has about 8dp of empty space on its right; shift it so its stroke ends on the same edge as switches and values.
         Icon(Icons.Rounded.ChevronRight, null, tint = TertiaryText, modifier = Modifier.size(20.dp).offset(x = 7.dp))
@@ -4485,16 +4534,16 @@ private fun AccountSettingsScreen(state: AppState, account: AccountStatus.Signed
             ListItem(headlineContent = { Text("Server") }, supportingContent = { Text(state.endpoint?.baseUrl.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis) }, colors = ListItemDefaults.colors(containerColor = Color.Transparent))
         }
         SettingsGroup("Security") {
-            SettingsAction(if (methods?.passwordEnabled == true) "Change password" else "Enable password", if (methods == null) "Loading authentication methods…" else "Use email and password to sign in") { changingPassword = true }
+            SettingsAction(Setting.ChangePassword, if (methods == null) "Loading authentication methods…" else "Use email and password to sign in", if (methods?.passwordEnabled == true) Setting.ChangePassword.title else "Enable password") { changingPassword = true }
             if (methods?.passwordEnabled == true) {
-                SettingsAction("Disable password", if (methods?.linkedProviders?.isNotEmpty() == true) "Continue signing in with ${methods?.configuredProviderName ?: "your linked provider"}" else "Link another provider before disabling", destructive = true) {
+                UnlistedAction("Disable password", if (methods?.linkedProviders?.isNotEmpty() == true) "Continue signing in with ${methods?.configuredProviderName ?: "your linked provider"}" else "Link another provider before disabling", destructive = true) {
                     scope.launch { runCatching { api.setPasswordMode(state.endpoint!!.baseUrl, account.session.token, false) }.onSuccess { methods = methods?.copy(passwordEnabled = it); message = "Password disabled" }.onFailure { message = it.message } }
                 }
             }
-            SettingsAction("Generate new recovery codes", "Old unused codes will stop working") { scope.launch { runCatching { api.generateRecoveryCodes(state.endpoint!!.baseUrl, account.session.token) }.onSuccess { recoveryCodes = it }.onFailure { message = it.message } } }
+            SettingsAction(Setting.RecoveryCodes, "Old unused codes will stop working") { scope.launch { runCatching { api.generateRecoveryCodes(state.endpoint!!.baseUrl, account.session.token) }.onSuccess { recoveryCodes = it }.onFailure { message = it.message } } }
         }
         message?.let { Text(it, color = if (it.contains("disabled")) Color(0xFF34D399) else MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 6.dp)) }
-        ConduitButton(DialogAction("Sign out", icon = Icons.Rounded.Logout, destructive = true, onClick = onSignOut), Modifier.fillMaxWidth(), quiet = true)
+        ConduitButton(DialogAction(Setting.SignOut.title, icon = Icons.Rounded.Logout, destructive = true, onClick = onSignOut), Modifier.searchTarget(Setting.SignOut).fillMaxWidth(), quiet = true)
     }
     if (changingPassword) ConduitDialog(
         if (methods?.passwordEnabled == true) "Change password" else "Enable password",
@@ -4539,31 +4588,31 @@ private fun AppearanceSettingsScreen(platform: PlatformInfo, preferences: Device
     SettingsPage("Appearance & layout", onBack, modifier) {
         SettingsGroup("Color") {
             // Informational: the value sits in the trailing slot so the row doesn't look like a dead link.
-            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Theme", style = SettingsTitleStyle, modifier = Modifier.weight(1f))
+            Row(Modifier.searchTarget(Setting.Theme).fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(Setting.Theme.title, style = SettingsTitleStyle, modifier = Modifier.weight(1f))
                 Text("Dark", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp))
                 Spacer(Modifier.width(28.dp))
             }
-            SettingsToggle("AMOLED black", "Pure black backgrounds for OLED screens", preferences.amoledBlack) { update(preferences.copy(amoledBlack = it)) }
+            SettingsToggle(Setting.AmoledBlack, "Pure black backgrounds for OLED screens", preferences.amoledBlack) { update(preferences.copy(amoledBlack = it)) }
             AccentColorRow(preferences.accentColor) { update(preferences.copy(accentColor = it)) }
-            SettingsToggle("Reduce animations", "Simpler transitions and motion", preferences.reduceAnimations) { update(preferences.copy(reduceAnimations = it)) }
+            SettingsToggle(Setting.ReduceAnimations, "Simpler transitions and motion", preferences.reduceAnimations) { update(preferences.copy(reduceAnimations = it)) }
         }
         SettingsGroup("Display") {
-            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("App language", style = SettingsTitleStyle, modifier = Modifier.weight(1f))
+            Row(Modifier.searchTarget(Setting.AppLanguage).fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(Setting.AppLanguage.title, style = SettingsTitleStyle, modifier = Modifier.weight(1f))
                 Text("System default", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp))
                 Spacer(Modifier.width(28.dp))
             }
-            SettingsToggle("Poster titles", "Show titles under posters", preferences.posterTitles) { update(preferences.copy(posterTitles = it)) }
-            SettingsToggle("Ratings on posters", "Show the IMDb rating when a catalog includes it", preferences.posterRatings) { update(preferences.copy(posterRatings = it)) }
-            SettingsToggle("Home banner", "Show large titles at the top of Home", preferences.homeHero) { update(preferences.copy(homeHero = it)) }
-            SettingsValueAction("Navigation style", displayedNavigationStyle.label) { showNavigation = true }
-            SettingsValueAction("Navigation placement", if (preferences.railOnTablets) "Left rail" else "Bottom bar") { showPlacement = true }
+            SettingsToggle(Setting.PosterTitles, "Show titles under posters", preferences.posterTitles) { update(preferences.copy(posterTitles = it)) }
+            SettingsToggle(Setting.PosterRatings, "Show the IMDb rating when a catalog includes it", preferences.posterRatings) { update(preferences.copy(posterRatings = it)) }
+            SettingsToggle(Setting.HomeBanner, "Show large titles at the top of Home", preferences.homeHero) { update(preferences.copy(homeHero = it)) }
+            SettingsValueAction(Setting.NavigationStyle, displayedNavigationStyle.label) { showNavigation = true }
+            SettingsValueAction(Setting.NavigationPlacement, if (preferences.railOnTablets) "Left rail" else "Bottom bar") { showPlacement = true }
         }
         SettingsGroup("Continue Watching") {
-            SettingsToggle("Poster cards", "Show posters instead of wide pictures on Home", preferences.continuePosters) { update(preferences.copy(continuePosters = it)) }
-            SettingsToggle("Upcoming row", "Move episodes that are not out yet to their own row on Home", preferences.upcomingRow) { update(preferences.copy(upcomingRow = it)) }
-            SettingsToggle("Blur unwatched episodes", "Hide the picture of an episode until you start it. Posters stay clear", preferences.blurEpisodes) { update(preferences.copy(blurEpisodes = it)) }
+            SettingsToggle(Setting.PosterCards, "Show posters instead of wide pictures on Home", preferences.continuePosters) { update(preferences.copy(continuePosters = it)) }
+            SettingsToggle(Setting.UpcomingRow, "Move episodes that are not out yet to their own row on Home", preferences.upcomingRow) { update(preferences.copy(upcomingRow = it)) }
+            SettingsToggle(Setting.BlurEpisodes, "Hide the picture of an episode until you start it. Posters stay clear", preferences.blurEpisodes) { update(preferences.copy(blurEpisodes = it)) }
         }
     }
     if (showNavigation) ConduitDialog("Navigation style", onDismiss = { showNavigation = false }, cancel = null) {
@@ -4581,10 +4630,10 @@ private fun AppearanceSettingsScreen(platform: PlatformInfo, preferences: Device
 
 @Composable
 private fun ContentSettingsScreen(onBack: () -> Unit, onAddons: () -> Unit, onHomeRows: () -> Unit, onCollections: (() -> Unit)?, preferences: DevicePreferences, update: (DevicePreferences) -> Unit, modifier: Modifier) = SettingsPage("Content & discovery", onBack, modifier) {
-    SettingsGroup("Sources") { SettingsAction("Add-ons", "Install, order, and manage Stremio add-ons", onClick = onAddons) }
+    SettingsGroup("Sources") { SettingsAction(Setting.Addons, "Install, order, and manage Stremio add-ons", onClick = onAddons) }
     SettingsGroup("Discovery") {
-        onCollections?.let { SettingsAction("Collections", "Put catalogs and titles together in one row", onClick = it) }
-        SettingsAction("Home rows", "Order, rename, and hide catalogs on Home", onClick = onHomeRows)
+        onCollections?.let { SettingsAction(Setting.Collections, "Put catalogs and titles together in one row", onClick = it) }
+        SettingsAction(Setting.HomeRows, "Order, rename, and hide catalogs on Home", onClick = onHomeRows)
     }
     EpisodeNotificationSettings(preferences, update)
 }
@@ -4616,15 +4665,15 @@ private fun HomeRowsSettingsScreen(
     val shown = rows.count { it.enabled }
 
     SettingsPage("Home rows", onBack, modifier) {
-        liveTv?.let { SettingsToggle("Show Live TV", "Move live catalogs into a separate tab", it) { value -> liveTv = value } }
+        liveTv?.let { SettingsToggle(Setting.ShowLiveTv, "Move live catalogs into a separate tab", it) { value -> liveTv = value } }
         SettingsGroup("Home rows", divided = false) {
             // The buttons go below the count when the text is large.
             FlowRow(Modifier.fillMaxWidth().padding(vertical = 4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                 Text("$shown of ${rows.size} shown", Modifier.weight(1f).padding(end = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ConduitButton(DialogAction("Show all", enabled = shown < rows.size) { rows = rows.map { it.copy(enabled = true) } }, small = true)
-                    ConduitButton(DialogAction("Hide all", enabled = shown > 0) { rows = rows.map { it.copy(enabled = false) } }, small = true)
-                    ConduitButton(DialogAction("Reset") { rows = arrangeHomeRows(addons) }, small = true)
+                    ConduitButton(DialogAction(Setting.ShowAllRows.title, enabled = shown < rows.size) { rows = rows.map { it.copy(enabled = true) } }, Modifier.searchTarget(Setting.ShowAllRows), small = true)
+                    ConduitButton(DialogAction(Setting.HideAllRows.title, enabled = shown > 0) { rows = rows.map { it.copy(enabled = false) } }, Modifier.searchTarget(Setting.HideAllRows), small = true)
+                    ConduitButton(DialogAction(Setting.ResetRows.title) { rows = arrangeHomeRows(addons) }, Modifier.searchTarget(Setting.ResetRows), small = true)
                 }
             }
             if (rows.isEmpty()) Text("No enabled add-on offers home catalogs.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp))
@@ -4680,46 +4729,45 @@ internal fun PlaybackSettingsScreen(platform: PlatformInfo, preferences: DeviceP
     var resumePicker by remember { mutableStateOf(false) }
     var sourceFallbackPicker by remember { mutableStateOf(false) }
     var showSkipButtonPosition by remember { mutableStateOf(false) }
-    val android = platform.name.equals("Android", ignoreCase = true)
-    val isIpad = platform.isIpad()
+    val support = SettingsSupport(platform, preferences)
     SettingsPage("Playback", onBack, modifier) {
         SettingsGroup("Player") {
-            if (android) {
-                SettingsToggle("Use external player", "Open direct sources in VLC, mpv, or another app", preferences.externalPlayer) { update(preferences.copy(externalPlayer = it)) }
-                SettingsValueAction("Player engine", preferences.androidPlaybackEngine.label) { enginePicker = true }
+            if (support.has(Setting.PlayerEngine)) {
+                SettingsToggle(Setting.ExternalPlayer, "Open direct sources in VLC, mpv, or another app", preferences.externalPlayer) { update(preferences.copy(externalPlayer = it)) }
+                SettingsValueAction(Setting.PlayerEngine, preferences.androidPlaybackEngine.label) { enginePicker = true }
             }
-            SettingsValueAction("Resume behavior", preferences.resumeBehavior.label) { resumePicker = true }
-            SettingsToggle("Offer to resume on reopen", "After the app closes during playback", preferences.resumeOnReopen) { update(preferences.copy(resumeOnReopen = it)) }
-            if (platform.name.isIosPlatformName()) {
+            SettingsValueAction(Setting.ResumeBehavior, preferences.resumeBehavior.label) { resumePicker = true }
+            SettingsToggle(Setting.ResumeOnReopen, "After the app closes during playback", preferences.resumeOnReopen) { update(preferences.copy(resumeOnReopen = it)) }
+            if (support.has(Setting.MixAudio)) {
                 SettingsToggle(
-                    "Play audio alongside other apps",
+                    Setting.MixAudio,
                     "Lock screen and Control Center controls are unavailable while enabled.",
                     preferences.mixAudioWithOtherApps,
                 ) { update(preferences.copy(mixAudioWithOtherApps = it)) }
             }
         }
         SettingsGroup("Streams") {
-            SettingsValueAction("Try other sources when one fails", sourceFallbackLabel(preferences.sourceFallbackTries)) { sourceFallbackPicker = true }
-            SettingsToggle("Reuse last stream", "Start with the stream you picked last time", preferences.autoSelectSavedStreams) { update(preferences.copy(autoSelectSavedStreams = it)) }
-            SettingsToggle("Auto-pick streams for Next", "Choose sources for Next and queued items", preferences.autoSelectNextStreams) { update(preferences.copy(autoSelectNextStreams = it)) }
+            SettingsValueAction(Setting.SourceFallback, sourceFallbackLabel(preferences.sourceFallbackTries)) { sourceFallbackPicker = true }
+            SettingsToggle(Setting.ReuseStream, "Start with the stream you picked last time", preferences.autoSelectSavedStreams) { update(preferences.copy(autoSelectSavedStreams = it)) }
+            SettingsToggle(Setting.AutoPickNext, "Choose sources for Next and queued items", preferences.autoSelectNextStreams) { update(preferences.copy(autoSelectNextStreams = it)) }
         }
         SettingsGroup("Controls") {
-            SettingsToggle("Translucent player panels", "Show the video behind Audio, Subtitles, and Playback info", preferences.translucentPlayerPanels) { update(preferences.copy(translucentPlayerPanels = it)) }
-            SettingsToggle("Compact player controls", "Keep track controls in an expandable strip", preferences.compactPlayerControls) { update(preferences.copy(compactPlayerControls = it)) }
-            SettingsToggle("Skip intro and credits", "Show skip buttons when timestamps exist", preferences.skipSegments) { update(preferences.copy(skipSegments = it)) }
-            if (isIpad) {
-                SettingsValueAction("Skip button position", preferences.skipButtonPosition.label) { showSkipButtonPosition = true }
+            SettingsToggle(Setting.TranslucentPanels, "Show the video behind Audio, Subtitles, and Playback info", preferences.translucentPlayerPanels) { update(preferences.copy(translucentPlayerPanels = it)) }
+            SettingsToggle(Setting.CompactControls, "Keep track controls in an expandable strip", preferences.compactPlayerControls) { update(preferences.copy(compactPlayerControls = it)) }
+            SettingsToggle(Setting.SkipSegments, "Show skip buttons when timestamps exist", preferences.skipSegments) { update(preferences.copy(skipSegments = it)) }
+            if (support.has(Setting.SkipButtonPosition)) {
+                SettingsValueAction(Setting.SkipButtonPosition, preferences.skipButtonPosition.label) { showSkipButtonPosition = true }
             }
-            SettingsToggle("Miniplayer on back", "Minimize instead of closing on Back", preferences.miniplayerOnBack) { update(preferences.copy(miniplayerOnBack = it)) }
-            SettingsToggle("Touch gestures", "Double-tap seeking and player gestures", preferences.touchGestures) { update(preferences.copy(touchGestures = it)) }
-            SettingsToggle("Swipe for brightness and volume", "Left side for brightness, right side for volume", preferences.brightnessVolumeSwipes, enabled = preferences.touchGestures) { update(preferences.copy(brightnessVolumeSwipes = it)) }
-            SettingsToggle("Hold to speed", "Hold the video to play faster", preferences.holdToSpeed) { update(preferences.copy(holdToSpeed = it)) }
+            SettingsToggle(Setting.MiniplayerOnBack, "Minimize instead of closing on Back", preferences.miniplayerOnBack) { update(preferences.copy(miniplayerOnBack = it)) }
+            SettingsToggle(Setting.TouchGestures, "Double-tap seeking and player gestures", preferences.touchGestures) { update(preferences.copy(touchGestures = it)) }
+            SettingsToggle(Setting.BrightnessVolumeSwipes, "Left side for brightness, right side for volume", preferences.brightnessVolumeSwipes, enabled = preferences.touchGestures) { update(preferences.copy(brightnessVolumeSwipes = it)) }
+            SettingsToggle(Setting.HoldToSpeed, "Hold the video to play faster", preferences.holdToSpeed) { update(preferences.copy(holdToSpeed = it)) }
         }
         SettingsGroup("Audio & subtitles") {
-            SettingsValueAction("Preferred audio language", languagePreferenceLabel(preferences.preferredAudioLanguage)) { picker = "audio" }
-            SettingsValueAction("Primary subtitle language", languagePreferenceLabel(preferences.preferredSubtitleLanguage)) { picker = "subtitle" }
-            SettingsValueAction("Secondary subtitle language", preferences.secondarySubtitleLanguage?.let(::languagePreferenceLabel) ?: "None") { picker = "secondary-subtitle" }
-            SettingsToggle("Forced subtitles only", "Only show subtitles for dialogue in another language", preferences.forcedSubtitlesOnly) { update(preferences.copy(forcedSubtitlesOnly = it)) }
+            SettingsValueAction(Setting.AudioLanguage, languagePreferenceLabel(preferences.preferredAudioLanguage)) { picker = "audio" }
+            SettingsValueAction(Setting.SubtitleLanguage, languagePreferenceLabel(preferences.preferredSubtitleLanguage)) { picker = "subtitle" }
+            SettingsValueAction(Setting.SecondarySubtitleLanguage, preferences.secondarySubtitleLanguage?.let(::languagePreferenceLabel) ?: "None") { picker = "secondary-subtitle" }
+            SettingsToggle(Setting.ForcedSubtitles, "Only show subtitles for dialogue in another language", preferences.forcedSubtitlesOnly) { update(preferences.copy(forcedSubtitlesOnly = it)) }
             SubtitleStyleControls(
                 style = preferences.subtitleStyle,
                 onChange = { update(preferences.copy(subtitleStyle = it)) },
@@ -4727,12 +4775,12 @@ internal fun PlaybackSettingsScreen(platform: PlatformInfo, preferences: DeviceP
             )
         }
         SettingsGroup("Autoplay") {
-            SettingsToggle("Automatically continue playback", "Start the next queued item or episode when playback ends", preferences.autoplayNextEpisode) { update(preferences.copy(autoplayNextEpisode = it)) }
-            SettingsToggle("Ask if I'm still watching", "Stop after three episodes in a row with no input", preferences.askIfStillWatching) { update(preferences.copy(askIfStillWatching = it)) }
+            SettingsToggle(Setting.ContinuePlayback, "Start the next queued item or episode when playback ends", preferences.autoplayNextEpisode) { update(preferences.copy(autoplayNextEpisode = it)) }
+            SettingsToggle(Setting.StillWatching, "Stop after three episodes in a row with no input", preferences.askIfStillWatching) { update(preferences.copy(askIfStillWatching = it)) }
         }
         SettingsGroup("P2P streaming") {
-            SettingsToggle("Allow P2P sources", if (p2pAvailable) "Master permission for peer-to-peer playback and downloads on this device" else "Not available in this build", preferences.p2pEnabled && p2pAvailable, enabled = p2pAvailable) { update(preferences.copy(p2pEnabled = it)) }
-            if (p2pAvailable) TorrentSettings(preferences, update)
+            SettingsToggle(Setting.AllowP2p, if (p2pAvailable) "Master permission for peer-to-peer playback and downloads on this device" else "Not available in this build", preferences.p2pEnabled && p2pAvailable, enabled = p2pAvailable) { update(preferences.copy(p2pEnabled = it)) }
+            if (support.has(Setting.TorrentCache)) TorrentSettings(support, update)
             if (!p2pAvailable) Text("This distribution does not include a P2P engine. Builds that permit P2P can expose this switch without changing the rest of the playback settings.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 12.dp))
         }
     }
@@ -4800,10 +4848,10 @@ internal fun PlaybackSettingsScreen(platform: PlatformInfo, preferences: DeviceP
 internal fun AdvancedSettingsScreen(platform: PlatformInfo, preferences: DevicePreferences, update: (DevicePreferences) -> Unit, onBack: () -> Unit, onDiagnostics: () -> Unit, modifier: Modifier) = SettingsPage("Advanced settings", onBack, modifier) {
     var readAheadPicker by remember { mutableStateOf(false) }
     SettingsGroup("Playback") {
-        SettingsValueAction("Network read-ahead", preferences.readAheadSeconds?.let { "$it seconds" } ?: "Automatic") { readAheadPicker = true }
-        if (platform.name.isIosPlatformName() || preferences.androidPlaybackEngine != AndroidPlaybackEngine.Media3) {
+        SettingsValueAction(Setting.ReadAhead, preferences.readAheadSeconds?.let { "$it seconds" } ?: "Automatic") { readAheadPicker = true }
+        if (SettingsSupport(platform, preferences).has(Setting.HardwareDecoding)) {
             SettingsToggle(
-                "Hardware decoding",
+                Setting.HardwareDecoding,
                 if (platform.name.isIosPlatformName()) "Use the device video decoder. Applies to the next playback." else "Applies to libmpv, including automatic fallback. Changes apply to the next playback.",
                 preferences.hardwareDecoding,
             ) { update(preferences.copy(hardwareDecoding = it)) }
@@ -4814,9 +4862,9 @@ internal fun AdvancedSettingsScreen(platform: PlatformInfo, preferences: DeviceP
         onSave = { update(preferences.copy(readAheadSeconds = it)); readAheadPicker = false },
         onDismiss = { readAheadPicker = false },
     )
-    SettingsGroup("Startup") { SettingsToggle("Remember last profile", "Return to the profile used on this device", preferences.rememberLastProfile) { update(preferences.copy(rememberLastProfile = it)) } }
-    SettingsGroup("Cache") { ListItem(headlineContent = { Text("Continue Watching cache") }, supportingContent = { Text("Viewing progress currently comes directly from your server; there is no separate local cache to clear") }, colors = ListItemDefaults.colors(containerColor = Color.Transparent)) }
-    SettingsGroup("Diagnostics") { SettingsToggle("Debug logging", "Collect additional local diagnostic information", preferences.debugLogging) { update(preferences.copy(debugLogging = it)) }; SettingsAction("View debug logs", "Playback, stream, and app diagnostics", onClick = onDiagnostics) }
+    SettingsGroup("Startup") { SettingsToggle(Setting.RememberProfile, "Return to the profile used on this device", preferences.rememberLastProfile) { update(preferences.copy(rememberLastProfile = it)) } }
+    SettingsGroup("Cache") { ListItem(modifier = Modifier.searchTarget(Setting.ContinueWatchingCache), headlineContent = { Text(Setting.ContinueWatchingCache.title) }, supportingContent = { Text("Viewing progress currently comes directly from your server; there is no separate local cache to clear") }, colors = ListItemDefaults.colors(containerColor = Color.Transparent)) }
+    SettingsGroup("Diagnostics") { SettingsToggle(Setting.DebugLogging, "Collect additional local diagnostic information", preferences.debugLogging) { update(preferences.copy(debugLogging = it)) }; SettingsAction(Setting.DebugLogs, "Playback, stream, and app diagnostics", onClick = onDiagnostics) }
 }
 
 @Composable
@@ -4886,25 +4934,25 @@ private fun DebugLogsScreen(
     }
 
     SettingsGroup("Logs", divided = false) {
-        SettingsAction(
+        UnlistedAction(
             title = "Copy Logs to Clipboard",
             description = "Copy filtered current logs and previous sessions",
             onClick = { clipboard.setText(AnnotatedString(DiagnosticLogStore.copyText(filtered))) },
         )
         HorizontalDivider(color = Color.White.copy(.06f))
-        SettingsAction(
+        UnlistedAction(
             title = "Share Logs",
             description = "Send filtered current logs and previous sessions",
             onClick = { shareText(DiagnosticLogStore.copyText(filtered)) },
         )
         HorizontalDivider(color = Color.White.copy(.06f))
-        SettingsAction(
+        UnlistedAction(
             title = "Copy Reproduction",
             description = "Copy device context and the filtered logs",
             onClick = { clipboard.setText(AnnotatedString(reproductionText())) },
         )
         HorizontalDivider(color = Color.White.copy(.06f))
-        SettingsAction(
+        UnlistedAction(
             title = "Clear Logs",
             description = "Clear current and previous session logs",
             destructive = true,
@@ -5162,8 +5210,8 @@ private fun ProfileOverviewScreen(profile: ProfileSummary?, snapshot: ProfileSna
         ProfileHeader("Profile", onBack)
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 130.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { Row(Modifier.padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            ConduitButton(DialogAction("Switch profile", icon = Icons.Rounded.People, onClick = onSwitch), Modifier.weight(1f), main = true, minHeight = PrimaryButtonHeight)
-            ConduitButton(DialogAction("Edit profile", icon = Icons.Rounded.Edit, onClick = onEdit), Modifier.weight(1f), minHeight = PrimaryButtonHeight)
+            ConduitButton(DialogAction(Setting.SwitchProfile.title, icon = Icons.Rounded.People, onClick = onSwitch), Modifier.weight(1f), main = true, minHeight = PrimaryButtonHeight)
+            ConduitButton(DialogAction(Setting.EditProfile.title, icon = Icons.Rounded.Edit, onClick = onEdit), Modifier.weight(1f), minHeight = PrimaryButtonHeight)
         } }
         item { Surface(color = SettingsGroupColor, shape = RoundedCornerShape(12.dp), modifier = Modifier.padding(horizontal = 10.dp).fillMaxWidth()) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -5193,9 +5241,9 @@ private fun ProfileSwitcherScreen(profiles: List<ProfileSummary>, active: Profil
         ProfileHeader("Who's watching?", onBack)
         LazyVerticalGrid(columns = GridCells.Fixed(2), modifier = Modifier.weight(1f), contentPadding = PaddingValues(28.dp), horizontalArrangement = Arrangement.spacedBy(26.dp), verticalArrangement = Arrangement.spacedBy(30.dp)) {
             items(profiles, key = { it.id }) { profile -> Column(Modifier.clickable { if (managing) onEdit(profile) else onSelect(profile) }, horizontalAlignment = Alignment.CenterHorizontally) { ProfileAvatar(profile, 116, edit = managing); Spacer(Modifier.height(10.dp)); Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { Text(profile.name, fontWeight = if (profile.id == active?.id) FontWeight.Bold else FontWeight.Medium, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f, fill = false)); if (profile.lock != null) ProfileLockIcon(size = 14.dp) } } }
-            item { Column(Modifier.clickable(onClick = onCreate), horizontalAlignment = Alignment.CenterHorizontally) { Surface(shape = CircleShape, color = Color.White.copy(.06f), border = BorderStroke(2.dp, Color.White.copy(.18f)), modifier = Modifier.size(116.dp)) { Icon(Icons.Rounded.Add, "Add profile", Modifier.padding(35.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }; Spacer(Modifier.height(10.dp)); Text("Add profile", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleMedium) } }
+            item { Column(Modifier.clickable(onClick = onCreate), horizontalAlignment = Alignment.CenterHorizontally) { Surface(shape = CircleShape, color = Color.White.copy(.06f), border = BorderStroke(2.dp, Color.White.copy(.18f)), modifier = Modifier.size(116.dp)) { Icon(Icons.Rounded.Add, Setting.AddProfile.title, Modifier.padding(35.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }; Spacer(Modifier.height(10.dp)); Text(Setting.AddProfile.title, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleMedium) } }
         }
-        ConduitButton(DialogAction(if (managing) "Done" else "Manage profiles") { managing = !managing }, Modifier.align(Alignment.CenterHorizontally).padding(bottom = 112.dp).widthIn(min = 210.dp))
+        ConduitButton(DialogAction(if (managing) "Done" else Setting.ManageProfiles.title) { managing = !managing }, Modifier.align(Alignment.CenterHorizontally).padding(bottom = 112.dp).searchTarget(Setting.ManageProfiles).widthIn(min = 210.dp))
     }
 }
 
@@ -5217,8 +5265,8 @@ private fun ProfileEditorScreen(profile: ProfileSummary?, active: ProfileSummary
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 130.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { Column(Modifier.padding(horizontal = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) { ProfileAvatar(preview, 104); Spacer(Modifier.height(10.dp)); Text(name.ifBlank { "New profile" }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) } }
         item { Surface(color = SettingsGroupColor, shape = RoundedCornerShape(12.dp), modifier = Modifier.padding(horizontal = 10.dp).fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            ConduitField(name, { name = it }, "Profile name", Modifier.fillMaxWidth())
-            Row(verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text("Kids profile", fontWeight = FontWeight.Medium); Text(KIDS_DESCRIPTION, color = MaterialTheme.colorScheme.onSurfaceVariant) }; ConduitSwitch(kids, { kids = it; ageLimit = limitForKids(it) }) }
+            ConduitField(name, { name = it }, Setting.ProfileName.title, Modifier.fillMaxWidth())
+            Row(verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text(Setting.KidsProfile.title, fontWeight = FontWeight.Medium); Text(KIDS_DESCRIPTION, color = MaterialTheme.colorScheme.onSurfaceVariant) }; ConduitSwitch(kids, { kids = it; ageLimit = limitForKids(it) }) }
             AgeLimitField(ageLimit, kids, account.bootstrap.canLimitRatings()) { ageLimit = it }
             if (asksForPin) PinField(parentalPin, "Parental PIN", Modifier.fillMaxWidth()) { parentalPin = it }
             AddonSourceRow(target, profiles, newAddons, api, requireNotNull(state.endpoint).baseUrl, account.session.token) { choice ->
@@ -5226,7 +5274,7 @@ private fun ProfileEditorScreen(profile: ProfileSummary?, active: ProfileSummary
                 else { onSaved(null); onProfileDataChanged() }
             }
         } } }
-        item { Surface(color = SettingsGroupColor, shape = RoundedCornerShape(12.dp), modifier = Modifier.padding(horizontal = 10.dp).fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) { Text("Avatar", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold); Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { ConduitChip("Profile color", avatarMode == "color") { avatarMode = "color" }; ConduitChip("Custom image", avatarMode == "image") { avatarMode = "image" } }; if (avatarMode == "color") { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) { colors.forEach { option -> Surface(shape = CircleShape, color = profileColor(option), border = if (color.equals(option, ignoreCase = true)) BorderStroke(3.dp, Color.White) else null, modifier = Modifier.size(32.dp).clickable { color = option }) {} } }; CustomProfileColorPicker(color = color, onColorChange = { color = it }) } else { ConduitField(url, { url = it }, "Enter an HTTP or HTTPS image link.", Modifier.fillMaxWidth(), placeholder = "https://example.com/avatar.png") } } } }
+        item { Surface(color = SettingsGroupColor, shape = RoundedCornerShape(12.dp), modifier = Modifier.padding(horizontal = 10.dp).fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) { Text(Setting.Avatar.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold); Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { ConduitChip("Profile color", avatarMode == "color") { avatarMode = "color" }; ConduitChip("Custom image", avatarMode == "image") { avatarMode = "image" } }; if (avatarMode == "color") { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) { colors.forEach { option -> Surface(shape = CircleShape, color = profileColor(option), border = if (color.equals(option, ignoreCase = true)) BorderStroke(3.dp, Color.White) else null, modifier = Modifier.size(32.dp).clickable { color = option }) {} } }; CustomProfileColorPicker(color = color, onColorChange = { color = it }) } else { ConduitField(url, { url = it }, "Enter an HTTP or HTTPS image link.", Modifier.fillMaxWidth(), placeholder = "https://example.com/avatar.png") } } } }
         item { PinSettingsCard(account, target, active?.id, api, { onSaved(null) }, Modifier.padding(horizontal = 10.dp)) }
         error?.let { item { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 18.dp)) } }
         item { ConduitButton(DialogAction(if (profile == null) "Create profile" else "Save changes", busy = saving) { scope.launch { saving = true; error = null; runCatching { val endpoint = requireNotNull(state.endpoint); val pin = parentalPin.takeIf { asksForPin }; require(pin == null || pin.length == PIN_LENGTH) { "Enter the parental PIN" }; val cleanUrl = url.trim().ifBlank { null }.takeIf { avatarMode == "image" }; val cleanColor = color.takeIf { avatarMode == "color" }; require(cleanUrl == null || cleanUrl.startsWith("https://") || cleanUrl.startsWith("http://")) { "Avatar URL must begin with http:// or https://" }; require(avatarMode != "image" || cleanUrl != null) { "Enter a custom image URL" }; require(name.isNotBlank()) { "Enter a profile name" }; if (profile == null) { val household = account.bootstrap.households.first(); api.createProfile(endpoint.baseUrl, account.session.token, household.id, name, kids, newProfileAddonFields(newAddons, profiles), cleanColor, cleanUrl, pin, limitFields) } else api.updateProfile(endpoint.baseUrl, account.session.token, profile.id, name, kids, cleanColor, cleanUrl, pin, limitFields) }.onSuccess { if (asksForPin) locks?.markOpen(it); onSaved(it.id); onBack() }.onFailure { error = it.message ?: "Unable to save profile" }; saving = false } }, Modifier.padding(horizontal = 10.dp).fillMaxWidth(), main = true, minHeight = PrimaryButtonHeight) }
@@ -5408,7 +5456,7 @@ private fun AddonManagerScreen(
         if (!linked) {
             item { AddonSectionLabel("Add add-on") }
             item { Surface(color = SettingsGroupColor, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                ConduitField(manifestUrl, { manifestUrl = it }, "Add-on or M3U playlist URL", Modifier.fillMaxWidth(), placeholder = "Add-on or M3U playlist URL", showLabel = false)
+                ConduitField(manifestUrl, { manifestUrl = it }, Setting.AddonUrl.title, Modifier.fillMaxWidth(), placeholder = Setting.AddonUrl.title, showLabel = false)
                 ConduitButton(
                     DialogAction(if (busy) "Verifying…" else "Install add-on", enabled = !busy && normalizeManifestUrl(manifestUrl).isNotBlank()) {
                         val url = normalizeManifestUrl(manifestUrl)
@@ -5469,5 +5517,4 @@ private fun AddonManagerScreen(
 @Composable private fun AddonSectionLabel(text: String) { Text(text, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp, start = 2.dp)) }
 @Composable private fun AddonBadge(text: String) { Surface(color = Color.White.copy(.06f), shape = RoundedCornerShape(50)) { Text(text, Modifier.padding(horizontal = 10.dp, vertical = 5.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
 
-private data class SettingEntry(val title: String, val description: String, val icon: ImageVector)
-private data class SettingSection(val title: String, val entries: List<SettingEntry>)
+private data class SettingSection(val title: String, val entries: List<Pair<Setting, ImageVector>>)
