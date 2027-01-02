@@ -27,6 +27,7 @@ internal fun BoxScope.MpvTrackPanel(
     onSubtitleSelectionChanged: (String?, String?, String?, Boolean) -> Unit,
     onAudioSelected: (MpvTrack) -> Unit,
     subtitlesLoading: Boolean,
+    nightMode: NightModeControl,
     onDismiss: () -> Unit,
 ) {
     val tracks = remember(view, type, revision) {
@@ -66,6 +67,7 @@ internal fun BoxScope.MpvTrackPanel(
             tracks.map { track ->
                 track.asPlayerTrack(track.label.ifBlank { "Audio ${track.id}" }, track.audioDetail()) { view.selectAudio(track.id); onAudioSelected(track) }
             },
+            nightMode,
             onDismiss,
         )
         return
@@ -83,6 +85,7 @@ internal fun BoxScope.MpvTrackPanel(
                 },
             )
         },
+        nightMode = nightMode,
         onDismiss = onDismiss,
     )
 }

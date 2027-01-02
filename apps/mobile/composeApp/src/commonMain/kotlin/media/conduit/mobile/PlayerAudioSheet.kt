@@ -36,16 +36,17 @@ internal data class AudioSheetTrack(
 )
 
 @Composable
-internal fun BoxScope.PlayerAudioSheet(tracks: List<AudioSheetTrack>, onDismiss: () -> Unit) {
+internal fun BoxScope.PlayerAudioSheet(tracks: List<AudioSheetTrack>, nightMode: NightModeControl? = null, onDismiss: () -> Unit) {
     Column(Modifier.align(Alignment.CenterStart).widthIn(max = 400.dp)) {
         PlayerPanelHeader("Audio tracks", onDismiss)
         if (tracks.isEmpty()) {
             Text("No audio tracks", Modifier.padding(10.dp))
         } else {
-            LazyColumn(Modifier.padding(top = 8.dp).heightIn(max = 300.dp).swallowTaps(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(Modifier.weight(1f, fill = false).padding(top = 8.dp).heightIn(max = 300.dp).swallowTaps(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(tracks) { AudioSheetRow(it, Modifier.fillMaxWidth()) }
             }
         }
+        nightMode?.let { NightModeRow(it, Modifier.padding(top = 8.dp)) }
     }
 }
 

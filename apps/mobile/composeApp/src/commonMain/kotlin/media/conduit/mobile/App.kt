@@ -2524,7 +2524,8 @@ private fun BoxScope.PlaybackSessionHost(
             androidPlaybackEngine = preferences.androidPlaybackEngine,
             playbackTuning = remember(session.sessionId) {
                 PlaybackTuning(preferences.readAheadSeconds, preferences.hardwareDecoding)
-            }.copy(mixAudioWithOtherApps = preferences.mixAudioWithOtherApps),
+            }.copy(mixAudioWithOtherApps = preferences.mixAudioWithOtherApps, nightMode = preferences.nightMode),
+            onNightModeChanged = { onPreferencesChanged(preferences.copy(nightMode = it)) },
             onControlsVisibilityChanged = { if (tv == null) controlsVisible = it },
             onOverlayVisibilityChanged = { playerOverlayVisible = it },
             onTemporarySpeedChanged = { temporarySpeedActive = it },

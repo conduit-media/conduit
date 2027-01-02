@@ -441,13 +441,13 @@ impl PlayerView {
             .track_scroll(scroll)
             .children(empty)
             .children(rows);
-        div().min_h_0().flex().flex_col().child(scrollbar(
-            "audio-scrollbar",
-            scroll,
-            list,
-            window,
-            cx,
-        ))
+        let list = scrollbar("audio-scrollbar", scroll, list, window, cx);
+        div()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(list)
+            .child(self.night_mode(cx))
     }
 
     fn subtitle_columns(

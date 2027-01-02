@@ -151,6 +151,7 @@ internal class ConduitMpvView(
         // path intact and lets mpv fall back to software decoding quickly.
         mpv.setOptionString("hwdec", if (playbackTuning.hardwareDecoding) "auto-copy" else "no")
         mpv.setOptionString("hwdec-software-fallback", "yes")
+        mpv.setOptionString("af", mpvAudioFilter(playbackTuning.nightMode))
         // Match the iOS subtitle treatment: centered text, slightly above the
         // bottom edge, at iOS's 54 scaled-pixel size. Media3's text size is
         // tuned to render the same. These are global options so they also apply
@@ -482,6 +483,10 @@ internal class ConduitMpvView(
             mpv.setPropertyDouble("panscan", panscan)
             mpv.setPropertyString("video-aspect-override", "no")
         }
+    }
+
+    fun setNightMode(on: Boolean) {
+        enqueueNative { mpv.setPropertyString("af", mpvAudioFilter(on)) }
     }
 
     /** mpv keeps `sub-delay` across loads, so this only runs when the delay changes. */

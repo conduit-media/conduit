@@ -178,6 +178,7 @@ expect fun NativePlayer(
     onSubtitleStyleChanged: (SubtitleStyle) -> Unit = {},
     androidPlaybackEngine: AndroidPlaybackEngine = AndroidPlaybackEngine.Automatic,
     playbackTuning: PlaybackTuning = PlaybackTuning(),
+    onNightModeChanged: (Boolean) -> Unit = {},
     onEpisodes: () -> Unit = {},
     onSources: () -> Unit = {},
     onStreamInfo: () -> Unit = {},

@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import media.conduit.mobile.LocalInitialFocus
+import media.conduit.mobile.NightModeControl
 import media.conduit.mobile.PlayerChapter
 import media.conduit.mobile.PlayerTrack
 import media.conduit.mobile.firstPlayable
@@ -71,10 +72,17 @@ private fun TvDrawerTitle(text: String) {
 }
 
 @Composable
-internal fun BoxScope.TvAudioDrawer(tracks: List<PlayerTrack>, onDismiss: () -> Unit) = TvDrawer {
+internal fun BoxScope.TvAudioDrawer(tracks: List<PlayerTrack>, nightMode: NightModeControl, onDismiss: () -> Unit) = TvDrawer {
     TvDrawerTitle("Audio")
     if (tracks.isEmpty()) Text("Loading audio tracks…", color = TvColors.Muted, modifier = Modifier.padding(8.dp))
-    TvTrackList(tracks) { track -> track.onSelect(); onDismiss() }
+    Box(Modifier.weight(1f, fill = false)) { TvTrackList(tracks) { track -> track.onSelect(); onDismiss() } }
+    TvSettingRow(
+        "Night mode",
+        nightMode.detail,
+        onClick = { nightMode.onChange(!nightMode.on) },
+        value = if (nightMode.on) "On" else "Off",
+        enabled = !nightMode.passthrough,
+    )
 }
 
 /** Starts on the current chapter. Select jumps to one. */

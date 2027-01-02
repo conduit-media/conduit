@@ -86,6 +86,8 @@ pub struct Preferences {
     pub autoplay: bool,
     pub ask_still_watching: bool,
     pub volume: u32,
+    /// Evens out loud and quiet sounds. Not in the web app.
+    pub night_mode: bool,
     pub hardware_acceleration: bool,
     pub read_ahead_seconds: u32,
     /// One of `TORRENT_CACHE`. Not in the web app, which plays no torrents.
@@ -136,6 +138,7 @@ impl Default for Preferences {
             autoplay: true,
             ask_still_watching: false,
             volume: 100,
+            night_mode: false,
             hardware_acceleration: true,
             // The web app starts with 30. More helps with slow sources, and mpv
             // is limited to 150 MiB either way.
@@ -298,6 +301,7 @@ mod tests {
             "volume": 400,
             "autoplay": "yes",
             "accent": "blue",
+            "nightMode": true,
             "posterTitles": false,
             "theme": "dark",
         });
@@ -306,6 +310,7 @@ mod tests {
             audio_language: "ja".into(),
             secondary_subtitle_language: Some("de".into()),
             accent: Accent::Blue,
+            night_mode: true,
             poster_titles: false,
             ..Default::default()
         };
