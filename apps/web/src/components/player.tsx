@@ -107,11 +107,12 @@ function separateSubtitle(
     subtitle.languageCode ??
     subtitle.locale ??
     subtitle.label
-  const label = subtitle.label === language ? undefined : subtitle.label
+  const label = typeof subtitle.label === "string" ? subtitle.label : undefined
   return {
     ...subtitle,
+    label,
     key: `${provider}:${subtitle.id || index}`,
-    display: [languageName(language) || language || "Unknown", label, addonName]
+    display: [languageName(language) || language || "Unknown", label !== language && label, addonName]
       .filter(Boolean)
       .join(" · "),
     addonName,
@@ -384,7 +385,8 @@ function WebPlayer({
   const subtitles = useMemo(() => {
     const inVideo = foundSubtitles.some((subtitle) => subtitle.embedded && !subtitle.captions)
     const own = (Array.isArray(sourceSubtitles) ? sourceSubtitles : [])
-      .filter((subtitle) => subtitle.url)
+      // Any add-on can send these, so odd ones must not break the player.
+      .filter((subtitle) => subtitle?.url)
       .map((subtitle, index) => separateSubtitle(subtitle, index, "source", sourceName))
       // The one that is showing stays.
       .filter((subtitle) => !(inVideo && subtitle.copy) || subtitle.key === selectedSubtitle)

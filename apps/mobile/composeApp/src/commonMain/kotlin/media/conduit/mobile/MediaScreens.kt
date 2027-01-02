@@ -1799,9 +1799,6 @@ internal fun MediaDetailsScreen(
     } ?: (meta?.name ?: item.name)
     val activeProfile = profile
     val selectedStream = playing
-    val subtitles = remember(selectedStream, currentAddonName, externalSubtitles) {
-        (selectedStream?.sourceSubtitles(currentAddonName).orEmpty() + externalSubtitles).distinctBy { it.url }
-    }
     val requestIdentity = activeProfile?.let {
         PlaybackIdentity(it.id, item.type, item.id, playingVideoId)
     }
@@ -2133,7 +2130,7 @@ internal fun MediaDetailsScreen(
             url = streamUrl,
             p2pRequestId = prepared?.requestId,
             requestHeaders = requestHeaders,
-            subtitles = subtitles,
+            subtitles = (sourceStream.sourceSubtitles(currentAddonName) + externalSubtitles).distinctBy { it.url },
             subtitlesResolved = externalSubtitlesLoaded,
             title = playerContentTitle,
             mediaName = mediaName,
@@ -2168,12 +2165,9 @@ internal fun MediaDetailsScreen(
         playbackSession.start(request, callbacks, playbackAttemptId)
         openingPlayback = false
     }
-    LaunchedEffect(requestIdentity, externalSubtitlesLoaded, subtitles) {
+    LaunchedEffect(requestIdentity, externalSubtitlesLoaded, externalSubtitles) {
         // Until they load, a video this screen returned to keeps the subtitles it already has.
-        if (externalSubtitlesLoaded) requestIdentity?.let {
-            // A screen that was opened again does not know which source plays.
-            playbackSession.updateSubtitles(it, subtitles, keepCurrent = selectedStream == null)
-        }
+        if (externalSubtitlesLoaded) requestIdentity?.let { playbackSession.addSubtitles(it, externalSubtitles) }
     }
     val playbackOwner = remember { Any() }
     SideEffect {

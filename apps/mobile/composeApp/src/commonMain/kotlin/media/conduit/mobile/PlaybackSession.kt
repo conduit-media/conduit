@@ -341,19 +341,12 @@ class PlaybackSessionController(
         }
     }
 
-    /** With [keepCurrent], [subtitles] join those that the playing source brought. */
-    fun updateSubtitles(
-        identity: PlaybackIdentity,
-        subtitles: List<SubtitleItem>,
-        resolved: Boolean = true,
-        keepCurrent: Boolean = false,
-    ) {
+    /** Adds what add-ons found to what the playing source brought. */
+    fun addSubtitles(identity: PlaybackIdentity, found: List<SubtitleItem>, resolved: Boolean = true) {
         val request = state.request ?: return
-        if (keepCurrent) {
-            return updateSubtitles(identity, (request.subtitles + subtitles).distinctBy { it.url }, resolved)
-        }
         // A download brings its own subtitles, which add-ons can't replace without a connection.
         if (request.isDownload) return
+        val subtitles = (request.subtitles + found).distinctBy { it.url }
         if (request.identity != identity || (request.subtitles == subtitles && request.subtitlesResolved == resolved)) return
         state = state.copy(request = request.copy(subtitles = subtitles, subtitlesResolved = resolved))
     }

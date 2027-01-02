@@ -191,6 +191,12 @@ describe("browser subtitle selection", () => {
     expect(host.textContent).not.toContain("Copy")
     expect(host.textContent!.match(/Beside/g)).toHaveLength(1)
   })
+  it("plays a source with odd subtitles", async () => {
+    const odd = JSON.parse('[null,{"id":"2","lang":"eng","label":{},"url":"https://server.test/2.srt"}]')
+    await render([], [], odd)
+    click(/^Subtitles:/)
+    expect(host.textContent).toContain("English1")
+  })
   it("keeps a picked copy when the browser finds embedded tracks later", async () => {
     vi.mocked(fetch).mockReturnValue(new Promise(() => {}))
     const inside = { id: "2", lang: "eng", label: "Copy", url: "https://server.test/2.srt", embedded: true }
