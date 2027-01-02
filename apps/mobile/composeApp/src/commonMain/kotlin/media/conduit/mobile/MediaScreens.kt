@@ -4428,7 +4428,7 @@ internal fun SettingsToggle(title: String, description: String, checked: Boolean
 
 /** A picker row: one line, the current value in gray at the trailing edge, then a chevron. */
 @Composable
-private fun SettingsValueAction(title: String, value: String, onClick: () -> Unit) {
+internal fun SettingsValueAction(title: String, value: String, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
         Text(title, style = SettingsTitleStyle, modifier = Modifier.weight(1f))
         Text(value, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp), maxLines = 1, modifier = Modifier.padding(start = 12.dp))
@@ -4710,6 +4710,7 @@ internal fun PlaybackSettingsScreen(platform: PlatformInfo, preferences: DeviceP
         }
         SettingsGroup("P2P streaming") {
             SettingsToggle("Allow P2P sources", if (p2pAvailable) "Master permission for peer-to-peer playback on this device" else "Not available in this build", preferences.p2pEnabled && p2pAvailable, enabled = p2pAvailable) { update(preferences.copy(p2pEnabled = it)) }
+            if (p2pAvailable) TorrentSettings(preferences, update)
             if (!p2pAvailable) Text("This distribution does not include a P2P engine. Builds that permit P2P can expose this switch without changing the rest of the playback settings.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 12.dp))
         }
     }

@@ -16,6 +16,8 @@ pub const SUBTITLE_SIZE: RangeInclusive<u32> = 75..=200;
 pub const SUBTITLE_POSITION: RangeInclusive<u32> = 10..=100;
 pub const READ_AHEAD: RangeInclusive<u32> = 10..=120;
 pub const VOLUME: RangeInclusive<u32> = 0..=100;
+/// In MiB. The engine's own default is 2048.
+pub const TORRENT_CACHE: [u32; 5] = [512, 1024, 2048, 5120, 10240];
 pub const FALLBACK_TRIES: RangeInclusive<u32> = 0..=10;
 pub const ZOOM: RangeInclusive<u32> = 50..=200;
 
@@ -46,6 +48,15 @@ pub enum Accent {
     Green,
 }
 
+/// How hard to try to get a torrent. `conduit-p2p` has the limits.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TorrentConnections {
+    Soft,
+    Balanced,
+    Fast,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Preferences {
@@ -67,6 +78,9 @@ pub struct Preferences {
     pub volume: u32,
     pub hardware_acceleration: bool,
     pub read_ahead_seconds: u32,
+    /// One of `TORRENT_CACHE`. Not in the web app, which plays no torrents.
+    pub torrent_cache_mib: u32,
+    pub torrent_connections: TorrentConnections,
     pub remember_last_profile: bool,
     pub amoled_black: bool,
     pub accent: Accent,
@@ -111,6 +125,8 @@ impl Default for Preferences {
             // The web app starts with 30. More helps with slow sources, and mpv
             // is limited to 150 MiB either way.
             read_ahead_seconds: 120,
+            torrent_cache_mib: 2048,
+            torrent_connections: TorrentConnections::Balanced,
             remember_last_profile: true,
             amoled_black: false,
             accent: Accent::Amber,
@@ -155,6 +171,9 @@ impl Preferences {
         clamp(&mut self.volume, VOLUME);
         clamp(&mut self.source_fallback_tries, FALLBACK_TRIES);
         clamp(&mut self.zoom, ZOOM);
+        if !TORRENT_CACHE.contains(&self.torrent_cache_mib) {
+            self.torrent_cache_mib = Self::default().torrent_cache_mib;
+        }
         self
     }
 
@@ -235,7 +254,9 @@ mod tests {
 
     #[test]
     fn missing_values_use_defaults_and_numbers_stay_in_range() {
-        let saved = json!({ "subtitleSize": 900, "volume": 40, "skipButtonPlacement": "right" });
+        let saved = json!({
+            "subtitleSize": 900, "volume": 40, "skipButtonPlacement": "right", "torrentCacheMib": 3,
+        });
         let read: Preferences = serde_json::from_value(saved).unwrap();
         let expected = Preferences {
             subtitle_size: 200,

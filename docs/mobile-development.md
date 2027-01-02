@@ -515,18 +515,25 @@ engine in a separate helper program. The web app plays HTTP sources only.
 Torrents play on any network, like other streams.
 The engine finds peers through DHT, the torrent's trackers, and a few public
 trackers, and connects over TCP and uTP. It disables uploads, inbound TCP, LAN
-discovery, and UPnP. It limits peers to 80, download speed to 8 MiB/s, and
-concurrent HTTP readers to four.
+discovery, and UPnP. Concurrent HTTP readers are limited to four.
+**Torrent connections** sets the other limits for the next torrent:
+
+| Profile | Peers | Download speed |
+| --- | --- | --- |
+| Soft | 40 | 4 MiB/s |
+| Balanced (default) | 80 | 8 MiB/s |
+| Fast | 160 | 16 MiB/s |
 
 A torrent gets 90 seconds to start before the error panel appears, and other sources
 get 30. The opening cover shows what a torrent is waiting for. It keeps loading behind
 the panel, so Retry goes on waiting instead of starting over.
 
 Storage is temporary. Only the selected file is downloaded, along with the pieces
-it shares with its neighbors. The cache holds up to 2 GiB, or less when that would
-leave under 512 MiB free. A video that fits is downloaded whole. When playback starts
-on mobile data, a hotspot, or in Low Data Mode, the cache is 512 MiB, so that less is
-downloaded and never watched.
+it shares with its neighbors. The cache holds up to 2 GiB, or what **Torrent cache
+size** says (512 MiB to 10 GiB), and less when that would leave under 512 MiB free.
+A video that fits is downloaded whole. When playback starts on mobile data, a hotspot,
+or in Low Data Mode, the cache is 512 MiB at most, so that less is downloaded and never
+watched.
 
 A larger video is kept only around the viewer (`packages/p2p/src/cache.rs`). Three
 quarters of the cache are for the part ahead, shared between open readers. Every
@@ -539,8 +546,9 @@ video must fit.
 
 Playback stops when other apps leave under 256 MiB free. Closing, switching,
 cancellation, or turning off P2P sources stops the engine and deletes its session
-directory. The next engine start sweeps abandoned directories
-under an exclusive cache lock.
+directory. An app that is killed leaves its directory behind. The next engine start,
+or **Clear** in the settings, sweeps those under an exclusive cache lock. Clearing never
+touches the torrent that is open.
 
 For a local, owned-video integration fixture:
 

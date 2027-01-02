@@ -17,6 +17,18 @@ class DevicePreferencesTest {
     }
 
     @Test
+    fun torrentSettingsKeepTheEnginesDefaultsUntilChosen() {
+        val store = MemorySettingsStore()
+        val repository = DevicePreferencesRepository(store)
+        assertEquals(2048L * 1024 * 1024, repository.load().torrentCacheSize.bytes)
+        assertEquals("balanced", repository.load().torrentConnections.id)
+        val saved = repository.save(repository.load().copy(torrentCacheSize = TorrentCacheSize.Mb512, torrentConnections = TorrentConnections.Fast))
+        assertEquals(saved, repository.load())
+        store.put("preferences.v1.torrent-cache-size", "Gb3")
+        assertEquals(TorrentCacheSize.Gb2, repository.load().torrentCacheSize)
+    }
+
+    @Test
     fun accentColorFallsBackToAmberAndRoundTrips() {
         val store = MemorySettingsStore()
         store.put("preferences.v1.accent-color", "Chartreuse")

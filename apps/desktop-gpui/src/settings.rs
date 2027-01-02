@@ -9,6 +9,7 @@ mod integrations;
 mod migrate;
 mod pins;
 mod profile;
+mod torrents;
 
 use crate::{
     api::{Accounts, Addon, Api, Profile},
@@ -24,6 +25,7 @@ use crate::{
     select::select,
     slider::{Look, slider},
     theme::{self, alpha, icon},
+    torrent,
     zoom::px,
 };
 use account::AccountSettings;
@@ -38,6 +40,7 @@ use home_rows::HomeRows;
 use integrations::Integrations;
 use profile::ProfileSettings;
 use std::{ops::RangeInclusive, sync::Arc, time::Duration};
+use torrents::TorrentCache;
 
 const REPOSITORY: &str = "https://github.com/conduit-media/conduit";
 /// The space between columns, between sections and beside the content.
@@ -150,7 +153,8 @@ const ENTRIES: [Entry; 10] = [
         group: "General",
         title: "Playback",
         keywords: "player subtitles and behavior audio language autoplay volume \
-                   resume stream source auto select forced still watching skip intro outro",
+                   resume stream source auto select forced still watching skip intro outro \
+                   torrent p2p cache peers connections",
         icon: "circle-play",
     },
     Entry {
@@ -212,6 +216,8 @@ enum Content {
     Discovery(Option<Entity<Collections>>, Entity<HomeRows>),
     Integrations(Entity<Integrations>),
     Data(Entity<DataSettings>),
+    /// Builds without the torrent helper have no cache to show.
+    Playback(Option<Entity<TorrentCache>>),
     Plain,
 }
 
@@ -313,6 +319,10 @@ impl SettingsPage {
             Page::Data => {
                 let profile = self.profile.clone();
                 Content::Data(cx.new(|cx| DataSettings::new(api, this, profile, cx)))
+            }
+            Page::Playback => {
+                let cache = torrent::available().then(|| cx.new(TorrentCache::new));
+                Content::Playback(cache)
             }
             _ => Content::Plain,
         };
@@ -644,7 +654,13 @@ impl SettingsPage {
         columns(wide, sources, rows)
     }
 
-    fn playback(&self, now: &Preferences, wide: bool, cx: &mut Context<Self>) -> Div {
+    fn playback(
+        &self,
+        now: &Preferences,
+        cache: Option<&Entity<TorrentCache>>,
+        wide: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let player = titled(
             "Player",
             [
@@ -812,7 +828,12 @@ impl SettingsPage {
                 .into_any_element(),
             ],
         );
-        columns(wide, sections([player, autoplay]), tracks)
+        let torrents = cache.map(|cache| self.torrents(now, cache, cx));
+        columns(
+            wide,
+            sections([player, autoplay].into_iter().chain(torrents)),
+            tracks,
+        )
     }
 
     fn advanced(&self, now: &Preferences, cx: &mut Context<Self>) -> Div {
@@ -1023,7 +1044,7 @@ pub fn labeled(
 }
 
 /// A row with a label and a description.
-fn row(label: &'static str, description: &'static str) -> Div {
+fn row(label: &'static str, description: impl Into<SharedString>) -> Div {
     div()
         .p(px(20.))
         .flex()
@@ -1213,7 +1234,7 @@ impl Render for SettingsPage {
             }
             (Content::Integrations(integrations), _) => div().child(integrations.clone()),
             (Content::Data(data), _) => div().child(data.clone()),
-            (_, Page::Playback) => self.playback(&preferences, wide, cx),
+            (Content::Playback(cache), _) => self.playback(&preferences, cache.as_ref(), wide, cx),
             (_, Page::Advanced) => self.advanced(&preferences, cx),
             (_, Page::About) => about(self.accounts.tmdb),
             _ => self.appearance(&preferences, cx),

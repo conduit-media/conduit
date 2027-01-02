@@ -208,7 +208,7 @@ internal fun TvOptionDialog(
                         modifier = Modifier.fillMaxWidth().then(if (index == selectedIndex) Modifier.focusRequester(initial) else Modifier),
                     ) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(name, color = Color.White, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Text(name, color = Color.White, style = MaterialTheme.typography.bodyLarge, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                             if (key == selectedKey) Icon(Icons.Rounded.Check, "Selected", tint = TvColors.Amber, modifier = Modifier.size(18.dp))
                         }
                     }
