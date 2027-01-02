@@ -757,6 +757,7 @@ internal fun LazyListScope.playbackSettings(preferences: DevicePreferences, upda
             ResumeBehavior.entries.firstOrNull { it.name == key }?.let { update(preferences.copy(resumeBehavior = it)) }
         }
     }
+    item { TvSettingToggle("Offer to resume on reopen", "After the app closes during playback", preferences.resumeOnReopen) { update(preferences.copy(resumeOnReopen = it)) } }
     item { TvSettingToggle("Auto-select saved streams", "Reuse the last selected stream when it is available", preferences.autoSelectSavedStreams) { update(preferences.copy(autoSelectSavedStreams = it)) } }
     item { TvSettingToggle("Automatically select streams", "Choose sources for Next and queued playback", preferences.autoSelectNextStreams) { update(preferences.copy(autoSelectNextStreams = it)) } }
     item {

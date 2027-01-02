@@ -28,6 +28,8 @@ export interface DevicePreferences {
   autoSelectSavedStreams: boolean
   /** How many other sources are tried when one fails. 0 turns it off. */
   sourceFallbackTries: number
+  /** Offers the title that was playing when the app closed. */
+  resumeOnReopen: boolean
   skipSegments: boolean
   skipButtonPlacement: SkipButtonPlacement
   lastStreamAddonId?: string
@@ -74,6 +76,7 @@ export const defaultPreferences: DevicePreferences = {
   readAheadSeconds: 30,
   autoSelectSavedStreams: false,
   sourceFallbackTries: 3,
+  resumeOnReopen: false,
   skipSegments: true,
   skipButtonPlacement: "left",
   autoplay: true,

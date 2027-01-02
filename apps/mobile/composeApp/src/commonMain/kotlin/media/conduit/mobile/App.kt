@@ -1010,6 +1010,7 @@ private fun AppShell(
     }
     val signOut: () -> Unit = {
         playbackSession.close(saveProgress = false)
+        OpenTitleStore(secureStore).save(null)
         appScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         onSignOutRequested()
     }
@@ -1455,6 +1456,20 @@ private fun AppShell(
             },
             ::appScreenMotion,
         )
+        val reopenOffer = rememberReopenOffer(
+            store = secureStore,
+            session = playbackSession,
+            profileId = activeProfile?.id,
+            entries = homeCache.continueWatching.value,
+            enabled = preferences.resumeOnReopen,
+            visible = !initialLoading && if (tv != null) state.destination == AppDestination.Home else bottomChromeVisible,
+            titleOpen = selectedMedia != null,
+            onPlay = {
+                openLibraryEntry(it.item, it.targetVideoId)
+                // Nothing opens when a downloaded copy plays.
+                if (selectedMedia != null) selectedMediaOpenMode = MediaOpenMode.Reopen
+            },
+        )
         if (tv != null) {
             tv.Shell(
                 TvShellModel(
@@ -1516,6 +1531,7 @@ private fun AppShell(
                     shareText = shareText,
                     onWatchParty = watchParty?.let { party -> { party.sheetOpen = true } },
                     overlayOpen = watchParty?.sheetOpen == true,
+                    reopenOffer = reopenOffer,
                 ),
             )
         } else Scaffold(
@@ -1657,6 +1673,12 @@ private fun AppShell(
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
+        if (tv == null) ReopenPrompt(
+            offer = reopenOffer,
+            visible = !keyboardVisible,
+            aboveNavigation = appBottomNavigationVisible,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
         PlaybackSessionHost(
             controller = playbackSession,
             preferences = preferences,

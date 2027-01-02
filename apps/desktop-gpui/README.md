@@ -59,6 +59,7 @@ that came before it alone:
 - `server.json`: the chosen server, unless it is the default one
 - `titles.json`: the audio, subtitles and subtitle delay picked per title
 - `preferences.json`: the settings of this device
+- `open-title.json`: the title that is playing, to offer it again if the app closes
 - `profile.json`: the profile that was open last
 - `updates.json`: the dismissed update notices
 - `app-updates.json`: the update track, and whether the app checks by itself

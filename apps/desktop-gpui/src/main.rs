@@ -53,6 +53,7 @@ mod prompt;
 mod queue;
 mod queue_panel;
 mod ratings;
+mod reopened;
 mod scrollbar;
 mod search;
 mod select;
@@ -106,6 +107,7 @@ use posters::{Collect, OpenTitle, Posters, Start};
 use profiles::{CreateEvent, CreateProfile, MenuEvent, ProfileMenu};
 use queue::{Queue, QueueItem};
 use queue_panel::{QueueEvent, QueuePanel};
+use reopened::{Playing, ReopenCard};
 use search::Search;
 use settings::{Page as SettingsSection, SettingsEvent, SettingsPage};
 use sign_in::SignIn;
@@ -150,6 +152,9 @@ struct Conduit {
     opening: Task<()>,
     /// The profile that was just added here, which opens without its PIN.
     added: Option<String>,
+    /// What was playing when the app closed, until it is offered or something else opens.
+    reopened: Option<Playing>,
+    reopen_card: Option<Entity<ReopenCard>>,
     /// Home and Discover show add-ons or rows that have changed since.
     outdated: bool,
     /// The sidebar entry under the mouse, which shows its label.
@@ -264,6 +269,8 @@ impl Conduit {
             connecting: Task::ready(()),
             opening: Task::ready(()),
             added: None,
+            reopened: None,
+            reopen_card: None,
             outdated: false,
             hovered: None,
         };
@@ -281,6 +288,10 @@ impl Conduit {
             }
         })
         .detach();
+        if !matches!(start, Opening::File(_)) {
+            let playing = Playing::take();
+            app.reopened = playing.filter(|_| preferences::get().resume_on_reopen);
+        }
         match start {
             Opening::File(url) => {
                 let name = Path::new(&url).file_name().and_then(|name| name.to_str());
@@ -651,6 +662,12 @@ impl Conduit {
         let updates =
             cx.new(|cx| Updates::new(app, api.clone(), &accounts.email, party.clone(), cx));
         cx.observe(&updates, |_, _, cx| cx.notify()).detach();
+        let playing = self.reopened.clone();
+        self.reopen_card = playing
+            .filter(|playing| playing.profile_id == profile.id)
+            .map(|playing| {
+                cx.new(|cx| ReopenCard::new(playing, library.clone(), posters.clone(), cx))
+            });
         let account = Account {
             posters,
             discover,
@@ -977,6 +994,8 @@ impl Conduit {
 
     /// Every title opens and plays through here, so this is where an age limit holds.
     fn show_details(&mut self, open: OpenTitle, window: &mut Window, cx: &mut Context<Self>) {
+        self.reopened = None;
+        self.reopen_card = None;
         let Page::Home(_, account) = &self.page else {
             return;
         };
@@ -1145,6 +1164,12 @@ impl Conduit {
         account.queue.update(cx, |queue, cx| {
             queue.started(&watching.media_id, &watching.video_id, cx)
         });
+        let playing = Playing {
+            profile_id: account.profile.id.clone(),
+            media_type: watching.media_type.clone(),
+            media_id: watching.media_id.clone(),
+        };
+        playing.remember();
         self.play(source, Some((title, extras)), window, cx);
         if let (Some(player), Some(notice)) = (&self.player, playback.notice.clone()) {
             player.update(cx, |player, cx| player.show_notice(notice, cx));
@@ -1440,6 +1465,7 @@ impl Conduit {
             window.remove_window();
             return;
         }
+        Playing::forget();
         self.leave_video(cx);
         if let Page::Home(_, account) = &self.page {
             let party = account.party.clone();
@@ -1469,6 +1495,8 @@ impl Conduit {
         }
         Session::forget();
         answers::forget();
+        self.reopened = None;
+        self.reopen_card = None;
         self.section = Section::Home;
         self.details = None;
         self.queue_panel = None;
@@ -1789,6 +1817,7 @@ impl Conduit {
             .child(header)
             .children(outdated)
             .child(content)
+            .children(self.reopen_card.clone())
             .children(drawer)
             .children(profile_menu)
             .children(dialog)

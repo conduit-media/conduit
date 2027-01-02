@@ -110,6 +110,7 @@ import type { WatchPartySessionResponse } from "../lib/watch-party-api"
 import { EmptyState } from "./ui/empty-state"
 import { useDarkLogo } from "../lib/logo-contrast"
 import { cn } from "../lib/utils"
+import { endReopenOffer, useOpenTitle } from "../lib/reopen"
 
 interface ResolvedStream extends Stream {
   key: string
@@ -143,6 +144,7 @@ export function MediaDetails({
   streamSelectionReturnToHome = false,
   autoResumeOnOpen = true,
   tuneLive = false,
+  reuseSavedStream = false,
   startQueued = false,
 }: {
   accountId?: string
@@ -167,6 +169,8 @@ export function MediaDetails({
   autoResumeOnOpen?: boolean
   /** Open the sole playable stream immediately and return to the channel list on close. */
   tuneLive?: boolean
+  /** Plays the saved stream right away, whatever the settings say. */
+  reuseSavedStream?: boolean
   /** Opened from the queue: start the target video on an automatic source right away. */
   startQueued?: boolean
 }) {
@@ -233,7 +237,7 @@ export function MediaDetails({
     () => fillCinemetaGaps(metadata.data ?? normalizeMetaItem(item, item), liveDetails.data),
     [item, liveDetails.data, metadata.data],
   )
-  const autoSelectSavedStreams = readPreferences().autoSelectSavedStreams
+  const autoSelectSavedStreams = reuseSavedStream || readPreferences().autoSelectSavedStreams
   const videos = meta.videos ?? []
   const selectedVideo = videos.find((video) => video.id === selectedVideoId)
   const nextEpisode = selectedVideo ? adjacentSeriesVideo(videos, selectedVideo.id, 1) : undefined
@@ -917,6 +921,8 @@ export function MediaDetails({
   // A queued item leaves the queue once its playback starts, however it was
   // opened. The guard keeps a failed write from being retried in a loop.
   const playingKey = playing?.key
+  useOpenTitle(Boolean(playing), { profileId, mediaType: item.type, mediaId: item.id })
+  useEffect(endReopenOffer, [])
   useEffect(() => {
     if (!playingKey || !activeVideoId) return
     const remaining = queueAfterPlaybackStarted(queue.items, item.id, activeVideoId)

@@ -800,6 +800,13 @@ function PlaybackSettings({ preferences, update }: PreferencePageProps) {
           </SettingRow>
           <Divider />
           <SettingToggle
+            label="Offer to resume on reopen"
+            description="After the app closes during playback."
+            checked={preferences.resumeOnReopen}
+            onChange={(value) => update("resumeOnReopen", value)}
+          />
+          <Divider />
+          <SettingToggle
             label="Auto-select saved streams"
             description="Reuse the last selected stream when it is available."
             checked={preferences.autoSelectSavedStreams}
@@ -2133,6 +2140,7 @@ function importedPreferences(
       next[key] = Math.max(min, Math.min(max, value[key]))
   for (const key of [
     "autoSelectSavedStreams",
+    "resumeOnReopen",
     "skipSegments",
     "autoplay",
     "askStillWatching",

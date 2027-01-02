@@ -351,7 +351,7 @@ impl Details {
     fn auto_select(&mut self) {
         let video_id = Some(self.video_id().to_owned());
         let wanted = !matches!(self.open.start, Start::Details | Start::Automatic)
-            && preferences::get().auto_select_saved_streams
+            && (self.open.start == Start::Reopened || preferences::get().auto_select_saved_streams)
             && self.auto_selected != video_id;
         self.auto_selected = video_id;
         self.resume = if wanted {
@@ -687,7 +687,7 @@ impl Details {
     /// Leaves the wait for a source: to where the title was opened to play, or
     /// else to the sources.
     fn stop_starting(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.open.start, Start::Saved | Start::Automatic) {
+        if self.continues() || self.open.start == Start::Automatic {
             cx.emit(DetailsEvent::Closed);
         } else {
             self.player_closed(cx);
@@ -767,9 +767,9 @@ impl Details {
             .map(|(_, source)| source)
     }
 
-    /// "Resume" was picked in Continue Watching, so there is nothing to ask.
+    /// "Resume" was picked in Continue Watching or the offer at the start, so there is nothing to ask.
     fn continues(&self) -> bool {
-        self.open.start == Start::Saved
+        matches!(self.open.start, Start::Saved | Start::Reopened)
     }
 
     /// Where a video starts, unless the answer to the question is another one.

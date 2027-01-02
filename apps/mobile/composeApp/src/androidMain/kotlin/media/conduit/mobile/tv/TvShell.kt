@@ -60,9 +60,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
+import media.conduit.mobile.ContinueWatchingEntry
 import media.conduit.mobile.LocalPlatformBackEnabled
 import media.conduit.mobile.PlatformBackHandler
 import media.conduit.mobile.PlaybackPresentation
+import media.conduit.mobile.ReopenCardContent
+import media.conduit.mobile.ReopenOffer
 import media.conduit.mobile.TvShellModel
 import media.conduit.mobile.account.ProfileSummary
 import media.conduit.mobile.foundation.AppAction
@@ -123,7 +126,8 @@ internal fun TvShell(model: TvShellModel) {
         exitArmed = false
     }
     var queueOpen by remember { mutableStateOf(false) }
-    val covered = model.detailsOpen || playerOpen || profilesOpen || queueOpen || model.overlayOpen
+    val reopening = model.reopenOffer.entry?.takeUnless { profilesOpen || queueOpen || model.overlayOpen }
+    val covered = reopening != null || model.detailsOpen || playerOpen || profilesOpen || queueOpen || model.overlayOpen
 
     // The page stays closed to focus until this effect hands focus back. Otherwise Android picks
     // a target itself when the layer above closes: the rail, or another card that scrolls the page.
@@ -134,7 +138,8 @@ internal fun TvShell(model: TvShellModel) {
     var handledRequest by remember { mutableIntStateOf(0) }
     LaunchedEffect(covered, page, pageRequest) {
         if (covered) {
-            if (!awaitingFocus) returnToRail = railFocused
+            // At launch the rail has the focus until the page has loaded, so the card leads to the page.
+            if (!awaitingFocus) returnToRail = railFocused && reopening == null
             awaitingFocus = true
             return@LaunchedEffect
         }
@@ -248,6 +253,7 @@ internal fun TvShell(model: TvShellModel) {
                     onClose = { queueOpen = false },
                 )
             }
+            if (reopening != null) TvReopenCard(reopening, model.reopenOffer, Modifier.align(Alignment.BottomEnd).padding(TvSpacing.Edge))
             if (exitArmed && railFocused && !covered) {
                 TvNotice("Press Back again to leave conduit", Modifier.align(Alignment.BottomCenter).padding(bottom = TvSpacing.Edge))
             }
@@ -255,6 +261,29 @@ internal fun TvShell(model: TvShellModel) {
                 TvNotice(data.visuals.message)
             }
         }
+    }
+}
+
+/** Has the focus while it is up: OK plays, and Back or an arrow leads back to the page. */
+@Composable
+private fun TvReopenCard(entry: ContinueWatchingEntry, offer: ReopenOffer, modifier: Modifier = Modifier) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocusWhenReady() }
+    PlatformBackHandler(onBack = offer.onDismiss)
+    TvFocusable(
+        onClick = offer.onPlay,
+        shape = RoundedCornerShape(12.dp),
+        container = { Color(0xFF18181B) },
+        modifier = modifier
+            .width(400.dp)
+            .focusRequester(focus)
+            .onPreviewKeyEvent { event ->
+                val arrow = event.key in setOf(Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight)
+                if (arrow && event.type == KeyEventType.KeyDown) offer.onDismiss()
+                arrow
+            },
+    ) {
+        Column(Modifier.clip(RoundedCornerShape(12.dp))) { ReopenCardContent(entry) }
     }
 }
 

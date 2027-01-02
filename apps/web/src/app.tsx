@@ -35,6 +35,7 @@ import { heroTitles } from "./lib/home-hero"
 import { trailerOf } from "./lib/trailers"
 import { arrangeHomeRows, type HomeRow } from "./lib/home-rows"
 import { ProfileLockScreen } from "./components/profile-lock-screen"
+import { ReopenPrompt } from "./components/reopen-prompt"
 import { ProfileSwitcher } from "./components/profile-switcher"
 import { Button } from "./components/ui/button"
 import { Card } from "./components/ui/card"
@@ -1252,6 +1253,8 @@ interface MediaSelection {
   progress?: WatchProgress
   /** Open the details page without auto-resuming a saved source. */
   detailsOnly?: boolean
+  /** Play the saved source right away, whatever the settings say. */
+  reopened?: boolean
   /** Set when opened from the queue; counts queued opens to key remounts. */
   queued?: number
 }
@@ -1489,6 +1492,8 @@ function ProfileApp({
             initialVideoId={watchPartyLaunch?.media?.videoId ?? selection?.videoId}
             initialProgress={selection?.progress}
             autoResumeOnOpen={!selection?.detailsOnly}
+            reuseSavedStream={selection?.reopened}
+            streamSelectionReturnToHome={selection?.reopened}
             startQueued={!watchPartyItem && selection?.queued !== undefined}
             initialWatchPartyParty={watchPartyLaunch?.party}
             initialWatchPartySession={watchPartyLaunch?.session}
@@ -1503,6 +1508,13 @@ function ProfileApp({
           />
         </RatingGate>
       )}
+      <ReopenPrompt
+        profileId={profile.id}
+        addons={addons.data?.addons ?? []}
+        onPlay={(item, videoId, progress) =>
+          setSelection({ item, videoId, progress, reopened: true })
+        }
+      />
       {queueOpen && <QueueDrawer queue={queue} onClose={onQueueClose} onPlay={playQueued} />}
       {!(watchPartyItem ?? selection) && (
         <QueueNotice className="fixed bottom-24 left-1/2 -translate-x-1/2 md:bottom-6" />

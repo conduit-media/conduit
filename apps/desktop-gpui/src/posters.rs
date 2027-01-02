@@ -53,6 +53,8 @@ pub enum Start {
     Browse,
     /// The same, from where it was left, without asking.
     Saved,
+    /// The same, from its saved source whatever the settings say.
+    Reopened,
     /// Plays whichever source fits best.
     Automatic,
 }

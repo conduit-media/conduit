@@ -1015,7 +1015,7 @@ internal fun MediaDetailsScreen(
     var playbackAttemptId by remember(item.id) { mutableStateOf(playbackSession.currentAttemptId) }
     var streamVideoId by remember(item.id) { mutableStateOf<String?>(null) }
     var resumePosition by remember(item.id) { mutableStateOf(0L) }
-    var explicitResume by remember(item.id) { mutableStateOf(openMode == MediaOpenMode.AutoResume) }
+    var explicitResume by remember(item.id) { mutableStateOf(openMode == MediaOpenMode.AutoResume || openMode == MediaOpenMode.Reopen) }
     var resumePrompt by remember(item.id) { mutableStateOf<Pair<Long, CompletableDeferred<Long?>>?>(null) }
     var resolvedResumeAttempt by remember(item.id) { mutableStateOf<Triple<PlaybackIdentity, Long?, Long>?>(null) }
     var currentAddonId by remember(item.id) { mutableStateOf<String?>(null) }
@@ -1043,7 +1043,7 @@ internal fun MediaDetailsScreen(
     var prefetchedStreams by remember(item.id) { mutableStateOf<Map<String, Result<List<StreamSource>>>>(emptyMap()) }
     var prefetchedStreamVideoIds by remember(item.id) { mutableStateOf<Set<String>>(emptySet()) }
     var interactiveBackRestore by remember(item.id) { mutableStateOf<(() -> Unit)?>(null) }
-    val autoResumeRequested = openMode == MediaOpenMode.AutoResume || openMode == MediaOpenMode.Queue
+    val autoResumeRequested = openMode != MediaOpenMode.Details
     val effectiveInitialVideoId = effectiveResumeVideoId(
         initialVideoId,
         snapshot?.progress.orEmpty(),
@@ -4668,6 +4668,7 @@ internal fun PlaybackSettingsScreen(platform: PlatformInfo, preferences: DeviceP
                 SettingsValueAction("Player engine", preferences.androidPlaybackEngine.label) { enginePicker = true }
             }
             SettingsValueAction("Resume behavior", preferences.resumeBehavior.label) { resumePicker = true }
+            SettingsToggle("Offer to resume on reopen", "After the app closes during playback", preferences.resumeOnReopen) { update(preferences.copy(resumeOnReopen = it)) }
             if (platform.name.isIosPlatformName()) {
                 SettingsToggle(
                     "Play audio alongside other apps",

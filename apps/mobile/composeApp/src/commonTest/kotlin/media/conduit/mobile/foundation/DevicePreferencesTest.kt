@@ -186,6 +186,16 @@ class DevicePreferencesTest {
     }
 
     @Test
+    fun resumeOnReopenDefaultsOffAndRoundTrips() {
+        val repository = DevicePreferencesRepository(MemorySettingsStore())
+        assertEquals(false, repository.load().resumeOnReopen)
+
+        repository.save(repository.load().copy(resumeOnReopen = true))
+
+        assertEquals(true, repository.load().resumeOnReopen)
+    }
+
+    @Test
     fun savedStreamSelectionRoundTripsAsADevicePreference() {
         val store = MemorySettingsStore()
         val repository = DevicePreferencesRepository(store)

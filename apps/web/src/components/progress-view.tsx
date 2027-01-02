@@ -199,8 +199,54 @@ type SelectContinueWatching = (
 
 type ContinueWatchingEntry = ReturnType<typeof useContinueWatchingEntries>[number]
 
+/** What an entry plays and shows. Without a video there is nothing to play yet. */
+export function continueWatchingTarget(
+  { item, meta: metadata, state }: ContinueWatchingEntry,
+  blurEpisodes: boolean,
+) {
+  const meta = metadata ?? toCatalogItem(item)
+  const videoId =
+    state.kind === "in-progress"
+      ? item.videoId
+      : state.kind === "new-episode" || state.kind === "next-up"
+        ? state.video.id
+        : undefined
+  const catalogItem: CatalogItem = {
+    id: item.mediaId,
+    type: item.mediaType,
+    name: item.name,
+    poster: meta.poster ?? item.poster,
+    background: meta.background,
+  }
+  const images: PreviewSource[] = [
+    {
+      src: state.video?.thumbnail,
+      fit: "cover",
+      blurred: blurEpisodes && isUnseenEpisode(item, state),
+    },
+    { src: catalogItem.background, fit: "cover" },
+    { src: catalogItem.poster, fit: "contain" },
+  ]
+  return {
+    catalogItem,
+    videoId,
+    // Next-up entries do not have a row for the target episode yet. Keep the
+    // completed anchor row so playback can carry its saved source forward.
+    progress: videoId === undefined ? undefined : item,
+    season: state.video?.season ?? item.season,
+    episode: state.video?.episode ?? item.episode,
+    episodeTitle: state.video?.title ?? item.videoTitle,
+    percent:
+      state.kind === "in-progress" && item.durationMs > 0
+        ? Math.min(100, (item.positionMs / item.durationMs) * 100)
+        : 0,
+    badge: continueWatchingBadge(item, state, !!metadata),
+    images,
+  }
+}
+
 function ContinueWatchingCard({
-  entry: { item, meta: metadata, state },
+  entry,
   profileId,
   posterColumns,
   blurEpisodes,
@@ -213,37 +259,12 @@ function ContinueWatchingCard({
   blurEpisodes: boolean
   onSelect: SelectContinueWatching
 }) {
-  const meta = metadata ?? toCatalogItem(item)
-  const targetVideoId =
-    state.kind === "in-progress"
-      ? item.videoId
-      : state.kind === "new-episode" || state.kind === "next-up"
-        ? state.video.id
-        : undefined
-  // Next-up entries do not have a row for the target episode yet. Keep the
-  // completed anchor row so playback can carry its saved source forward.
-  const selectedProgress =
-    state.kind === "in-progress" || state.kind === "new-episode" || state.kind === "next-up"
-      ? item
-      : undefined
-  const catalogItem: CatalogItem = {
-    id: item.mediaId,
-    type: item.mediaType,
-    name: item.name,
-    poster: meta.poster ?? item.poster,
-    background: meta.background,
-  }
+  const { item, state } = entry
+  const target = continueWatchingTarget(entry, blurEpisodes)
+  const { catalogItem, videoId, progress, season, episode, percent, badge, images } = target
+  const episodeTitle = target.episodeTitle ?? (item.mediaType === "series" ? undefined : "Movie")
   const open = (mode: ContinueWatchingOpenMode = "resume") =>
-    onSelect(catalogItem, targetVideoId, selectedProgress, mode)
-  const badge = continueWatchingBadge(item, state, !!metadata)
-  const season = state.video?.season ?? item.season
-  const episode = state.video?.episode ?? item.episode
-  const episodeTitle =
-    state.video?.title ?? item.videoTitle ?? (item.mediaType === "series" ? undefined : "Movie")
-  const percent =
-    state.kind === "in-progress" && item.durationMs > 0
-      ? Math.min(100, (item.positionMs / item.durationMs) * 100)
-      : 0
+    onSelect(catalogItem, videoId, progress, mode)
   const badgeView = badge && (
     <span
       className={`absolute rounded-md ${
@@ -316,18 +337,7 @@ function ContinueWatchingCard({
         aria-label={continueWatchingAriaLabel(item, state)}
         onClick={() => open("resume")}
       >
-        <PreviewImage
-          sources={[
-            {
-              src: state.video?.thumbnail,
-              fit: "cover",
-              blurred: blurEpisodes && isUnseenEpisode(item, state),
-            },
-            { src: catalogItem.background, fit: "cover" },
-            { src: catalogItem.poster, fit: "contain" },
-          ]}
-          alt=""
-        />
+        <PreviewImage sources={images} alt="" />
         <span className="absolute inset-0 bg-gradient-to-t from-black via-black/15 to-transparent" />
         {badgeView}
         <span className="absolute bottom-3 left-3 right-11">
@@ -676,7 +686,13 @@ function continueWatchingAriaLabel(item: WatchProgress, state: ContinueWatchingS
 
 type PreviewSource = { src?: string; fit: "cover" | "contain"; blurred?: boolean }
 
-function PreviewImage({ sources, alt }: { sources: PreviewSource[]; alt: string }) {
+export function PreviewImage({
+  sources,
+  alt,
+}: {
+  sources: PreviewSource[]
+  alt: string
+}) {
   const [failed, setFailed] = useState<string[]>([])
   const source = sources.find((candidate): candidate is PreviewSource & { src: string } =>
     Boolean(candidate.src && !failed.includes(candidate.src)),

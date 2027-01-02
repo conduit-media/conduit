@@ -7,6 +7,7 @@ import { App } from "./app"
 import { ElectronPlayerOverlay } from "./components/electron-player-overlay"
 import { usesPlayerOverlayWindow, type PlayerOverlayMedia } from "./lib/desktop"
 import { initializeCore } from "./lib/core"
+import { offerOpenTitle } from "./lib/reopen"
 import { trackViewerInput } from "./lib/still-watching"
 import "./styles.css"
 
@@ -97,6 +98,7 @@ function DesktopTitleBar() {
 }
 
 void initializeCore().then(() => {
+  if (overlayMedia === undefined) void offerOpenTitle()
   ReactDOM.createRoot(document.getElementById("root")!).render(
     overlayMedia !== undefined ? (
       <ElectronPlayerOverlay initialMedia={overlayMedia} />

@@ -679,6 +679,14 @@ impl SettingsPage {
                 )
                 .into_any_element(),
                 self.toggle(
+                    "Offer to resume on reopen",
+                    "After the app closes during playback.",
+                    now.resume_on_reopen,
+                    |preferences, on| preferences.resume_on_reopen = on,
+                    cx,
+                )
+                .into_any_element(),
+                self.toggle(
                     "Auto-select saved streams",
                     "Reuse the last selected stream when it is available.",
                     now.auto_select_saved_streams,
