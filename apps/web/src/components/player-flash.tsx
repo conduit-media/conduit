@@ -4,10 +4,10 @@ import { useCallback, useEffect, useRef, useState } from "react"
 export function usePlayerFlash() {
   const [message, setMessage] = useState<string>()
   const timer = useRef<number | undefined>(undefined)
-  const flash = useCallback((next: string) => {
+  const flash = useCallback((next: string, duration = 900) => {
     setMessage(next)
     window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => setMessage(undefined), 900)
+    timer.current = window.setTimeout(() => setMessage(undefined), duration)
   }, [])
   useEffect(() => () => window.clearTimeout(timer.current), [])
   return [message, flash] as const

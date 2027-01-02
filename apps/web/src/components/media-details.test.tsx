@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 
-import { act } from "react"
+import { act, type ComponentProps } from "react"
 import { createRoot } from "react-dom/client"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { afterEach, expect, it, vi } from "vitest"
-import type { InstalledAddon } from "../lib/api"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import type { InstalledAddon, WatchProgress } from "../lib/api"
+import { loadStreams } from "../lib/core"
+import { playbackSourceForStream } from "../lib/stream-selection"
 import { MediaDetails } from "./media-details"
 
 ;(
@@ -18,6 +20,7 @@ vi.mock("../lib/api", async (original) => ({
 
 vi.mock("../lib/core", async (original) => ({
   ...(await original<object>()),
+  loadStreams: vi.fn(),
   loadMeta: vi.fn(async (_url: string, type: string, id: string) => ({
     id,
     type,
@@ -50,9 +53,21 @@ const addons: InstalledAddon[] = [
   },
 ]
 
-afterEach(() => vi.unstubAllGlobals())
+const streamAddon: InstalledAddon = {
+  ...addons[0]!,
+  id: "streams",
+  manifestId: "streams",
+  manifestUrl: "https://streams.example/manifest.json",
+  manifest: { ...addons[0]!.manifest, name: "Streams", resources: ["stream"], types: ["movie"] },
+}
 
-async function open(id: string) {
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+  localStorage.clear()
+})
+
+async function open(id: string, props: Partial<ComponentProps<typeof MediaDetails>> = {}) {
   const container = document.createElement("div")
   const root = createRoot(container)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -65,11 +80,13 @@ async function open(id: string) {
           profileId="profile"
           onClose={() => undefined}
           onPlayQueued={() => undefined}
+          {...props}
         />
       </QueryClientProvider>,
     ),
   )
-  const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 30))))
+  const settle = () =>
+    act(async () => void (await new Promise((resolve) => setTimeout(resolve, 30))))
   await settle()
   const close = async () => {
     await act(async () => root.unmount())
@@ -130,4 +147,82 @@ it("keeps the title as it was when the live host fails", async () => {
   expect(container.textContent).toContain("Cut sho...")
   expect(fetchMock).toHaveBeenCalledTimes(1)
   await close()
+})
+
+describe("when the playing source fails", () => {
+  const streams = ["Broken", "Working", "Spare"].map((name) => ({
+    name,
+    url: `https://video.example/${name}.mp4`,
+  }))
+
+  async function playMovie(sourceFallbackTries: number) {
+    localStorage.setItem(
+      "conduit.device-preferences.v1",
+      JSON.stringify({ autoSelectSavedStreams: true, sourceFallbackTries }),
+    )
+    vi.stubGlobal("matchMedia", () => ({ addEventListener() {}, removeEventListener() {} }))
+    vi.spyOn(HTMLMediaElement.prototype, "textTracks", "get").mockReturnValue(
+      Object.assign(new EventTarget(), { length: 0 }) as TextTrackList,
+    )
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined)
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined)
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined)
+    vi.mocked(loadStreams).mockResolvedValue(streams)
+    const view = await open("movie", {
+      item: { id: "movie", type: "movie", name: "Movie" },
+      addons: [streamAddon],
+      initialProgress: {
+        mediaType: "movie",
+        mediaId: "movie",
+        videoId: "movie",
+        name: "Movie",
+        positionMs: 60_000,
+        durationMs: 600_000,
+        watched: false,
+        playbackSource: playbackSourceForStream({
+          ...streams[0],
+          key: "broken",
+          addonId: "streams",
+          addonName: "Streams",
+        }),
+      } as WatchProgress,
+    })
+    const video = () => view.container.querySelector("video")!
+    const fire = async (type: string) => {
+      await act(async () => void video().dispatchEvent(new Event(type)))
+      await view.settle()
+    }
+    return { ...view, video, fire }
+  }
+
+  it("goes on with the next one from the same place", async () => {
+    const { container, video, fire, close } = await playMovie(1)
+    expect(video().src).toContain("Broken")
+    await fire("playing")
+    Object.defineProperty(video(), "duration", { configurable: true, value: 600 })
+    await fire("durationchange")
+    video().currentTime = 123
+
+    await fire("error")
+    expect(video().src).toContain("Working")
+    expect(container.textContent).toContain("Source failed. Trying Working")
+    video().currentTime = 0
+    await fire("durationchange")
+    expect(video().currentTime).toBe(123)
+
+    await fire("error")
+    expect(container.querySelector("video")).toBeNull()
+    expect(container.textContent).toContain("Stopped after trying 1 other source.")
+    await close()
+  })
+
+  it("stays on the failed source when turned off", async () => {
+    const { container, video, fire, close } = await playMovie(0)
+    await fire("playing")
+    await fire("error")
+    expect(video().src).toContain("Broken")
+    expect(container.textContent).toContain("Could not play this stream")
+    expect(container.textContent).not.toContain("Try next source")
+    await close()
+  })
 })

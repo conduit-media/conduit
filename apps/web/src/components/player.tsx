@@ -20,10 +20,12 @@ import { readPreferences, writePreferences } from "../lib/preferences"
 import { playbackBufferState } from "../lib/playback-buffer"
 import { browserPlaybackError } from "../lib/playback-compatibility"
 import { playerHeading, type PlayerHeading } from "../lib/player-title"
+import { SOURCE_STALL_TIMEOUT_MS, SOURCE_START_TIMEOUT_MS } from "../lib/source-fallback"
 import { AUTO_SELECTION_STARTUP_TIMEOUT_MS } from "../lib/stream-selection"
 import { subtitlePositionForVideoScale, videoObjectFit, type VideoScale } from "../lib/video-scale"
 import { isLiveType } from "../lib/live-tv"
 import { usePlaybackProgress } from "../lib/progress"
+import { Button } from "./ui/button"
 import { usePlayerMediaSession } from "../lib/media-session"
 import {
   playerShortcut,
@@ -87,6 +89,13 @@ interface PlayerSubtitle extends Subtitle {
   embedded?: boolean
 }
 
+export interface SourceFailure {
+  /** Seconds, once the video had started or sought there. */
+  position?: number
+  /** The viewer pressed "Try next source". */
+  asked: boolean
+}
+
 interface AudioChoice {
   id: number
   display: AudioTrackDisplay
@@ -121,6 +130,9 @@ export function Player({
   autoRecoveryAttempt = false,
   onAutoRecoveryStarted,
   onAutoRecoveryFailed,
+  onSourceFailed,
+  startPosition,
+  notice,
   onClose,
   partySession,
   onWatchParty,
@@ -143,7 +155,10 @@ export function Player({
   onEnded?: (allowAutoplay?: boolean) => void | Promise<void>
   autoRecoveryAttempt?: boolean
   onAutoRecoveryStarted?: () => void
-  onAutoRecoveryFailed?: () => void
+  onAutoRecoveryFailed?: (position?: number) => void
+  onSourceFailed?: (failure: SourceFailure) => boolean
+  startPosition?: number
+  notice?: string
   onClose: () => void
   partySession?: WatchPartySession
   onWatchParty?: () => void
@@ -197,6 +212,9 @@ export function Player({
       autoRecoveryAttempt={autoRecoveryAttempt}
       onAutoRecoveryStarted={onAutoRecoveryStarted}
       onAutoRecoveryFailed={onAutoRecoveryFailed}
+      onSourceFailed={onSourceFailed}
+      startPosition={startPosition}
+      notice={notice}
       onClose={onClose}
       partySession={partySession}
       onWatchParty={onWatchParty}
@@ -224,6 +242,9 @@ function WebPlayer({
   autoRecoveryAttempt = false,
   onAutoRecoveryStarted,
   onAutoRecoveryFailed,
+  onSourceFailed,
+  startPosition,
+  notice,
   onClose,
   partySession,
   onWatchParty,
@@ -246,7 +267,10 @@ function WebPlayer({
   onEnded?: (allowAutoplay?: boolean) => void | Promise<void>
   autoRecoveryAttempt?: boolean
   onAutoRecoveryStarted?: () => void
-  onAutoRecoveryFailed?: () => void
+  onAutoRecoveryFailed?: (position?: number) => void
+  onSourceFailed?: (failure: SourceFailure) => boolean
+  startPosition?: number
+  notice?: string
   onClose: () => void
   partySession?: WatchPartySession
   onWatchParty?: () => void
@@ -335,6 +359,32 @@ function WebPlayer({
   onAutoRecoveryStartedRef.current = onAutoRecoveryStarted
   onAutoRecoveryFailedRef.current = onAutoRecoveryFailed
 
+  const sourceFailed = useRef(false)
+  // Before the saved position is known, the current one says nothing.
+  const reachedPosition = () =>
+    resumed.current || progress.isError ? mediaRef.current?.currentTime : undefined
+  const waitForNextSource = () => {
+    setPlaybackError(undefined)
+    setPlaybackStarted(false)
+    setWaiting(true)
+    mediaRef.current?.pause()
+  }
+  /** Gives way to another source, or shows [message]. */
+  const failSource = useEffectEvent((message: string) => {
+    if (sourceFailed.current) return
+    if (autoRecoveryAttempt && !autoRecoveryStarted.current) {
+      sourceFailed.current = true
+      reportAutoRecoveryFailure()
+      waitForNextSource()
+    } else if (onSourceFailed?.({ position: reachedPosition(), asked: false })) {
+      sourceFailed.current = true
+      waitForNextSource()
+    } else {
+      setWaiting(false)
+      setPlaybackError(message)
+    }
+  })
+
   const reportAutoRecoveryFailure = useCallback(() => {
     if (
       !autoRecoveryAttemptRef.current ||
@@ -343,14 +393,43 @@ function WebPlayer({
     )
       return
     autoRecoveryFailureReported.current = true
-    onAutoRecoveryFailedRef.current?.()
+    onAutoRecoveryFailedRef.current?.(resumed.current ? mediaRef.current?.currentTime : undefined)
   }, [])
 
   useEffect(() => {
     autoRecoveryStarted.current = false
     autoRecoveryFailureReported.current = false
+    sourceFailed.current = false
     setPlaybackStarted(false)
   }, [url])
+
+  const continueOnNextSource = useEffectEvent(() => {
+    if (notice) flash(notice, 4_000)
+    if (startPosition === undefined) return
+    // The new source reports its own duration, and only then can it seek.
+    resumed.current = false
+    setDuration(0)
+  })
+  useEffect(() => continueOnNextSource(), [url])
+
+  // Anything that still arrives restarts the limit. An automatic start has its own, shorter one.
+  const stalled =
+    preferences.sourceFallbackTries > 0 &&
+    waiting &&
+    !playbackError &&
+    (playbackStarted ? playing : !autoRecoveryAttempt)
+  useEffect(() => {
+    if (!stalled) return
+    const timeout = window.setTimeout(
+      () => {
+        // With enough to play, the browser is only waiting for the viewer to press play.
+        if ((mediaRef.current?.readyState ?? 0) < HTMLMediaElement.HAVE_FUTURE_DATA)
+          failSource("The source stopped sending the video.")
+      },
+      playbackStarted ? SOURCE_STALL_TIMEOUT_MS : SOURCE_START_TIMEOUT_MS,
+    )
+    return () => window.clearTimeout(timeout)
+  }, [stalled, playbackStarted, currentTime, bufferedEnd, url])
 
   useEffect(() => {
     if (!autoRecoveryAttempt) return
@@ -476,15 +555,18 @@ function WebPlayer({
 
   useEffect(() => {
     const video = mediaRef.current
-    if (resumed.current || !video || !duration || !progress.isSuccess) return
+    if (resumed.current || !video || !duration) return
+    if (startPosition === undefined && !progress.isSuccess) return
     resumed.current = true
-    if (partySession?.role === "guest" || !progress.data || progress.data.watched) return
-    const saved = progress.data.positionMs / 1000
+    if (partySession?.role === "guest") return
+    const saved =
+      startPosition ??
+      (progress.data && !progress.data.watched ? progress.data.positionMs / 1000 : 0)
     if (saved > 0 && saved < duration - 5) {
       video.currentTime = saved
       setCurrentTime(saved)
     }
-  }, [duration, progress.data, progress.isSuccess])
+  }, [duration, progress.data, progress.isSuccess, startPosition])
 
   /** Picks the preferred audio track once per stream, as soon as a matching track is listed. */
   const preferredAudioChoice = useCallback((choices: AudioChoice[]) => {
@@ -625,6 +707,7 @@ function WebPlayer({
       case "playing":
         fallbackRef.current = undefined
         setWaiting(false)
+        setPlaybackError(undefined)
         setPlaybackStarted(true)
         markAutoRecoveryStarted()
         break
@@ -635,9 +718,7 @@ function WebPlayer({
           fallback()
           break
         }
-        setWaiting(false)
-        reportAutoRecoveryFailure()
-        setPlaybackError(browserPlaybackError(target.error?.code))
+        failSource(browserPlaybackError(target.error?.code))
         break
       }
       case "waiting":
@@ -756,10 +837,7 @@ function WebPlayer({
           })
           hls.on(HlsPlayer.Events.AUDIO_TRACK_SWITCHED, (_, data) => setSelectedAudio(data.id))
           hls.on(HlsPlayer.Events.ERROR, (_, data) => {
-            if (data.fatal) {
-              reportAutoRecoveryFailure()
-              setPlaybackError(browserPlaybackError())
-            }
+            if (data.fatal) failSource(browserPlaybackError())
           })
           hls.loadSource(url)
           hls.attachMedia(video)
@@ -1239,6 +1317,18 @@ function WebPlayer({
           <div className="w-full max-w-lg rounded-xl border border-red-950 bg-zinc-950/95 p-6">
             <p className="font-medium text-red-400">Could not play this stream</p>
             <p className="mt-2 text-sm leading-6 text-zinc-400">{playbackError}</p>
+            {onSourceFailed && preferences.sourceFallbackTries > 0 && (
+              <Button
+                className="mt-4"
+                onClick={() => {
+                  sourceFailed.current = true
+                  onSourceFailed({ position: reachedPosition(), asked: true })
+                  waitForNextSource()
+                }}
+              >
+                Try next source
+              </Button>
+            )}
           </div>
         </div>
       ) : (

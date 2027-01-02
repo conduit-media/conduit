@@ -290,7 +290,7 @@ actual fun NativePlayer(
     var buffering by remember(player) { mutableStateOf(false) }
     var dragging by remember(player) { mutableStateOf(false) }
     var draggedPosition by remember(player) { mutableFloatStateOf(0f) }
-    var trackPanel by remember { mutableStateOf<Int?>(null) }
+    var trackPanel by remember(loadId, url) { mutableStateOf<Int?>(null) }
     var syncByEarOpen by remember { mutableStateOf(false) }
     val steadySurface = remember { SteadySurface() }
     val moving = interactiveResize || presentation == PlaybackPresentation.Mini
@@ -714,6 +714,7 @@ actual fun NativePlayer(
                     positionMs = mpvSnapshot.positionMs,
                     durationMs = mpvSnapshot.durationMs,
                     bufferedPositionMs = mpvSnapshot.bufferedPositionMs,
+                    waitingForData = mpvSnapshot.waitingForData,
                     videoWidth = mpvSnapshot.videoWidth,
                     videoHeight = mpvSnapshot.videoHeight,
                     streamDetails = mpvSnapshot.streamDetails.takeIf { readStreamDetails },
@@ -747,6 +748,7 @@ actual fun NativePlayer(
                     positionMs = player.currentPosition.coerceAtLeast(0),
                     durationMs = player.duration.coerceAtLeast(0),
                     bufferedPositionMs = player.bufferedPosition.coerceAtLeast(0),
+                    waitingForData = isBuffering && player.playWhenReady,
                     videoWidth = player.videoSize.width,
                     videoHeight = player.videoSize.height,
                     streamDetails = if (readStreamDetails && initialLoadComplete) player.streamDetails() else null,

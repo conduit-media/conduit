@@ -227,13 +227,13 @@ internal fun BoxScope.TvPlayerOverlays(model: TvPlayerModel) {
         } else if (model.buffering) {
             TvNotice("Buffering…", Modifier.align(Alignment.Center))
         }
-        session.notice?.let { TvNotice(it, Modifier.align(Alignment.TopCenter).padding(top = TvSpacing.Edge)) }
 
         val showBar = !blocked && (controlsVisible || seek.pending != null)
         LaunchedEffect(showBar) { model.engine.controlsShown = showBar }
         if (showBar) {
             Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = .8f), .3f to Color.Transparent, .5f to Color.Transparent, 1f to Color.Black.copy(alpha = .9f))))
         }
+        session.notice?.let { TvNotice(it, Modifier.align(Alignment.TopCenter).padding(top = TvSpacing.Edge)) }
         if (!blocked && controlsVisible) {
             TvPlayerClock(
                 remainingMs = ((playback.durationMs - playback.positionMs) / playback.rate.coerceAtLeast(.1)).toLong().takeIf { playback.durationMs > 0 },
@@ -446,11 +446,15 @@ private fun BoxScope.TvPlayerError(model: TvPlayerModel, message: String) {
         Text(model.session.errorTitle, color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Text(message, color = TvColors.Muted, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            val nextOffered = controller.nextSourceOffered
+            if (nextOffered) {
+                TvButton("Try next source", onClick = controller::tryNextSource, primary = true, modifier = Modifier.focusRequester(first))
+            }
             TvButton(
                 "Retry",
                 onClick = controller::retry,
-                primary = true,
-                modifier = Modifier.focusRequester(first),
+                primary = !nextOffered,
+                modifier = if (nextOffered) Modifier else Modifier.focusRequester(first),
             )
             TvButton("Choose source", onClick = controller::openSources)
             queueAfterSkip(model.snapshot?.queue.orEmpty(), model.session.targetIdentity, model.session.failedMidPlay)?.let { remaining ->

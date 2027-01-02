@@ -26,6 +26,8 @@ export interface DevicePreferences {
   subtitlePosition: number
   readAheadSeconds: number
   autoSelectSavedStreams: boolean
+  /** How many other sources are tried when one fails. 0 turns it off. */
+  sourceFallbackTries: number
   skipSegments: boolean
   skipButtonPlacement: SkipButtonPlacement
   lastStreamAddonId?: string
@@ -71,6 +73,7 @@ export const defaultPreferences: DevicePreferences = {
   subtitlePosition: 90,
   readAheadSeconds: 30,
   autoSelectSavedStreams: false,
+  sourceFallbackTries: 3,
   skipSegments: true,
   skipButtonPlacement: "left",
   autoplay: true,
@@ -115,6 +118,11 @@ export function readPreferences(storage: Storage = localStorage): DevicePreferen
         Number(value.readAheadSeconds ?? defaultPreferences.readAheadSeconds),
         10,
         120,
+      ),
+      sourceFallbackTries: clamp(
+        Number(value.sourceFallbackTries ?? defaultPreferences.sourceFallbackTries),
+        0,
+        10,
       ),
       accent: isAccent(value.accent) ? value.accent : defaultPreferences.accent,
       volume: clamp(Number(value.volume ?? defaultPreferences.volume), 0, 100),

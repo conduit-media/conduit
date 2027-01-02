@@ -463,10 +463,52 @@ class PlaybackSessionTest {
         )
 
         assertNull(failed.presentedError)
-        assertEquals(
-            "KSPlayer failed to open the stream",
-            failed.copy(recoveryError = "All sources failed").presentedError,
-        )
+        // That nothing is left to try says more than the last player's error.
+        assertEquals("All sources failed", failed.copy(recoveryError = "All sources failed").presentedError)
+    }
+
+    @Test
+    fun onlyAnAutomaticSourceIsReplacedWhenItFailsMidway() {
+        for (automatic in listOf(true, false)) {
+            val controller = PlaybackSessionController(TestScope())
+            val failures = mutableListOf<String>()
+            val request = PlaybackRequest(
+                identity = PlaybackIdentity("profile", "movie", "movie", "movie"),
+                url = "https://example.test/movie.mp4",
+                title = "Movie",
+                mediaName = "Movie",
+                autoRecoveryAttempt = automatic,
+            )
+            val callbacks = PlaybackSessionCallbacks(
+                persist = { _, _ -> },
+                playNext = {},
+                openEpisodes = {},
+                minimized = {},
+                closed = {},
+                autoRecoveryFailed = { failures += it },
+            )
+            controller.start(request, callbacks)
+            controller.attach(request.identity, callbacks, owner = Any())
+            val playing = PlaybackState(
+                positionMs = 60_000,
+                durationMs = 600_000,
+                loading = false,
+                playing = true,
+                videoWidth = 1_920,
+                videoHeight = 1_080,
+            )
+            controller.updatePlayback(playing)
+            val failed = playing.copy(playing = false, error = "Connection lost")
+            controller.updatePlayback(failed)
+            controller.updatePlayback(failed)
+
+            assertEquals(if (automatic) listOf("Connection lost") else emptyList(), failures)
+            assertTrue(controller.nextSourceOffered)
+            if (!automatic) {
+                controller.tryNextSource()
+                assertEquals(listOf("Connection lost"), failures)
+            }
+        }
     }
 
     @Test
@@ -490,7 +532,7 @@ class PlaybackSessionTest {
             ),
         )
 
-        controller.exhaustAutoRecovery(controller.state.sessionId, "All sources failed")
+        controller.failLoad("All sources failed")
 
         assertEquals(PlaybackPresentation.FullScreen, controller.state.presentation)
         // A source that times out reports no player error, so the message alone must open the panel.
@@ -555,7 +597,7 @@ class PlaybackSessionTest {
             callbacks,
         )
         assertNotNull(controller.state.presentedError)
-        controller.exhaustAutoRecovery(controller.state.sessionId, "All sources failed")
+        controller.failLoad("All sources failed")
         assertEquals("All sources failed", controller.state.presentedError)
         controller.playQueueItem(next)
 
@@ -617,6 +659,16 @@ class PlaybackSessionTest {
         )
     }
 
+    @Test
+    fun anotherSourceOfALiveChannelStartsLive() {
+        val identity = PlaybackIdentity("profile", "tv", "channel", "channel")
+        val session = PlaybackSessionState(
+            request = PlaybackRequest(identity, "https://example.test/one.m3u8", title = "One", mediaName = "One"),
+            playback = PlaybackState(loading = false, playing = true, positionMs = 40_000, durationMs = 60_000),
+        )
+        assertEquals(0, sourceSwitchStartPosition(session, identity, savedPositionMs = 0))
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun aSourceThatFailsMidPlayShowsTheErrorAndKeepsThePosition() = runTest {
@@ -631,6 +683,7 @@ class PlaybackSessionTest {
         )
         for (picked in listOf(request.copy(autoRecoveryAttempt = true), request.copy(manualSourceSwitch = true), request)) for (failed in failures) {
             val controller = PlaybackSessionController(this)
+            controller.sourceFallback.limit = 0
             val saved = mutableListOf<Long>()
             var sourceChanges = 0
             controller.start(

@@ -7,6 +7,7 @@ use crate::{
     discover::BrowseTarget,
     episodes::{EpisodeList, Picked, rail},
     external_player,
+    fallback::Fallback,
     focus::{self, Press as _},
     home::progress_line,
     images,
@@ -26,7 +27,7 @@ use crate::{
     zoom::{px, units},
 };
 use conduit_core::{
-    CatalogItem, PlaybackSource, Stream, StreamCandidate,
+    CatalogItem, PlaybackSource, StreamCandidate,
     media::{continue_watching, episode_progress},
     playback::{
         is_playable_stream_url, playback_source, rank_streams_with_p2p,
@@ -36,7 +37,7 @@ use conduit_core::{
 use futures::{StreamExt as _, stream::FuturesUnordered};
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    IntoElement, KeyBinding, Render, ScrollHandle, Stateful, Window, actions, div,
+    IntoElement, KeyBinding, Render, ScrollHandle, SharedString, Stateful, Window, actions, div,
     linear_color_stop, linear_gradient, prelude::*, relative,
 };
 use std::{collections::HashSet, sync::Arc, time::Duration};
@@ -70,12 +71,12 @@ pub struct Playback {
     pub watching: Watching,
     /// Nobody picked this source, so it may not take long to start.
     pub automatic: bool,
-    /// `source_failed` knows what to try when this source does not start.
+    /// `source_failed` knows what to do when this source does not start.
     pub fallback: bool,
     /// The video was already playing, and goes on from where it is.
     pub switched: bool,
     /// Shown over the video.
-    pub notice: Option<&'static str>,
+    pub notice: Option<SharedString>,
     /// Whether to go on from `source.start` is still to be asked.
     pub asks: bool,
 }
@@ -91,6 +92,8 @@ enum StartedBy {
     Switch,
     /// That one did not start.
     SwitchBack,
+    /// The source before it failed.
+    Fallback,
 }
 
 /// How far resuming on the saved source has come.
@@ -98,14 +101,14 @@ enum StartedBy {
 enum Resume {
     #[default]
     Off,
-    /// Add-ons are asked. `failed` is a source that did not start meanwhile.
+    /// Add-ons are asked. `failed` is a source that failed meanwhile.
     /// After a click on the main button, any source will do.
     Finding {
-        failed: Option<Stream>,
+        failed: Option<StreamCandidate>,
         clicked: bool,
     },
-    /// The player has this one.
-    Trying { stream: Stream, saved: bool },
+    /// The player has one that nobody picked by hand.
+    Trying { saved: bool },
     /// The player has a source picked there. `former` played before it.
     Switching { former: StreamCandidate },
 }
@@ -153,7 +156,8 @@ pub struct Details {
     /// `None` while add-ons are asked.
     streams: Option<Vec<StreamCandidate>>,
     /// Why nothing started by itself.
-    message: Option<&'static str>,
+    message: Option<SharedString>,
+    fallback: Fallback,
     summary_scroll: ScrollHandle,
     sources_scroll: ScrollHandle,
     resume: Resume,
@@ -231,6 +235,7 @@ impl Details {
             episode: None,
             streams: None,
             message: None,
+            fallback: Fallback::default(),
             summary_scroll: ScrollHandle::new(),
             sources_scroll: ScrollHandle::new(),
             resume: Resume::Off,
@@ -482,6 +487,9 @@ impl Details {
                 let best = ranked.first().map(|index| streams[*index].clone());
                 this.streams = Some(streams);
                 match best {
+                    Some(source) if preferences::get().source_fallback_tries > 0 => {
+                        this.try_source(&source, false, cx)
+                    }
                     Some(source) => this.play(&source, StartedBy::Autoplay, cx),
                     None => this.ask_for_source(
                         "No automatic source was available. Choose a source below.",
@@ -494,15 +502,25 @@ impl Details {
         .detach();
     }
 
-    fn ask_for_source(&mut self, message: &'static str, cx: &mut Context<Self>) {
-        self.message = Some(message);
+    fn ask_for_source(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.message = Some(message.into());
         cx.emit(DetailsEvent::PickSource);
         cx.notify();
     }
 
     /// Goes on with another source for the same video. `works` tells whether
     /// the current one plays, and is worth going back to.
-    pub fn switch_source(&mut self, source: &StreamCandidate, works: bool, cx: &mut Context<Self>) {
+    pub fn switch_source(
+        &mut self,
+        source: &StreamCandidate,
+        works: bool,
+        failed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(playing) = self.playing.as_ref().filter(|_| failed) {
+            self.fallback.fail(&playing.stream);
+        }
+        self.fallback.restart();
         let playing = self.playing.clone().filter(|_| works);
         self.resume = std::mem::take(&mut self.resume).switching(playing, source);
         self.play(source, StartedBy::Switch, cx);
@@ -520,31 +538,56 @@ impl Details {
         cx.notify();
     }
 
-    /// The source of a `Playback` with a fallback did not start.
-    pub fn source_failed(&mut self, cx: &mut Context<Self>) {
-        let (stream, saved) = match std::mem::take(&mut self.resume) {
-            Resume::Trying { stream, saved } => (stream, saved),
-            Resume::Switching { former } => {
+    /// The source did not start, or failed after it had `started`. Either it was
+    /// an automatic one, or the next one was `asked` for.
+    pub fn source_failed(&mut self, started: bool, asked: bool, cx: &mut Context<Self>) {
+        let Some(failed) = self.playing.clone() else {
+            return;
+        };
+        self.fallback.fail(&failed.stream);
+        if asked {
+            self.fallback.restart();
+        }
+        let saved = match std::mem::take(&mut self.resume) {
+            Resume::Switching { former } if !asked && !self.fallback.has_failed(&former.stream) => {
                 return self.play(&former, StartedBy::SwitchBack, cx);
             }
-            Resume::Off | Resume::Finding { .. } => return,
+            Resume::Trying { saved } => saved && !started,
+            _ => false,
         };
-        if !saved {
-            return self.ask_for_source(NOT_STARTED, cx);
-        }
-        if let Some(row) = self.progress_for(self.video_id())
+        if saved
+            && let Some(row) = self.progress_for(self.video_id())
             && row.playback_source.is_some()
         {
             self.library
                 .update(cx, |library, cx| library.forget_source(row, cx));
         }
         self.resume = Resume::Finding {
-            failed: Some(stream),
+            failed: Some(failed),
             clicked: false,
         };
-        if self.streams.is_some() {
+        // Links can expire while a video plays, so add-ons are asked again.
+        if started {
+            self.load_streams(cx);
+        } else if self.streams.is_some() {
             self.resume_playback(cx);
         }
+    }
+
+    /// Goes on with the source most like the failed one, from the same place.
+    fn try_next(&mut self, failed: &StreamCandidate, cx: &mut Context<Self>) {
+        let limit = preferences::get().source_fallback_tries;
+        let streams = self.streams.as_deref().unwrap_or_default();
+        let next = self
+            .fallback
+            .next(streams, failed, limit, torrent::available());
+        if let Some(index) = next {
+            let source = streams[index].clone();
+            self.resume = Resume::Trying { saved: false };
+            return self.play(&source, StartedBy::Fallback, cx);
+        }
+        let message = self.fallback.given_up();
+        self.ask_for_source(message.unwrap_or_else(|| NOT_STARTED.into()), cx);
     }
 
     /// Goes on once every add-on has answered.
@@ -554,20 +597,21 @@ impl Details {
         };
         let (failed, clicked) = (failed.take(), *clicked);
         self.resume = Resume::Off;
+        if let Some(failed) = failed {
+            return self.try_next(&failed, cx);
+        }
         let streams = self.streams.as_deref().unwrap_or_default();
         let (saved, p2p) = (self.saved_source(), torrent::available());
         let picked = if clicked {
             suggest(streams, saved, p2p)
         } else {
-            pick(streams, saved, failed.as_ref(), p2p)
+            pick(streams, saved, p2p)
         };
         if let Some((index, saved)) = picked {
             let source = streams[index].clone();
             return self.try_source(&source, saved, cx);
         }
-        let message = if failed.is_some() {
-            NOT_STARTED
-        } else if clicked {
+        let message = if clicked {
             "No playable sources found."
         } else if streams.is_empty() {
             "No sources were returned. Choose another source below."
@@ -602,10 +646,7 @@ impl Details {
     }
 
     fn try_source(&mut self, source: &StreamCandidate, saved: bool, cx: &mut Context<Self>) {
-        self.resume = Resume::Trying {
-            stream: source.stream.clone(),
-            saved,
-        };
+        self.resume = Resume::Trying { saved };
         self.play(source, StartedBy::Resume, cx);
     }
 
@@ -626,6 +667,7 @@ impl Details {
         self.browse();
         self.playing = None;
         self.resume = Resume::Off;
+        self.fallback = Fallback::default();
         self.episodes
             .update(cx, |list, cx| list.set_current(None, cx));
         // An automatic start was canceled before its sources arrived.
@@ -761,8 +803,8 @@ impl Details {
     fn load_streams(&mut self, cx: &mut Context<Self>) {
         self.streams = None;
         self.sources_scroll = ScrollHandle::new();
-        let clicked = matches!(self.resume, Resume::Finding { clicked: true, .. });
-        if !clicked && self.saved_source().is_none() {
+        let waiting = matches!(&self.resume, Resume::Finding { clicked, failed } if *clicked || failed.is_some());
+        if !waiting && self.saved_source().is_none() {
             self.resume = Resume::Off;
         }
         let video_id = self.video_id().to_owned();
@@ -791,6 +833,8 @@ impl Details {
         };
         let source = playback_source(candidate.addon_id.clone(), &candidate.stream);
         self.playing = Some(candidate.clone());
+        let video_id = self.video_id().to_owned();
+        self.fallback.follow(&video_id);
         self.message = None;
         let video = self.video();
         let current = video.map(|video| video.core.id.clone());
@@ -818,13 +862,22 @@ impl Details {
                 episode: video.and_then(|video| video.core.episode),
                 source: Some(source),
             },
-            automatic: by == StartedBy::Resume,
+            automatic: matches!(by, StartedBy::Resume | StartedBy::Fallback),
             fallback: matches!(
                 self.resume,
                 Resume::Trying { .. } | Resume::Switching { .. }
             ),
-            switched: matches!(by, StartedBy::Switch | StartedBy::SwitchBack),
-            notice: (by == StartedBy::SwitchBack).then_some("Couldn't switch source"),
+            switched: matches!(
+                by,
+                StartedBy::Switch | StartedBy::SwitchBack | StartedBy::Fallback
+            ),
+            notice: match by {
+                StartedBy::SwitchBack => Some("Couldn't switch source".into()),
+                StartedBy::Fallback => {
+                    Some(format!("Source failed. Trying {}", sources::name(candidate)).into())
+                }
+                _ => None,
+            },
             asks: by == StartedBy::Click
                 && !self.continues()
                 && preferences::get().resume_behavior == ResumeBehavior::Ask,
@@ -843,7 +896,7 @@ impl Details {
             if let Err(error) = opened.await {
                 eprintln!("could not open another player: {error:#}");
                 let _ = this.update(cx, |this, cx| {
-                    this.message = Some("No external player could open this source.");
+                    this.message = Some("No external player could open this source.".into());
                     cx.notify();
                 });
             }
@@ -1298,12 +1351,13 @@ impl Details {
                 .text_color(theme::zinc_400())
                 .child(text)
         };
+        let notice = self.message.clone();
         let body = div()
             .p(px(8.))
             .flex()
             .flex_col()
             .gap(px(8.))
-            .children(self.message.map(|text| {
+            .children(notice.map(|text| {
                 div()
                     .p(px(12.))
                     .rounded(px(12.))
@@ -1658,19 +1712,17 @@ fn addon_pill(index: usize, name: &str, selected: bool) -> Stateful<Div> {
 
 const NOT_STARTED: &str = "The source could not be started. Choose another source below.";
 
-/// What to play without asking, and whether it is the saved source. Another
-/// source is taken only when there is no choice.
+/// What to play without asking, and whether it is the saved source. Instead of
+/// that one, another is taken only when there is no choice.
 fn pick(
     streams: &[StreamCandidate],
     saved: Option<&PlaybackSource>,
-    failed: Option<&Stream>,
     p2p: bool,
 ) -> Option<(usize, bool)> {
-    let saved = saved.filter(|_| failed.is_none());
     if let Some(index) = select_saved_stream_with_p2p(streams, saved, p2p) {
         return Some((index, true));
     }
-    let index = select_single_stream_with_p2p(streams, failed, p2p)?;
+    let index = select_single_stream_with_p2p(streams, None, p2p)?;
     Some((index, false))
 }
 
@@ -1681,7 +1733,7 @@ fn suggest(
     saved: Option<&PlaybackSource>,
     p2p: bool,
 ) -> Option<(usize, bool)> {
-    pick(streams, saved, None, p2p).or_else(|| {
+    pick(streams, saved, p2p).or_else(|| {
         let ranked = rank_streams_with_p2p(streams, None, saved, p2p);
         Some((*ranked.first()?, false))
     })
@@ -1896,14 +1948,10 @@ mod tests {
     fn another_source_is_taken_only_without_a_choice() {
         let (a, b, c) = (source("a"), source("b"), source("c"));
         let saved = playback_source("addon".into(), &a.stream);
-        let pick = |streams: &[_], failed| super::pick(streams, Some(&saved), failed, false);
-        let two = [b.clone(), a.clone()];
-        assert_eq!(pick(&two, None), Some((1, true)));
-        assert_eq!(pick(&two, Some(&a.stream)), Some((0, false)));
-        assert_eq!(pick(std::slice::from_ref(&b), None), Some((0, false)));
-        assert_eq!(pick(&[b.clone(), c.clone()], None), None);
-        assert_eq!(pick(&[a.clone(), b, c], Some(&a.stream)), None);
-        assert_eq!(pick(std::slice::from_ref(&a), Some(&a.stream)), None);
+        let pick = |streams: &[_]| super::pick(streams, Some(&saved), false);
+        assert_eq!(pick(&[b.clone(), a]), Some((1, true)));
+        assert_eq!(pick(std::slice::from_ref(&b)), Some((0, false)));
+        assert_eq!(pick(&[b, c]), None);
     }
 
     #[test]

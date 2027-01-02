@@ -16,6 +16,7 @@ pub const SUBTITLE_SIZE: RangeInclusive<u32> = 75..=200;
 pub const SUBTITLE_POSITION: RangeInclusive<u32> = 10..=100;
 pub const READ_AHEAD: RangeInclusive<u32> = 10..=120;
 pub const VOLUME: RangeInclusive<u32> = 0..=100;
+pub const FALLBACK_TRIES: RangeInclusive<u32> = 0..=10;
 pub const ZOOM: RangeInclusive<u32> = 50..=200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -57,6 +58,8 @@ pub struct Preferences {
     pub subtitle_position: u32,
     pub resume_behavior: ResumeBehavior,
     pub auto_select_saved_streams: bool,
+    /// How many other sources are tried when one fails. 0 turns it off.
+    pub source_fallback_tries: u32,
     pub skip_segments: bool,
     pub skip_button_placement: Side,
     pub autoplay: bool,
@@ -98,6 +101,7 @@ impl Default for Preferences {
             subtitle_position: 90,
             resume_behavior: ResumeBehavior::Ask,
             auto_select_saved_streams: false,
+            source_fallback_tries: 3,
             skip_segments: true,
             skip_button_placement: Side::Left,
             autoplay: true,
@@ -149,6 +153,7 @@ impl Preferences {
         clamp(&mut self.subtitle_position, SUBTITLE_POSITION);
         clamp(&mut self.read_ahead_seconds, READ_AHEAD);
         clamp(&mut self.volume, VOLUME);
+        clamp(&mut self.source_fallback_tries, FALLBACK_TRIES);
         clamp(&mut self.zoom, ZOOM);
         self
     }
