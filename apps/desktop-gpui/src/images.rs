@@ -459,11 +459,15 @@ fn decode(bytes: &[u8], (width, height): (u32, u32), fit: Fit) -> Result<RgbaIma
 /// `apps/web/src/lib/logo-contrast.ts`.
 fn is_dark(image: &RgbaImage) -> bool {
     let solid = image.pixels().filter(|pixel| pixel[3] >= 160);
-    let (count, total) = solid.fold((0u64, 0u64), |(count, total), pixel| {
+    let (count, total, bright) = solid.fold((0u64, 0u64, 0u64), |(count, total, bright), pixel| {
         let brightest = pixel[0].max(pixel[1]).max(pixel[2]);
-        (count + 1, total + u64::from(brightest))
+        (
+            count + 1,
+            total + u64::from(brightest),
+            bright + u64::from(brightest >= 128),
+        )
     });
-    count >= 24 && total * 2 < count * 255
+    count >= 24 && total * 2 < count * 255 && bright * 5 < count
 }
 
 #[cfg(test)]
@@ -487,5 +491,20 @@ mod tests {
         assert_eq!(shown([20, 10, 60], Fit::Title), ([255; 4], 0));
         assert_eq!(shown([250, 10, 0], Fit::Title), ([0, 10, 250, 255], 0));
         assert_eq!(shown([20, 10, 60], Fit::Contain), ([60, 10, 20, 255], 0));
+    }
+
+    #[test]
+    fn bright_lettering_on_a_dark_shape_keeps_its_colors() {
+        let logo = |bright| {
+            RgbaImage::from_fn(40, 20, |_, y| {
+                Rgba(if y < bright {
+                    [255, 200, 80, 255]
+                } else {
+                    [0, 0, 0, 255]
+                })
+            })
+        };
+        assert!(!is_dark(&logo(5)));
+        assert!(is_dark(&logo(3)));
     }
 }

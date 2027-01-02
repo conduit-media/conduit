@@ -42,6 +42,7 @@ internal fun analyzeLogoPixels(
     aspect: Float = 0f,
 ): LogoAnalysis {
     var total = 0f
+    var bright = 0
     var count = 0
     var firstRow = -1
     var lastRow = -1
@@ -51,7 +52,9 @@ internal fun analyzeLogoPixels(
         for (column in 0 until width) {
             val pixel = pixels[row * width + column]
             if ((pixel ushr 24) and 0xFF < 160) continue
-            total += maxOf((pixel shr 16) and 0xFF, (pixel shr 8) and 0xFF, pixel and 0xFF) / 255f
+            val brightness = maxOf((pixel shr 16) and 0xFF, (pixel shr 8) and 0xFF, pixel and 0xFF) / 255f
+            total += brightness
+            if (brightness >= .5f) bright++
             count++
             if (firstRow < 0) firstRow = row
             lastRow = row
@@ -61,7 +64,8 @@ internal fun analyzeLogoPixels(
     }
     if (count < 24) return LogoAnalysis(dark = false, topInset = 0f, bottomInset = 0f)
     return LogoAnalysis(
-        dark = total / count < .5f,
+        // A logo that is a fifth bright reads on its own: white would turn a bright title on a dark shape into a blob.
+        dark = total / count < .5f && bright / count.toFloat() < .2f,
         topInset = firstRow / height.toFloat(),
         bottomInset = (height - 1 - lastRow) / height.toFloat(),
         leftInset = firstColumn / width.toFloat(),
