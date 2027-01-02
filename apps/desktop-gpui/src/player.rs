@@ -1,6 +1,7 @@
 //! The player page: mpv below, controls on top.
 
 mod chapters;
+mod night_mode;
 mod track_menu;
 
 use crate::{

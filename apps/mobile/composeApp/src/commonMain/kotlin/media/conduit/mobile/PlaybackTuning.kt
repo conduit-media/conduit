@@ -1,10 +1,11 @@
 package media.conduit.mobile
 
-/** Buffer and decoder settings are captured per session; audio mixing can update during playback. */
+/** Buffer and decoder settings are captured per session; audio mixing and night mode can update during playback. */
 data class PlaybackTuning(
     val readAheadSeconds: Int? = null,
     val hardwareDecoding: Boolean = true,
     val mixAudioWithOtherApps: Boolean = false,
+    val nightMode: Boolean = false,
 ) {
     val boundedReadAheadSeconds: Int? get() = readAheadSeconds?.coerceIn(10, 120)
 }

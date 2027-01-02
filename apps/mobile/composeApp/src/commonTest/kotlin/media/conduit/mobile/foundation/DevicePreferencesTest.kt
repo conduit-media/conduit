@@ -63,6 +63,15 @@ class DevicePreferencesTest {
     }
 
     @Test
+    fun nightModeIsOffUntilTurnedOnAndPersists() {
+        val store = MemorySettingsStore()
+        val repository = DevicePreferencesRepository(store)
+        assertFalse(repository.load().nightMode)
+        repository.save(repository.load().copy(nightMode = true))
+        assertTrue(DevicePreferencesRepository(store).load().nightMode)
+    }
+
+    @Test
     fun brightnessAndVolumeSwipesAreOnUntilTurnedOff() {
         val store = MemorySettingsStore()
         val repository = DevicePreferencesRepository(store)

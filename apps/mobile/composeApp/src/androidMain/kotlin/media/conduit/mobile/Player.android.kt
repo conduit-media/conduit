@@ -63,7 +63,10 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -200,6 +203,7 @@ actual fun NativePlayer(
     onSubtitleStyleChanged: (SubtitleStyle) -> Unit,
     androidPlaybackEngine: AndroidPlaybackEngine,
     playbackTuning: PlaybackTuning,
+    onNightModeChanged: (Boolean) -> Unit,
     onEpisodes: () -> Unit,
     onSources: () -> Unit,
     onStreamInfo: () -> Unit,
@@ -229,12 +233,13 @@ actual fun NativePlayer(
     val latestPipCallback by rememberUpdatedState(onSystemPipChanged)
     val latestPipAvailabilityCallback by rememberUpdatedState(onSystemPipAvailabilityChanged)
     val subtitleDelayUs = remember { java.util.concurrent.atomic.AtomicLong(subtitleDelayMs * 1_000) }
+    val media3NightMode = remember { java.util.concurrent.atomic.AtomicBoolean(playbackTuning.nightMode) }
     fun createMedia3Player(): ExoPlayer {
         val http = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setUserAgent("conduit Mobile")
             .setDefaultRequestProperties(requestHeaders)
-        val renderers = SubtitleDelayRenderersFactory(context, subtitleDelayUs).setEnableDecoderFallback(true)
+        val renderers = ConduitRenderersFactory(context, subtitleDelayUs, media3NightMode).setEnableDecoderFallback(true)
         return ExoPlayer.Builder(context, renderers)
             .apply {
                 playbackTuning.boundedReadAheadSeconds?.let { seconds ->
@@ -273,6 +278,7 @@ actual fun NativePlayer(
     var fallbackPlayWhenReady by remember(loadId, url, requestHeaders, androidPlaybackEngine) { mutableStateOf(true) }
     var mpvView by remember(loadId, url, requestHeaders, activeEngine) { mutableStateOf<ConduitMpvView?>(null) }
     var mpvTrackRevision by remember(loadId, url, requestHeaders, activeEngine) { mutableIntStateOf(0) }
+    var audioPassthrough by remember(player) { mutableStateOf(false) }
     var playbackError by remember(player) { mutableStateOf<String?>(null) }
     val screenReader = LocalScreenReader.current
     var controlsVisible by remember(player) { mutableStateOf(true) }
@@ -362,6 +368,11 @@ actual fun NativePlayer(
     }
 
     DisposableEffect(player) {
+        player.addAnalyticsListener(object : AnalyticsListener {
+            override fun onAudioTrackInitialized(eventTime: AnalyticsListener.EventTime, audioTrackConfig: AudioSink.AudioTrackConfig) {
+                audioPassthrough = !Util.isEncodingLinearPcm(audioTrackConfig.encoding)
+            }
+        })
         onDispose {
             if (!playerReleased) player.release()
         }
@@ -622,6 +633,10 @@ actual fun NativePlayer(
     }
     LaunchedEffect(mpvView, activeEngine, subtitleDelayMs) {
         if (activeEngine == NativePlaybackEngine.Libmpv) mpvView?.setSubtitleDelay(subtitleDelayMs)
+    }
+    LaunchedEffect(mpvView, playbackTuning.nightMode) {
+        media3NightMode.set(playbackTuning.nightMode)
+        mpvView?.setNightMode(playbackTuning.nightMode)
     }
     LaunchedEffect(player, subtitleDelayMs) {
         val delayUs = subtitleDelayMs * 1_000
@@ -1247,6 +1262,11 @@ actual fun NativePlayer(
             autoSyncSubtitle(url, requestHeaders, subtitle?.url)
         }
         trackPanel?.let { type ->
+            val nightMode = NightModeControl(
+                playbackTuning.nightMode,
+                passthrough = activeEngine == NativePlaybackEngine.Media3 && audioPassthrough,
+                onNightModeChanged,
+            )
             val panelFocus = remember { FocusRequester() }
             val panelGroup = remember { FocusRequester() }
             if (engineBridge != null) {
@@ -1279,6 +1299,7 @@ actual fun NativePlayer(
                                     },
                                     onAudioSelected = { track -> onTrackChoice(audioChoice(track.language, track.label)) },
                                     subtitlesLoading = !subtitlesResolved,
+                                    nightMode = nightMode,
                                     onDismiss = { trackPanel = null },
                                 )
                             }
@@ -1307,6 +1328,7 @@ actual fun NativePlayer(
                                 },
                                 onAudioSelected = { format -> onTrackChoice(audioChoice(format.language, format.label)) },
                                 subtitlesLoading = !subtitlesResolved,
+                                nightMode = nightMode,
                                 onDismiss = { trackPanel = null },
                             )
                         }
@@ -1547,6 +1569,7 @@ private fun BoxScope.PlayerTrackPanel(
     onSubtitleSelectionChanged: (String?, String?, Boolean) -> Unit,
     onAudioSelected: (Format) -> Unit,
     subtitlesLoading: Boolean,
+    nightMode: NightModeControl,
     onDismiss: () -> Unit,
 ) {
     val groups = tracks.groups.filter { it.type == type }
@@ -1588,6 +1611,7 @@ private fun BoxScope.PlayerTrackPanel(
                 val display = androidAudioTrackDisplay(option.group.getTrackFormat(option.index), index)
                 PlayerTrack(option.key, option.languageKey, option.languageName, display.primary, display.secondary, option.selected, option.supported) { select(option, false) }
             },
+            nightMode,
             onDismiss,
         )
         return
@@ -1601,6 +1625,7 @@ private fun BoxScope.PlayerTrackPanel(
                 onSelect = { select(option, true) },
             )
         },
+        nightMode = nightMode,
         onDismiss = onDismiss,
     )
 }

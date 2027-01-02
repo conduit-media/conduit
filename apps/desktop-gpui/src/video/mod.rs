@@ -37,6 +37,17 @@ use platform::Surface;
 /// drops it unused.
 type Ready = mpsc::Sender<Result<()>>;
 
+/// mpv's `af` for night mode. It raises quiet sounds, lowers loud ones and keeps
+/// peaks below full scale. `link=maximum` treats all channels alike, so surround
+/// sound keeps its balance.
+const NIGHT_MODE: &str = "lavfi=[acompressor=threshold=-30dB:ratio=4:attack=20:release=250:\
+    makeup=9dB:knee=6dB:link=maximum,alimiter=limit=0.89:level=0:latency=1,\
+    aformat=sample_fmts=fltp]";
+
+pub fn audio_filter(night_mode: bool) -> &'static str {
+    if night_mode { NIGHT_MODE } else { "" }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Source {
     pub url: String,
@@ -157,6 +168,8 @@ pub struct Snapshot {
     pub container: Option<String>,
     pub video_codec: Option<String>,
     pub audio_codec: Option<String>,
+    /// Encoded audio goes straight to a receiver, so filters do not apply.
+    pub audio_passthrough: bool,
     pub hardware_decoder: Option<String>,
     pub error: Option<String>,
     /// The last `add_subtitle` request that failed.
@@ -374,6 +387,7 @@ fn create_mpv(source: &Source) -> Result<Mpv> {
             // The player picks subtitles once it knows what add-ons offer.
             ("sid", "no"),
             ("audio-channels", "auto-safe"),
+            ("af", audio_filter(preferences.night_mode)),
             ("keep-open", "yes"),
             ("cache-pause-initial", "yes"),
             // Refill this many seconds after running dry. With mpv's 1 second a
@@ -532,6 +546,8 @@ fn read_snapshot(mpv: &Mpv) -> Snapshot {
         container: text("file-format"),
         video_codec: text("video-format"),
         audio_codec: text("audio-codec-name"),
+        audio_passthrough: text("audio-out-params/format")
+            .is_some_and(|format| format.starts_with("spdif")),
         hardware_decoder: text("hwdec-current").filter(|decoder| decoder != "no"),
         ..Default::default()
     }

@@ -128,6 +128,8 @@ actual fun NativePlayer(
     onSubtitleStyleChanged: (SubtitleStyle) -> Unit,
     androidPlaybackEngine: AndroidPlaybackEngine,
     playbackTuning: PlaybackTuning,
+    // The pinned MPVKit has no filters for night mode, so iOS does not offer it.
+    onNightModeChanged: (Boolean) -> Unit,
     onEpisodes: () -> Unit,
     onSources: () -> Unit,
     onStreamInfo: () -> Unit,

@@ -281,7 +281,7 @@ internal fun CastPanel(cast: CastController, platform: CastPlatform, onDismiss: 
 @Composable
 private fun ConnectedDevice(cast: CastController, platform: CastPlatform, device: CastDevice) {
     DeviceRow(device.name, if (cast.casting) "Connected" else "Connecting")
-    if (cast.casting) Text("Subtitles and audio tracks can't be changed while casting.", color = Color.White.copy(alpha = .76f))
+    if (cast.casting) Text("Audio and subtitle settings can't be changed while casting.", color = Color.White.copy(alpha = .76f))
     if (cast.casting && device.kind == CastKind.AirPlay) {
         // Only the system can send the sound back to this device.
         AirPlayRow("To stop, choose this device in the AirPlay list", cast, platform)

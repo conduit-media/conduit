@@ -56,6 +56,19 @@ Android libmpv is currently supplied by the pinned
 and transitive media-library notices must be reviewed before a release that
 ships the fallback to users. See `THIRD_PARTY_NOTICES.md` for provenance.
 
+## Night mode
+
+**Night mode** in the player's audio menu makes quiet voices louder and loud sounds
+quieter. It is off by default, can be switched while a video plays, and stays as
+you left it on that device.
+
+- The desktop app and Android's libmpv engine use FFmpeg's compressor and limiter.
+  Android's Media3 engine uses a compressor in the app with the same settings.
+- It cannot change audio that Android sends undecoded to a TV or receiver, such as
+  Dolby Digital over HDMI. The menu says so while that happens.
+- iOS does not have it: the pinned MPVKit is built without these filters.
+- The web player does not have it.
+
 ## Hosted web app
 
 The web player uses the browser's `<video>` element and hls.js when the browser
