@@ -265,8 +265,8 @@ export function SettingsView({
     setTarget(setting && { ...setting })
   }
 
-  // Shows the chosen setting. Its row may still have to load, and
-  // those of the long profile editor are not marked, so that opens at its top.
+  // Shows the chosen setting. Its row may still have to load, or move as others load, and those of
+  // the long profile editor are not marked, so that opens at its top.
   useEffect(() => {
     const view = pageView.current
     if (!target || !view) return
@@ -274,23 +274,28 @@ export function SettingsView({
     // "nearest" keeps the frame around the page in place.
     view.scrollIntoView({ block: "nearest" })
     let row: HTMLElement | null = null
-    let timer = 0
-    const show = () => {
-      row = view.querySelector<HTMLElement>(`[data-setting="${target.title}"]`)
-      if (!row) return
-      observer.disconnect()
-      row.scrollIntoView({ block: "nearest" })
-      row.dataset.found = ""
-      timer = window.setTimeout(() => delete row?.dataset.found, 2500)
-    }
-    const observer = new MutationObserver(show)
-    observer.observe(view, { childList: true, subtree: true })
-    show()
-    return () => {
+    const end = () => {
       observer.disconnect()
       window.clearTimeout(timer)
       delete row?.dataset.found
     }
+    const show = () => {
+      const next = view.querySelector<HTMLElement>(`[data-setting="${target.title}"]`)
+      if (!next) return
+      if (!row) {
+        window.clearTimeout(timer)
+        timer = window.setTimeout(end, 2500)
+      }
+      delete row?.dataset.found
+      row = next
+      row.dataset.found = ""
+      row.scrollIntoView({ block: "nearest" })
+    }
+    const observer = new MutationObserver(show)
+    let timer = window.setTimeout(end, 10_000)
+    observer.observe(view, { childList: true, subtree: true })
+    show()
+    return end
   }, [target])
 
   return (
@@ -381,6 +386,7 @@ export function SettingsView({
             hasParentalPin={hasParentalPin}
             tmdbEnabled={tmdbEnabled}
             onSelectProfile={onSelectProfile}
+            target={target}
           />
         )}
         {page === "account" && <AccountSettings onSignedOut={onSignedOut} />}
@@ -476,6 +482,7 @@ function ProfileSettings({
   hasParentalPin,
   tmdbEnabled,
   onSelectProfile,
+  target,
 }: {
   profile: Profile
   profiles: Profile[]
@@ -483,8 +490,16 @@ function ProfileSettings({
   hasParentalPin?: boolean
   tmdbEnabled: boolean
   onSelectProfile: (profileId: string) => void
+  /** The setting a search opened. */
+  target?: Setting
 }) {
   const [editing, setEditing] = useState<Profile | null>(profile)
+  // The results are about the open profile, and another one may be in the editor.
+  const [shownTarget, setShownTarget] = useState(target)
+  if (target !== shownTarget) {
+    setShownTarget(target)
+    if (target && target.title !== "Add profile") setEditing(profile)
+  }
   const current = editing && (profiles.find(({ id }) => id === editing.id) ?? editing)
   return (
     <div className="space-y-7">

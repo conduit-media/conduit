@@ -579,7 +579,7 @@ video::cue {
 /* The setting a search result opened, for a moment. */
 @media (width < 40rem) {
   [data-setting] {
-    /* Clear of the bars at the top and bottom. */
+    /* Not right at the edge. */
     scroll-margin-block: 7rem;
   }
 }

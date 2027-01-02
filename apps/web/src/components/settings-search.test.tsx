@@ -92,13 +92,13 @@ describe("settings results", () => {
     scrolledTo.mockReset()
   })
 
-  const render = (profile: Profile, full: boolean) =>
+  const render = (profile: Profile, full: boolean, others: Profile[] = []) =>
     act(() =>
       root.render(
         <QueryClientProvider client={new QueryClient()}>
           <SettingsView
             profile={profile}
-            profiles={[profile]}
+            profiles={[profile, ...others]}
             addons={full ? [] : undefined}
             householdId="home"
             hasParentalPin={full ? false : undefined}
@@ -151,6 +151,24 @@ describe("settings results", () => {
       expect(headings.at(-1)!.querySelector("h3")!.textContent).toBe(setting.section ?? name)
     }
     expect(field().value).toBe("Debug logging")
+  })
+
+  it("opens the open profile's PIN while another one is being edited", async () => {
+    render(main, true, [{ id: "kid", name: "Kid", isKids: true }])
+    const edit = (label: string) =>
+      act(async () =>
+        [...host.querySelectorAll<HTMLButtonElement>("[data-page-scroll] button")]
+          .find((button) => button.textContent!.includes(label))!
+          .click(),
+      )
+    for (const other of ["KidKids profile", "Add profile"]) {
+      await edit(other)
+      search("pin main")
+      await act(async () => results()[0]!.click())
+      await act(async () => new Promise((resolve) => setTimeout(resolve)))
+      expect(host.querySelector("[data-found]")!.textContent).toContain("PIN for Main")
+      expect(host.querySelectorAll("[data-found]")).toHaveLength(1)
+    }
   })
 
   it("matches what the pages leave out", () => {
