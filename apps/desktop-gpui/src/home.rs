@@ -23,9 +23,9 @@ use conduit_core::{
     home::{HomeCatalog, HomeRow, HomeRowSetting, arrange_home_rows},
 };
 use gpui::{
-    AnyElement, Bounds, ClickEvent, ContentMask, Context, Div, ElementId, Entity, EventEmitter,
-    IntoElement, ListAlignment, ListState, PathBuilder, Pixels, Render, ScrollHandle, SharedString,
-    Stateful, Task, Window, canvas, div, list, point, prelude::*, relative, size,
+    AnyElement, App, Bounds, ClickEvent, ContentMask, Context, Div, ElementId, Entity,
+    EventEmitter, IntoElement, ListAlignment, ListState, PathBuilder, Pixels, Render, ScrollHandle,
+    SharedString, Stateful, Task, Window, canvas, div, list, point, prelude::*, relative, size,
 };
 use std::{collections::HashMap, ops::Range, rc::Rc, time::Duration};
 
@@ -39,6 +39,9 @@ pub struct Home {
     /// Stays the same until the page opens on another day than `hero_day`.
     hero: Hero,
     hero_day: usize,
+    hero_hovered: bool,
+    /// Moves on to the next title. Started by showing one, so it ends with the page.
+    hero_turn: Option<Task<()>>,
     continue_cards: Vec<ContinueCard>,
     continue_scroll: ScrollHandle,
     /// One entry for the banner and Continue Watching, then one per row. Rows without titles
@@ -99,6 +102,8 @@ impl Home {
             rows,
             hero: Hero::default(),
             hero_day: hero::today(),
+            hero_hovered: false,
+            hero_turn: None,
             continue_cards: Vec::new(),
             continue_scroll: ScrollHandle::new(),
             list,
@@ -185,6 +190,7 @@ impl Home {
 
     /// Called when the viewer comes back to the page.
     pub fn opened(&mut self, cx: &mut Context<Self>) {
+        self.hero_hovered = false;
         if std::mem::replace(&mut self.hero_day, hero::today()) != self.hero_day {
             self.hero = Hero::Waiting;
             self.pick_hero(cx);
@@ -193,11 +199,8 @@ impl Home {
 
     fn pick_hero(&mut self, cx: &mut Context<Self>) {
         // The age limit may have changed since.
-        if let Hero::Title(item) = &self.hero
-            && self
-                .shown_items(std::slice::from_ref(&**item), cx)
-                .items
-                .is_empty()
+        if let Hero::Titles(titles) = &self.hero
+            && self.shown_items(&titles.items, cx).items.len() < titles.items.len()
         {
             self.hero = Hero::Waiting;
         }
@@ -209,41 +212,93 @@ impl Home {
                 });
                 self.hero = Hero::pick(rows, self.hero_day);
             }
-            // The same title as its row knows it now.
-            Hero::Title(shown) => {
-                let mut rows = self.rows.iter().map(|row| row.items.as_deref());
-                let same = |item: &&CatalogItem| {
-                    item.background.is_some() && library::key(item) == library::key(shown)
-                };
-                if let Some(item) = rows.find_map(|row| row?.iter().find(same)) {
-                    **shown = item.clone();
+            // The same titles as their rows know them now.
+            Hero::Titles(titles) => {
+                for shown in &mut titles.items {
+                    let mut rows = self.rows.iter().map(|row| row.items.as_deref());
+                    let same = |item: &&CatalogItem| {
+                        item.background.is_some() && library::key(item) == library::key(shown)
+                    };
+                    if let Some(item) = rows.find_map(|row| row?.iter().find(same)) {
+                        *shown = item.clone();
+                    }
                 }
             }
         }
         self.list.remeasure_items(0..1);
     }
 
-    fn hero(&self, width: f32, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        let item = match &self.hero {
-            _ if !preferences::home_hero() => return None,
+    fn show_hero(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Hero::Titles(titles) = &mut self.hero
+            && index < titles.items.len()
+        {
+            titles.show(index);
+        }
+        self.hero_turn = None;
+        cx.notify();
+    }
+
+    /// Waits for the next title, unless the pointer is on this one.
+    fn turn_hero(&mut self, cx: &mut Context<Self>) {
+        let several = matches!(&self.hero, Hero::Titles(titles) if titles.items.len() > 1);
+        if !several || self.hero_hovered || cx.reduce_motion() {
+            self.hero_turn = None;
+        } else if self.hero_turn.is_none() {
+            self.hero_turn = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(hero::STAY).await;
+                let _ = this.update(cx, |this, cx| {
+                    if let Hero::Titles(titles) = &this.hero {
+                        this.show_hero(titles.next(), cx);
+                    }
+                });
+            }));
+        }
+    }
+
+    fn hero(
+        &mut self,
+        width: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !preferences::home_hero() {
+            return None;
+        }
+        self.turn_hero(cx);
+        let titles = match &self.hero {
             Hero::Nothing => return None,
-            Hero::Waiting => return Some(div().h(px(hero::height(window)))),
-            Hero::Title(item) => item,
+            Hero::Waiting => {
+                return Some(div().h(px(hero::height(window))).into_any_element());
+            }
+            Hero::Titles(titles) => titles,
         };
+        let item = &titles.items[titles.shown];
         let open = OpenTitle {
-            item: (**item).clone(),
+            item: item.clone(),
             video_id: None,
             start: Start::Browse,
             addon: None,
         };
         let details = theme::button("hero-details", "Details").on_press(cx.listener(
             move |this, _, _, cx| {
+                // The page closes under the pointer, which may be elsewhere on the way back.
+                this.hero_hovered = false;
                 this.posters.update(cx, |_, cx| cx.emit(open.clone()));
             },
         ));
         let library = library_button("hero-library", &self.library, item, cx);
         let buttons = [Some(details), library].into_iter().flatten();
-        Some(hero::view(item, buttons, width, window, cx))
+        let home = cx.weak_entity();
+        let show = Rc::new(move |index, cx: &mut App| {
+            let _ = home.update(cx, |this, cx| this.show_hero(index, cx));
+        });
+        let view = hero::view(titles, buttons, show, width, window, cx)
+            .id("hero")
+            .on_hover(cx.listener(|this, hovered, _, cx| {
+                this.hero_hovered = *hovered;
+                cx.notify();
+            }));
+        Some(view.into_any_element())
     }
 
     fn update_continue_cards(&mut self, cx: &mut Context<Self>) {

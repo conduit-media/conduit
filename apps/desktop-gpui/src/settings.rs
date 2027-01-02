@@ -508,7 +508,7 @@ impl SettingsPage {
         );
         let hero = self.toggle(
             "Home banner",
-            "Show one large title at the top of Home.",
+            "Show large titles at the top of Home.",
             preferences.home_hero,
             |preferences, on| preferences.home_hero = on,
             cx,

@@ -721,7 +721,7 @@ function AppearanceSettings({ preferences, update }: PreferencePageProps) {
         <Divider />
         <SettingToggle
           label="Home banner"
-          description="Show one large title at the top of Home."
+          description="Show large titles at the top of Home."
           checked={preferences.homeHero}
           onChange={(value) => update("homeHero", value)}
         />

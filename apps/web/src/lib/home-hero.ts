@@ -1,16 +1,18 @@
 import type { CatalogItem } from "./core"
 
-/** How many titles of the first row take turns, one a day. */
-const TURNS = 10
+/** How many titles of the first row there are to move between. */
+const TITLES = 10
 const DAY_MS = 24 * 60 * 60 * 1000
 
-/** The title at the top of Home, out of the rows Home already has. The same one all day. */
-export function heroTitle(rows: CatalogItem[][], now = new Date()): CatalogItem | undefined {
+/** The titles at the top of Home, out of the rows Home already has. Another one comes first each day. */
+export function heroTitles(rows: CatalogItem[][], now = new Date()): CatalogItem[] {
   const day = Math.floor((now.getTime() - now.getTimezoneOffset() * 60_000) / DAY_MS)
   for (const row of rows) {
-    const titles = row.filter((item) => item.background).slice(0, TURNS)
-    if (titles.length) return titles[day % titles.length]
+    const titles = row.filter((item) => item.background).slice(0, TITLES)
+    const start = day % titles.length
+    if (titles.length) return [...titles.slice(start), ...titles.slice(0, start)]
   }
+  return []
 }
 
 /** Add-ons send ratings as text or numbers, and some send 0 or "N/A" for none. */

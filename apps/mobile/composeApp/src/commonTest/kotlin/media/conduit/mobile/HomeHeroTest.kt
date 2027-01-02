@@ -11,14 +11,24 @@ class HomeHeroTest {
     private fun row(key: String, vararg items: CatalogItem) = HomeCatalog(key, key, items.toList(), "addon", "movie", key)
     private fun title(id: String, background: String? = "https://img.example/$id.jpg") = CatalogItem(id, "movie", id, background = background)
 
+    private fun List<CatalogItem>.ids() = joinToString("") { it.id }
+
     @Test
-    fun theFirstRowWithPicturesTakesTurnsByDayAndTheTitleOnScreenStays() {
-        val rows = listOf(row("plain", title("x", background = null)), row("first", title("a"), title("b")), row("second", title("c")))
-        assertEquals("a", heroTitle(rows, day = 10)?.id)
-        assertEquals("b", heroTitle(rows, day = 11)?.id)
-        assertEquals("a", heroTitle(rows, current = title("a"), day = 11)?.id)
-        assertEquals("gone", heroTitle(rows, current = title("gone"), day = 11)?.id)
-        assertNull(heroTitle(rows.take(1), day = 10))
+    fun theFirstRowWithPicturesIsShownAndAnotherTitleComesFirstEachDay() {
+        val rows = listOf(row("plain", title("x", background = null)), row("first", title("a"), title("b"), title("c")), row("second", title("d")))
+        assertEquals("abc", heroTitles(rows, day = 9).ids())
+        assertEquals("bca", heroTitles(rows, day = 10).ids())
+        assertEquals(emptyList(), heroTitles(rows.take(1), day = 9))
+        val long = row("long", *Array(12) { title(('a' + it).toString()) })
+        assertEquals("abcdefghij", heroTitles(listOf(long), day = 10).ids())
+    }
+
+    @Test
+    fun titlesOnScreenKeepTheirPlacesAndLaterOnesJoinAtTheEnd() {
+        val rows = listOf(row("new", title("z")), row("first", title("c"), title("a").copy(name = "A"), title("b")))
+        val shown = heroTitles(rows, current = listOf(title("a"), title("gone")), day = 1)
+        assertEquals(listOf("a", "gone", "c", "b"), shown.map { it.id })
+        assertEquals("A", shown.first().name)
     }
 
     @Test
