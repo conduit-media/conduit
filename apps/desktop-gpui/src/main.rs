@@ -31,6 +31,7 @@ mod images;
 mod input;
 mod languages;
 mod library;
+mod library_filters;
 mod library_page;
 mod live;
 mod media_session;

@@ -4,6 +4,7 @@ mod domain;
 mod error;
 pub mod home;
 pub mod language;
+pub mod library_filter;
 pub mod media;
 pub mod playback;
 pub mod playlist;

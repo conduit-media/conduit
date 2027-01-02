@@ -12,7 +12,7 @@ import kotlinx.serialization.json.putJsonArray
 internal enum class LibrarySort(val label: String) {
     LastWatched("By last watched"),
     Name("By name"),
-    NameDescending("By name descending"),
+    NameDescending("By name Z–A"),
     Watched("By watched"),
     NotWatched("By not watched"),
 }
