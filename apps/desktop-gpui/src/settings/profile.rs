@@ -1,6 +1,6 @@
 //! Changes and adds profiles.
 
-use super::{SettingsEvent, SettingsPage, labeled, pins::PinSettings, problem, sections};
+use super::{Setting, SettingsEvent, SettingsPage, labeled, pins::PinSettings, problem, sections};
 use crate::{
     addon_source::{self, Choice, Outcome, Subject, new_profile_fields},
     api::{Accounts, Api, Profile, ProfileValues},
@@ -84,6 +84,13 @@ impl ProfileSettings {
             if let Some(profile) = profiles.find(|profile| profile.id == editing.id) {
                 *editing = profile.clone();
             }
+        }
+    }
+
+    /// Opens this profile in the editor, unless it is there already.
+    pub fn select(&mut self, profile: &Profile, cx: &mut Context<Self>) {
+        if self.editing.as_ref().is_none_or(|p| p.id != profile.id) {
+            self.edit(Some(profile.clone()), cx);
         }
     }
 
@@ -307,7 +314,11 @@ impl ProfileSettings {
                 this.limit = ratings::limit_for_kids(this.is_kids);
                 cx.notify();
             }))
-            .child(labeled("Kids profile", pin::KIDS_DESCRIPTION, 2.))
+            .child(labeled(
+                Setting::KidsProfile.title(),
+                pin::KIDS_DESCRIPTION,
+                2.,
+            ))
             .child(theme::switch(self.is_kids));
         let limit = div()
             .py(px(4.))
@@ -316,7 +327,7 @@ impl ProfileSettings {
             .justify_between()
             .gap(px(16.))
             .child(labeled(
-                "Age limit",
+                Setting::AgeLimit.title(),
                 ratings::limit_description(self.can_limit()),
                 2.,
             ))
@@ -385,6 +396,7 @@ impl Render for ProfileSettings {
         let profiles = self.profiles.iter().enumerate();
         let tiles: Vec<_> = profiles.map(|(index, p)| self.tile(index, p, cx)).collect();
         let add = tile(add_button("new-profile", 44.))
+            .child(Setting::AddProfile.mark())
             .on_click(cx.listener(|this, _, _, cx| this.edit(None, cx)));
         let tiles = div()
             .flex()

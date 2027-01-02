@@ -1,6 +1,6 @@
 //! Orders, names and hides the rows on Home. Every change is saved right away.
 
-use super::{SettingsPage, divider, problem};
+use super::{Setting, SettingsPage, divider, problem};
 use crate::{
     api::{Addon, Api, Profile},
     collections::{Catalogs, Collection},
@@ -272,23 +272,24 @@ impl Render for HomeRows {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let shown = self.rows.iter().filter(|row| row.enabled).count();
         let all = self.rows.len();
-        let button = |id: &'static str, label: &'static str, enabled: bool| {
-            theme::small(theme::ghost_button(id, label))
+        let button = |id: &'static str, setting: Setting, enabled: bool| {
+            theme::small(theme::ghost_button(id, setting.title()))
+                .child(setting.mark())
                 .when(!enabled, |button| button.opacity(0.5).cursor_default())
         };
         let buttons = div()
             .flex()
             .gap(px(4.))
             .child(
-                button("show-all", "Show all", shown < all)
+                button("show-all", Setting::ShowAll, shown < all)
                     .on_click(cx.listener(|this, _, _, cx| this.show_all(true, cx))),
             )
             .child(
-                button("hide-all", "Hide all", shown > 0)
+                button("hide-all", Setting::HideAll, shown > 0)
                     .on_click(cx.listener(|this, _, _, cx| this.show_all(false, cx))),
             )
             .child(
-                button("reset", "Reset", true)
+                button("reset", Setting::ResetRows, true)
                     .on_click(cx.listener(|this, _, window, cx| this.reset(window, cx))),
             );
         let summary = div()
@@ -322,6 +323,6 @@ impl Render for HomeRows {
             .children(error.map(|error| problem(error).px(px(20.)).pb(px(12.))))
             .children(empty)
             .children(rows);
-        section("Home rows", "", div(), list)
+        section(Setting::HomeRows.title(), "", div(), list).child(Setting::HomeRows.mark_around())
     }
 }

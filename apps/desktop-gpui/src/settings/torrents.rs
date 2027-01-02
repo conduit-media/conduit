@@ -1,7 +1,7 @@
 //! How much torrents may store and how hard to try to get them. Only in this
 //! app: the web app plays no torrents.
 
-use super::{SettingsPage, labeled, row, titled};
+use super::{Setting, SettingsPage, labeled, row, titled};
 use crate::{
     focus::Press as _,
     preferences::{Preferences, TORRENT_CACHE, TorrentConnections},
@@ -49,7 +49,7 @@ impl SettingsPage {
             .position(|mib| *mib == now.torrent_cache_mib);
         let size = self.choice(
             (
-                "Cache size",
+                Setting::TorrentCacheSize,
                 "A video that fits is downloaded whole. Applies to the next torrent.",
             ),
             sizes.to_vec(),
@@ -69,11 +69,12 @@ impl SettingsPage {
             .pt(px(20.))
             .pb(px(12.))
             .child(labeled(
-                "Connections",
+                Setting::TorrentConnections.title(),
                 "How hard to try to get a torrent. Applies to the next one.",
                 4.,
             ))
-            .child(div().mt(px(8.)).mx(px(-12.)).children(connections));
+            .child(div().mt(px(8.)).mx(px(-12.)).children(connections))
+            .child(Setting::TorrentConnections.mark());
         titled(
             "Torrents",
             [
@@ -182,7 +183,7 @@ impl Render for TorrentCache {
             "clear-torrent-cache",
             "Clear cache",
         ));
-        row("Cached torrents", self.description()).child(
+        row(Setting::CachedTorrents, self.description()).child(
             button
                 .flex_none()
                 .when(!enabled, |button| button.opacity(0.5).cursor_default())

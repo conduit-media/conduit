@@ -1,6 +1,6 @@
 //! Jellyfin, Plex, Emby and Silo. Follows `MediaServersSettings` in the web app.
 
-use super::{SettingsEvent, SettingsPage, labeled, titled};
+use super::{Setting, SettingsEvent, SettingsPage, labeled, titled};
 use crate::{
     api::{
         Api, MediaServer, MediaServerKind, PlexAddress, PlexCode, PlexServer, PlexUser, PlexUsers,
@@ -442,7 +442,7 @@ impl MediaServers {
     fn adding(&self, cx: &mut Context<Self>) -> Div {
         let heading = match &self.adding {
             Some(adding) => format!("Connect {}", adding.kind().name()),
-            None => "Connect a server".into(),
+            None => Setting::ConnectServer.title().into(),
         };
         let about = "Browse and play your own libraries. Progress syncs both ways.";
         let buttons = div().flex().flex_none().gap(px(8.));
@@ -488,6 +488,7 @@ impl MediaServers {
             )
             .children(form.map(|form| form.mt(px(16.))))
             .children(error)
+            .child(Setting::ConnectServer.mark())
     }
 
     fn password_form(
