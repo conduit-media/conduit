@@ -1,4 +1,4 @@
-import type { ReactNode } from "react"
+import type { ComponentProps, ReactNode } from "react"
 import { cn } from "../../lib/utils"
 
 /**
@@ -12,7 +12,8 @@ export function Section({
   bare = false,
   className,
   children,
-}: {
+  ...props
+}: ComponentProps<"section"> & {
   title: string
   description?: string
   actions?: ReactNode
@@ -21,7 +22,7 @@ export function Section({
   children: ReactNode
 }) {
   return (
-    <section className={className}>
+    <section {...props} className={className}>
       <div className="mb-2 flex items-end justify-between gap-4">
         <div className="min-w-0">
           <h3 className="text-sm font-semibold text-zinc-100">{title}</h3>

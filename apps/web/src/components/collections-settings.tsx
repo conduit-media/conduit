@@ -10,6 +10,7 @@ import {
 import { formatCatalogTitle } from "../lib/catalog-title"
 import { TMDB_LISTS, useCollectionChanges, type TmdbListType } from "../lib/collections"
 import { genreFilterOptions } from "../lib/discover"
+import { settingRow } from "../lib/settings-search"
 import { Button } from "./ui/button"
 import { Dialog } from "./ui/dialog"
 import { Input } from "./ui/input"
@@ -52,9 +53,11 @@ export function CollectionsSettings({
 
   return (
     <Section
+      {...settingRow("Collections")}
       title="Collections"
       actions={
         <Button
+          {...settingRow("New collection")}
           size="sm"
           variant="ghost"
           onClick={() => edit({ id: crypto.randomUUID(), name: "", sources: [] })}
