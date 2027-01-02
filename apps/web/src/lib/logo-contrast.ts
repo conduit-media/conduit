@@ -5,17 +5,21 @@ const SAMPLE_HEIGHT = 64
 
 /**
  * Whether a title logo is too dark to read on Conduit's near-black pages. Takes RGBA bytes and ignores
- * transparent pixels. Same rule as the Android app's `analyzeLogoPixels`.
+ * transparent pixels. A logo that is a fifth bright reads on its own: white would turn a bright title on
+ * a dark shape into a blob. Same rule as the Android app's `analyzeLogoPixels`.
  */
 export function isDarkLogo(pixels: Uint8ClampedArray): boolean {
   let total = 0
+  let bright = 0
   let count = 0
   for (let index = 0; index < pixels.length; index += 4) {
     if (pixels[index + 3]! < 160) continue
-    total += Math.max(pixels[index]!, pixels[index + 1]!, pixels[index + 2]!) / 255
+    const brightness = Math.max(pixels[index]!, pixels[index + 1]!, pixels[index + 2]!) / 255
+    total += brightness
+    if (brightness >= 0.5) bright++
     count++
   }
-  return count >= 24 && total / count < 0.5
+  return count >= 24 && total / count < 0.5 && bright / count < 0.2
 }
 
 /**

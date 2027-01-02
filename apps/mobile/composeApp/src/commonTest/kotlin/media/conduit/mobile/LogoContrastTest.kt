@@ -19,6 +19,12 @@ class LogoContrastTest {
     fun saturatedRedLogoIsReadable() = assertFalse(analyze(logo(0xFFE3262F.toInt())).dark)
 
     @Test
+    fun brightLetteringOnADarkShapeIsReadable() {
+        val pixels = IntArray(64) { index -> if (index / 8 in 3..4) 0xFFFFC850.toInt() else 0xFF000000.toInt() }
+        assertFalse(analyze(pixels).dark)
+    }
+
+    @Test
     fun transparentPaddingIsMeasured() {
         val analysis = analyze(logo(0xFFFFFFFF.toInt(), top = 2, bottom = 5))
         assertEquals(2 / 8f, analysis.topInset)

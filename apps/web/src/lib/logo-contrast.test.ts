@@ -18,6 +18,14 @@ describe("logo contrast", () => {
     expect(isDarkLogo(new Uint8ClampedArray(pixels(100, 220, 20, 30, 255)))).toBe(false)
   })
 
+  it("keeps bright lettering on a dark shape", () => {
+    expect(
+      isDarkLogo(
+        new Uint8ClampedArray([...pixels(70, 0, 0, 0, 255), ...pixels(30, 255, 200, 80, 255)]),
+      ),
+    ).toBe(false)
+  })
+
   it("leaves an effectively empty image alone", () => {
     expect(isDarkLogo(new Uint8ClampedArray(pixels(10, 0, 0, 0, 255)))).toBe(false)
   })
