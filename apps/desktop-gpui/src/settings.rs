@@ -10,6 +10,7 @@ mod media_servers;
 mod migrate;
 mod pins;
 mod profile;
+mod search;
 mod torrents;
 
 use crate::{
@@ -41,6 +42,7 @@ use home_rows::HomeRows;
 use integrations::Integrations;
 use media_servers::MediaServers;
 use profile::ProfileSettings;
+use search::{Found, Setting};
 use std::{ops::RangeInclusive, sync::Arc, time::Duration};
 use torrents::TorrentCache;
 
@@ -97,7 +99,7 @@ pub enum SettingsEvent {
     SignOut,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Page {
     Profile,
     Account,
@@ -134,7 +136,7 @@ const ENTRIES: [Entry; 10] = [
         page: Page::Account,
         group: "Account",
         title: "Account & security",
-        keywords: "password and recovery login oauth codes sign out",
+        keywords: "new local password and recovery login oauth codes sign out disable",
         icon: "shield-check",
     },
     Entry {
@@ -166,7 +168,7 @@ const ENTRIES: [Entry; 10] = [
         group: "General",
         title: "Integrations",
         keywords: "connected media services servers jellyfin plex emby silo trakt simkl \
-                   mdblist scrobble sync watchlist history",
+                   mdblist scrobble sync watchlist history progress list before add-ons",
         icon: "link-horizontal",
     },
     Entry {
@@ -200,19 +202,6 @@ const ENTRIES: [Entry; 10] = [
     },
 ];
 
-impl Entry {
-    fn matches(&self, search: &str) -> bool {
-        let Self {
-            group,
-            title,
-            keywords,
-            ..
-        } = self;
-        let text = format!("{group} {title} {keywords}").to_lowercase();
-        text.contains(&search.trim().to_lowercase())
-    }
-}
-
 /// The pages that keep something of their own.
 enum Content {
     Profile(Entity<ProfileSettings>),
@@ -234,6 +223,10 @@ pub struct SettingsPage {
     page: Page,
     content: Content,
     search: Entity<TextField>,
+    /// What the sidebar shows results for. Each search starts at its first one.
+    searching: String,
+    /// The setting that a search opened.
+    chosen: Option<Setting>,
     /// The slider being dragged.
     dragging: Option<&'static str>,
     /// Hides the note that a change was saved.
@@ -263,7 +256,15 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> Self {
         let search = cx.new(|cx| TextField::new("", "Search settings", Kind::Search, cx).compact());
-        cx.observe(&search, |_, _, cx| cx.notify()).detach();
+        cx.observe(&search, |this: &mut Self, _, cx| {
+            let searching = this.search.read(cx).text().to_owned();
+            if this.searching != searching {
+                this.searching = searching;
+                this.entries.set_offset(Default::default());
+            }
+            cx.notify();
+        })
+        .detach();
         let mut page = Self {
             api,
             accounts,
@@ -272,6 +273,8 @@ impl SettingsPage {
             page: first,
             content: Content::Plain,
             search,
+            searching: String::new(),
+            chosen: None,
             dragging: None,
             saved: None,
             saving_live: false,
@@ -295,6 +298,28 @@ impl SettingsPage {
         cx.new(|cx| ProfileSettings::new(api, page, accounts, &profile, cx))
     }
 
+    /// Opens a page, at a setting when the search found one.
+    fn choose(
+        &mut self,
+        page: Page,
+        setting: Option<Setting>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if setting.is_none() || page != self.page {
+            self.open(page, window, cx);
+        } else if let Content::Profile(content) = &self.content
+            && setting != Some(Setting::AddProfile)
+        {
+            // Another one may be open in the editor.
+            content.update(cx, |content, cx| content.select(&self.profile, cx));
+        }
+        self.chosen = setting;
+        // Rows of the long profile editor have no mark, so that opens at its top.
+        self.scroll_to_top(cx);
+        search::show(setting, &self.scroll, cx);
+    }
+
     fn open(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         if page == Page::Updates {
             return cx.emit(SettingsEvent::Updates);
@@ -302,6 +327,7 @@ impl SettingsPage {
         cx.emit(SettingsEvent::Turned(page));
         self.page = page;
         self.scroll = ScrollHandle::new();
+        search::show(None, &self.scroll, cx);
         let (api, this) = (self.api.clone(), cx.weak_entity());
         self.content = match page {
             Page::Profile => Content::Profile(self.profile_settings(cx)),
@@ -392,29 +418,30 @@ impl SettingsPage {
 
     fn toggle(
         &self,
-        label: &'static str,
+        setting: Setting,
         description: &'static str,
         on: bool,
         change: fn(&mut Preferences, bool),
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         div()
-            .id(label)
+            .id(setting.title())
             .p(px(20.))
             .flex()
             .items_center()
             .justify_between()
             .gap(px(24.))
             .cursor_pointer()
-            .child(labeled(label, description, 4.))
+            .child(labeled(setting.title(), description, 4.))
             .child(theme::switch(on))
+            .child(setting.mark())
             .on_press(cx.listener(move |this, _, _, cx| this.change(|p| change(p, !on), cx)))
     }
 
     /// A row with a dropdown. `change` gets the place of the new choice.
     fn choice(
         &self,
-        (label, description): (&'static str, &'static str),
+        (setting, description): (Setting, &'static str),
         options: Vec<SharedString>,
         chosen: usize,
         change: impl Fn(&mut Preferences, usize) + 'static,
@@ -422,16 +449,22 @@ impl SettingsPage {
     ) -> Div {
         let this = cx.entity();
         let change = std::rc::Rc::new(change);
-        let field = select(label, options, chosen, false, move |index, _, cx| {
-            let change = change.clone();
-            this.update(cx, |this, cx| this.change(|p| change(p, index), cx));
-        });
-        row(label, description).child(field.flex_none())
+        let field = select(
+            setting.title(),
+            options,
+            chosen,
+            false,
+            move |index, _, cx| {
+                let change = change.clone();
+                this.update(cx, |this, cx| this.change(|p| change(p, index), cx));
+            },
+        );
+        row(setting, description).child(field.flex_none())
     }
 
     fn language(
         &self,
-        text: (&'static str, &'static str),
+        text: (Setting, &'static str),
         chosen: Option<&str>,
         none: bool,
         change: fn(&mut Preferences, Option<String>),
@@ -456,12 +489,13 @@ impl SettingsPage {
 
     fn range(
         &self,
-        (label, description, suffix): (&'static str, &'static str, &'static str),
+        (setting, description, suffix): (Setting, &'static str, &'static str),
         value: u32,
         (range, step): (RangeInclusive<u32>, u32),
         change: fn(&mut Preferences, u32),
         cx: &mut Context<Self>,
     ) -> Div {
+        let label = setting.title();
         let (from, to) = (*range.start(), *range.end());
         let fraction = (value - from) as f32 / (to - from) as f32;
         let this = cx.entity();
@@ -510,55 +544,56 @@ impl SettingsPage {
                     ),
             )
             .child(div().mt(px(16.)).child(slider))
+            .child(setting.mark())
     }
 
     fn appearance(&self, preferences: &Preferences, cx: &mut Context<Self>) -> Div {
         let black = self.toggle(
-            "AMOLED black",
+            Setting::AmoledBlack,
             "Use pure black backgrounds throughout the app.",
             preferences.amoled_black,
             |preferences, on| preferences.amoled_black = on,
             cx,
         );
-        let accent = row("Accent color", "Buttons, progress, and highlights")
+        let accent = row(Setting::AccentColor, "Buttons, progress, and highlights")
             .child(self.accents(preferences.accent, cx));
         let titles = self.toggle(
-            "Poster titles",
+            Setting::PosterTitles,
             "Show titles under posters.",
             preferences.poster_titles,
             |preferences, on| preferences.poster_titles = on,
             cx,
         );
         let ratings = self.toggle(
-            "Ratings on posters",
+            Setting::PosterRatings,
             "Show the IMDb rating when a catalog includes it.",
             preferences.poster_ratings,
             |preferences, on| preferences.poster_ratings = on,
             cx,
         );
         let hero = self.toggle(
-            "Home banner",
+            Setting::HomeBanner,
             "Show large titles at the top of Home.",
             preferences.home_hero,
             |preferences, on| preferences.home_hero = on,
             cx,
         );
         let posters = self.toggle(
-            "Poster cards",
+            Setting::PosterCards,
             "Show posters instead of wide pictures on Home.",
             preferences.continue_posters,
             |preferences, on| preferences.continue_posters = on,
             cx,
         );
         let upcoming = self.toggle(
-            "Upcoming row",
+            Setting::UpcomingRow,
             "Move episodes that are not out yet to their own row on Home.",
             preferences.upcoming_row,
             |preferences, on| preferences.upcoming_row = on,
             cx,
         );
         let blur = self.toggle(
-            "Blur unwatched episodes",
+            Setting::BlurEpisodes,
             "Hide the picture of an episode until you start it. Posters stay clear.",
             preferences.blur_episodes,
             |preferences, on| preferences.blur_episodes = on,
@@ -606,7 +641,7 @@ impl SettingsPage {
     ) -> Div {
         let addons = info_row(
             "puzzle",
-            "Add-ons",
+            Setting::Addons,
             "Install, order, and manage Stremio add-ons.",
         )
         .id("open-add-ons")
@@ -625,11 +660,12 @@ impl SettingsPage {
                 .gap(px(20.))
                 .cursor_pointer()
                 .child(labeled(
-                    "Show Live TV",
+                    Setting::LiveTv.title(),
                     "Move live catalogs into a separate tab.",
                     4.,
                 ))
                 .child(theme::switch(enabled))
+                .child(Setting::LiveTv.mark())
                 .on_press(cx.listener(move |this, _, _, cx| {
                     if this.saving_live {
                         return;
@@ -676,7 +712,7 @@ impl SettingsPage {
             [
                 self.choice(
                     (
-                        "Resume behavior",
+                        Setting::Resume,
                         "What to do when opening something partially watched",
                     ),
                     RESUME.map(|(_, label)| label.into()).to_vec(),
@@ -689,7 +725,7 @@ impl SettingsPage {
                 )
                 .into_any_element(),
                 self.toggle(
-                    "Offer to resume on reopen",
+                    Setting::ResumeOnReopen,
                     "After the app closes during playback.",
                     now.resume_on_reopen,
                     |preferences, on| preferences.resume_on_reopen = on,
@@ -697,7 +733,7 @@ impl SettingsPage {
                 )
                 .into_any_element(),
                 self.toggle(
-                    "Auto-select saved streams",
+                    Setting::SavedStreams,
                     "Reuse the last selected stream when it is available.",
                     now.auto_select_saved_streams,
                     |preferences, on| preferences.auto_select_saved_streams = on,
@@ -706,7 +742,7 @@ impl SettingsPage {
                 .into_any_element(),
                 self.choice(
                     (
-                        "Try other sources when one fails",
+                        Setting::OtherSources,
                         "Go on from the same place with the next matching source",
                     ),
                     FALLBACK.map(|(_, label)| label.into()).to_vec(),
@@ -719,7 +755,7 @@ impl SettingsPage {
                 )
                 .into_any_element(),
                 self.toggle(
-                    "Skip intro and outro",
+                    Setting::SkipIntro,
                     "Show community-sourced skip controls when timestamps are available.",
                     now.skip_segments,
                     |preferences, on| preferences.skip_segments = on,
@@ -728,7 +764,7 @@ impl SettingsPage {
                 .into_any_element(),
                 self.choice(
                     (
-                        "Skip button placement",
+                        Setting::SkipButton,
                         "Place skip controls at the bottom-left or bottom-right",
                     ),
                     vec!["Left".into(), "Right".into()],
@@ -740,7 +776,7 @@ impl SettingsPage {
                 )
                 .into_any_element(),
                 self.range(
-                    ("Default volume", "Starting player volume", "%"),
+                    (Setting::Volume, "Starting player volume", "%"),
                     now.volume,
                     (VOLUME, 1),
                     |preferences, value| preferences.volume = value,
@@ -753,14 +789,14 @@ impl SettingsPage {
             "Autoplay",
             [
                 self.toggle(
-                    "Automatically continue playback",
+                    Setting::Autoplay,
                     "Start the next queued item or episode when playback ends.",
                     now.autoplay,
                     |preferences, on| preferences.autoplay = on,
                     cx,
                 ),
                 self.toggle(
-                    "Ask if I'm still watching",
+                    Setting::StillWatching,
                     "Stop after three episodes in a row with no input.",
                     now.ask_still_watching,
                     |preferences, on| preferences.ask_still_watching = on,
@@ -773,7 +809,7 @@ impl SettingsPage {
             [
                 self.language(
                     (
-                        "Preferred audio language",
+                        Setting::AudioLanguage,
                         "Automatically select a matching audio track",
                     ),
                     Some(&now.audio_language),
@@ -784,7 +820,7 @@ impl SettingsPage {
                 .into_any_element(),
                 self.language(
                     (
-                        "Primary subtitle language",
+                        Setting::PrimarySubtitles,
                         "Automatically select this language first",
                     ),
                     Some(&now.subtitle_language),
@@ -795,7 +831,7 @@ impl SettingsPage {
                 .into_any_element(),
                 self.language(
                     (
-                        "Secondary subtitle language",
+                        Setting::SecondarySubtitles,
                         "Used when the primary language is unavailable",
                     ),
                     now.secondary_subtitle_language.as_deref(),
@@ -805,7 +841,7 @@ impl SettingsPage {
                 )
                 .into_any_element(),
                 self.toggle(
-                    "Forced subtitles only",
+                    Setting::ForcedSubtitles,
                     "Only show subtitles for dialogue in another language.",
                     now.forced_subtitles_only,
                     |preferences, on| preferences.forced_subtitles_only = on,
@@ -813,7 +849,7 @@ impl SettingsPage {
                 )
                 .into_any_element(),
                 self.toggle(
-                    "Subtitle outline",
+                    Setting::SubtitleOutline,
                     "Add a dark edge for readability on bright scenes.",
                     now.subtitle_outline,
                     |preferences, on| preferences.subtitle_outline = on,
@@ -822,7 +858,7 @@ impl SettingsPage {
                 .into_any_element(),
                 self.range(
                     (
-                        "Subtitle size",
+                        Setting::SubtitleSize,
                         "Scale subtitles relative to their authored size",
                         "%",
                     ),
@@ -834,7 +870,7 @@ impl SettingsPage {
                 .into_any_element(),
                 self.range(
                     (
-                        "Subtitle position",
+                        Setting::SubtitlePosition,
                         "Vertical position within the player",
                         "%",
                     ),
@@ -856,14 +892,14 @@ impl SettingsPage {
 
     fn advanced(&self, now: &Preferences, cx: &mut Context<Self>) -> Div {
         let startup = self.toggle(
-            "Remember last profile",
+            Setting::RememberProfile,
             "Return to the profile last used on this device.",
             now.remember_last_profile,
             |preferences, on| preferences.remember_last_profile = on,
             cx,
         );
         let hardware = self.toggle(
-            "Desktop hardware acceleration",
+            Setting::HardwareAcceleration,
             "Use the GPU decoder exposed by libmpv when available.",
             now.hardware_acceleration,
             |preferences, on| preferences.hardware_acceleration = on,
@@ -871,7 +907,7 @@ impl SettingsPage {
         );
         let read_ahead = self.range(
             (
-                "Network read-ahead",
+                Setting::ReadAhead,
                 "Bounded temporary memory for smoother playback",
                 "s",
             ),
@@ -905,8 +941,9 @@ impl SettingsPage {
             .track_scroll(&self.entries)
             .px(px(12.))
             .pb(px(12.));
+        let searching = !search.trim().is_empty();
         let mut group = "";
-        for entry in ENTRIES.iter().filter(|entry| entry.matches(&search)) {
+        for entry in ENTRIES.iter().filter(|_| !searching) {
             if entry.group != group {
                 list = list.child(
                     div()
@@ -922,12 +959,12 @@ impl SettingsPage {
                 group = entry.group;
             }
             let page = entry.page;
-            list = list.child(
-                sidebar_entry(entry, self.page == page)
-                    .on_press(cx.listener(move |this, _, window, cx| this.open(page, window, cx))),
-            );
+            list = list.child(sidebar_entry(entry, self.page == page).on_press(
+                cx.listener(move |this, _, window, cx| this.choose(page, None, window, cx)),
+            ));
         }
-        if group.is_empty() {
+        let found = search::search(&search, &self.profile, torrent::available());
+        if searching && found.is_empty() {
             list = list.child(
                 div()
                     .px(px(12.))
@@ -938,6 +975,13 @@ impl SettingsPage {
                     .child(format!("No settings match “{search}”.")),
             );
         }
+        let list = list.children(found.into_iter().map(|found| {
+            let Found { page, setting, .. } = found;
+            let active = self.page == page && self.chosen == setting;
+            result(found, active).on_press(
+                cx.listener(move |this, _, window, cx| this.choose(page, setting, window, cx)),
+            )
+        }));
         let saved = self.saved.as_ref().map(|_| {
             div()
                 .flex_none()
@@ -1035,6 +1079,29 @@ fn sidebar_entry(entry: &Entry, active: bool) -> Stateful<Div> {
         )
 }
 
+/// A page or setting that the search found.
+fn result(found: Found, active: bool) -> Stateful<Div> {
+    let fill = alpha(theme::amber_400(), if active { 0.12 } else { 0. });
+    let hovered = if active {
+        fill
+    } else {
+        alpha(theme::white(), 0.045)
+    };
+    div()
+        .id(SharedString::from(format!(
+            "{} {}",
+            found.path, found.title
+        )))
+        .mb(px(2.))
+        .px(px(12.))
+        .py(px(8.))
+        .rounded(px(10.))
+        .cursor_pointer()
+        .bg(fill)
+        .hover(move |row| row.bg(hovered))
+        .child(labeled(found.title, found.path, 2.))
+}
+
 /// A setting's name with a line about it.
 pub fn labeled(
     label: impl Into<SharedString>,
@@ -1062,17 +1129,18 @@ pub fn labeled(
 }
 
 /// A row with a label and a description.
-fn row(label: &'static str, description: impl Into<SharedString>) -> Div {
+fn row(setting: Setting, description: impl Into<SharedString>) -> Div {
     div()
         .p(px(20.))
         .flex()
         .items_center()
         .gap(px(16.))
-        .child(labeled(label, description, 4.).flex_1())
+        .child(labeled(setting.title(), description, 4.).flex_1())
+        .child(setting.mark())
 }
 
 /// The same with an icon in front.
-fn info_row(glyph: &'static str, label: &'static str, description: &'static str) -> Div {
+fn info_row(glyph: &'static str, setting: Setting, description: &'static str) -> Div {
     div()
         .p(px(20.))
         .flex()
@@ -1089,18 +1157,19 @@ fn info_row(glyph: &'static str, label: &'static str, description: &'static str)
                 .bg(theme::zinc_800())
                 .child(icon(glyph, px(17.)).text_color(theme::zinc_400())),
         )
-        .child(labeled(label, description, 4.).flex_1())
+        .child(labeled(setting.title(), description, 4.).flex_1())
+        .child(setting.mark())
 }
 
 /// A row that opens a web page.
 fn link(
     glyph: &'static str,
-    label: &'static str,
+    setting: Setting,
     description: &'static str,
     path: &'static str,
 ) -> Stateful<Div> {
-    info_row(glyph, label, description)
-        .id(label)
+    info_row(glyph, setting, description)
+        .id(setting.title())
         .cursor_pointer()
         .hover(|row| row.bg(alpha(theme::white(), 0.025)))
         .on_press(move |_, _, cx: &mut App| cx.open_url(&format!("{REPOSITORY}{path}")))
@@ -1163,20 +1232,20 @@ fn about(tmdb: bool) -> Div {
             [
                 link(
                     "heart",
-                    "Supporters & contributors",
+                    Setting::Supporters,
                     "conduit is open source and built by its community.",
                     "",
                 ),
                 link(
                     "shield-check",
-                    "Privacy policy",
+                    Setting::Privacy,
                     "Your account, profile, library, and viewing data stay on the server you \
                      choose.",
                     "#data-and-privacy-model",
                 ),
                 link(
                     "badge-info",
-                    "Licenses & attribution",
+                    Setting::Licenses,
                     "conduit is MIT licensed and includes open-source software listed in \
                      THIRD_PARTY_NOTICES.md.",
                     "/blob/main/THIRD_PARTY_NOTICES.md",
@@ -1277,23 +1346,5 @@ impl Render for SettingsPage {
             .flex()
             .child(self.sidebar(window, cx))
             .child(page.flex_1().min_w_0().h_full())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn settings_are_found_by_any_of_their_words() {
-        let found = |search: &str| {
-            let entries = ENTRIES.iter().filter(|entry| entry.matches(search));
-            entries.map(|entry| entry.title).collect::<Vec<_>>()
-        };
-        assert_eq!(found(" AMOLED "), ["Appearance & layout"]);
-        assert_eq!(found("home rows"), ["Content & discovery"]);
-        assert_eq!(found("recovery"), ["Account & security"]);
-        assert_eq!(found("").len(), ENTRIES.len());
-        assert!(found("nonsense").is_empty());
     }
 }

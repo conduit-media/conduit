@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react"
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   ArrowDown,
@@ -55,6 +55,13 @@ import { withCollections } from "../lib/collections"
 import { useLiveSettings } from "./live-tv"
 import { arrangeHomeRows, homeRowSettings, type HomeRow } from "../lib/home-rows"
 import { playbackLanguages } from "../lib/languages"
+import {
+  availableSettings,
+  searchSettings,
+  settingRow,
+  type Setting,
+  type SettingTitle,
+} from "../lib/settings-search"
 import { isAccent, readPreferences, writePreferences, type DevicePreferences } from "../lib/preferences"
 import { SOURCE_FALLBACK_CHOICES, sourceFallbackLabel } from "../lib/source-fallback"
 import { AccentPicker } from "./accent-picker"
@@ -117,7 +124,7 @@ const settingsEntries: SettingsEntry[] = [
     id: "account",
     group: "Account",
     title: "Account & security",
-    keywords: "password and recovery login oauth codes sign out",
+    keywords: "new local password and recovery login oauth codes sign out disable",
     icon: ShieldCheck,
   },
   {
@@ -146,7 +153,7 @@ const settingsEntries: SettingsEntry[] = [
     id: "integrations",
     group: "General",
     title: "Integrations",
-    keywords: "connected media servers services jellyfin plex emby silo trakt simkl mdblist scrobble sync watchlist history",
+    keywords: "connected media servers services jellyfin plex emby silo trakt simkl mdblist scrobble sync watchlist history progress list before add-ons",
     icon: Link2,
   },
   {
@@ -214,6 +221,8 @@ export function SettingsView({
     onPageChange?.(next)
   }
   const [query, setQuery] = useState("")
+  const [target, setTarget] = useState<Setting>()
+  const pageView = useRef<HTMLElement>(null)
   const [preferences, setPreferences] = useState<DevicePreferences>(readPreferences)
   const [saved, setSaved] = useState(false)
 
@@ -225,14 +234,69 @@ export function SettingsView({
     window.setTimeout(() => setSaved(false), 1200)
   }
 
-  const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase()
-    return needle
-      ? settingsEntries.filter((entry) =>
-          `${entry.group} ${entry.title} ${entry.keywords}`.toLowerCase().includes(needle),
-        )
-      : settingsEntries
-  }, [query])
+  const results = searchSettings(query, [
+    ...settingsEntries.map(({ id, group, title, keywords }) => ({
+      page: id,
+      title,
+      path: group as string,
+      words: `${group} ${keywords}`,
+      setting: undefined,
+    })),
+    ...availableSettings({
+      liveTv: profile.liveTv !== undefined,
+      homeRows: addons !== undefined,
+      collections: addons !== undefined && profile.collections !== undefined,
+      ageLimit: canLimitRatings(profile, tmdbEnabled),
+      pins: hasParentalPin !== undefined,
+      webPlayer: !isDesktop(),
+    }).map((setting) => ({
+      page: setting.page,
+      title: setting.title.replace("{profile}", profile.name),
+      path: [settingsEntries.find(({ id }) => id === setting.page)?.title, setting.section]
+        .filter(Boolean)
+        .join(" › "),
+      words: setting.words,
+      setting,
+    })),
+  ])
+  const choose = (next: SettingsPage, setting?: Setting) => {
+    setPage(next)
+    // A copy, so that choosing the same result again shows it again.
+    setTarget(setting && { ...setting })
+  }
+
+  // Shows the chosen setting. Its row may still have to load, or move as others load, and those of
+  // the long profile editor are not marked, so that opens at its top.
+  useEffect(() => {
+    const view = pageView.current
+    if (!target || !view) return
+    view.scrollTop = 0
+    // "nearest" keeps the frame around the page in place.
+    view.scrollIntoView({ block: "nearest" })
+    let row: HTMLElement | null = null
+    const end = () => {
+      observer.disconnect()
+      window.clearTimeout(timer)
+      delete row?.dataset.found
+    }
+    const show = () => {
+      const next = view.querySelector<HTMLElement>(`[data-setting="${target.title}"]`)
+      if (!next) return
+      if (!row) {
+        window.clearTimeout(timer)
+        timer = window.setTimeout(end, 2500)
+      }
+      delete row?.dataset.found
+      row = next
+      row.dataset.found = ""
+      row.scrollIntoView({ block: "nearest" })
+    }
+    const observer = new MutationObserver(show)
+    let timer = window.setTimeout(end, 10_000)
+    observer.observe(view, { childList: true, subtree: true })
+    show()
+    return end
+  }, [target])
 
   return (
     // Beside each other from `sm`, where the sidebar and the page scroll on their own.
@@ -261,28 +325,42 @@ export function SettingsView({
           )}
         </div>
 
+        {/* The key starts every search at its first result. */}
         <nav
-          className="space-y-3.5 sm:min-h-0 sm:flex-1 sm:overflow-y-auto sm:px-3 sm:pb-3"
+          key={query}
+          className={`${query.trim() ? "space-y-0.5" : "space-y-3.5"} sm:min-h-0 sm:flex-1 sm:overflow-y-auto sm:px-3 sm:pb-3`}
           aria-label="Settings categories"
         >
-          {groups.map((group) => {
-            const entries = filtered.filter((entry) => entry.group === group)
-            if (!entries.length) return null
-            return (
-              <div key={group}>
-                <p className="mb-1 px-3 text-xs font-medium text-zinc-500">{group}</p>
-                {entries.map((entry) => (
-                  <SettingsNavItem
-                    key={entry.id}
-                    entry={entry}
-                    active={page === entry.id}
-                    onClick={() => setPage(entry.id)}
-                  />
-                ))}
-              </div>
-            )
-          })}
-          {!filtered.length && (
+          {query.trim()
+            ? results.map(({ page: resultPage, title, path, setting }) => (
+                <SettingsResult
+                  key={`${path} ${title}`}
+                  title={title}
+                  path={path}
+                  active={
+                    page === resultPage &&
+                    target?.title === setting?.title &&
+                    target?.section === setting?.section
+                  }
+                  onClick={() => choose(resultPage, setting)}
+                />
+              ))
+            : groups.map((group) => (
+                <div key={group}>
+                  <p className="mb-1 px-3 text-xs font-medium text-zinc-500">{group}</p>
+                  {settingsEntries
+                    .filter((entry) => entry.group === group)
+                    .map((entry) => (
+                      <SettingsNavItem
+                        key={entry.id}
+                        entry={entry}
+                        active={page === entry.id}
+                        onClick={() => choose(entry.id)}
+                      />
+                    ))}
+                </div>
+              ))}
+          {query.trim() && !results.length && (
             <p className="px-3 py-8 text-center text-sm text-zinc-500">
               No settings match “{query}”.
             </p>
@@ -298,8 +376,9 @@ export function SettingsView({
       {/* The key starts every page at its top. */}
       <section
         key={page}
+        ref={pageView}
         data-page-scroll
-        className="min-w-0 sm:flex-1 sm:overflow-y-auto sm:px-7 sm:pb-8 sm:pt-6"
+        className="min-w-0 sm:flex-1 sm:scroll-py-24 sm:overflow-y-auto sm:px-7 sm:pb-8 sm:pt-6"
       >
         {page === "profile" && (
           <ProfileSettings
@@ -309,6 +388,7 @@ export function SettingsView({
             hasParentalPin={hasParentalPin}
             tmdbEnabled={tmdbEnabled}
             onSelectProfile={onSelectProfile}
+            target={target}
           />
         )}
         {page === "account" && <AccountSettings onSignedOut={onSignedOut} />}
@@ -374,6 +454,29 @@ function SettingsNavItem({
   )
 }
 
+function SettingsResult({
+  title,
+  path,
+  active,
+  onClick,
+}: {
+  title: string
+  path: string
+  active: boolean
+  onClick: () => void
+}) {
+  return (
+    <button
+      className={`w-full rounded-[10px] px-3 py-2 text-left transition ${active ? "bg-amber-400/12 ring-1 ring-inset ring-amber-400/10" : "hover:bg-white/[.045]"}`}
+      onClick={onClick}
+      aria-current={active ? "true" : undefined}
+    >
+      <span className="block text-sm font-medium text-zinc-200">{title}</span>
+      <span className="mt-0.5 block text-xs text-zinc-400">{path}</span>
+    </button>
+  )
+}
+
 function ProfileSettings({
   profile,
   profiles,
@@ -381,6 +484,7 @@ function ProfileSettings({
   hasParentalPin,
   tmdbEnabled,
   onSelectProfile,
+  target,
 }: {
   profile: Profile
   profiles: Profile[]
@@ -388,8 +492,16 @@ function ProfileSettings({
   hasParentalPin?: boolean
   tmdbEnabled: boolean
   onSelectProfile: (profileId: string) => void
+  /** The setting a search opened. */
+  target?: Setting
 }) {
   const [editing, setEditing] = useState<Profile | null>(profile)
+  // The results are about the open profile, and another one may be in the editor.
+  const [shownTarget, setShownTarget] = useState(target)
+  if (target !== shownTarget) {
+    setShownTarget(target)
+    if (target && target.title !== "Add profile") setEditing(profile)
+  }
   const current = editing && (profiles.find(({ id }) => id === editing.id) ?? editing)
   return (
     <div className="space-y-7">
@@ -416,6 +528,7 @@ function ProfileSettings({
             </button>
           ))}
           <button
+            {...settingRow("Add profile")}
             className="flex items-center gap-3 rounded-xl border border-dashed border-zinc-700 p-3 text-left text-zinc-400 transition hover:border-amber-400/40 hover:bg-amber-400/5 hover:text-white"
             onClick={() => setEditing(null)}
           >
@@ -985,6 +1098,7 @@ function ContentSettings({
           </>
         )}
         <button
+          {...settingRow("Add-ons")}
           className="flex w-full items-center gap-4 p-5 text-left transition hover:bg-white/[.035]"
           onClick={onAddons}
         >
@@ -1076,13 +1190,14 @@ function HomeRowsSettings({ profile, addons }: { profile: Profile; addons: Insta
   const shown = rows.filter((row) => row.enabled).length
 
   return (
-    <Section title="Home rows">
+    <Section {...settingRow("Home rows")} title="Home rows">
       <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
         <p className="text-xs tabular-nums text-zinc-400">
           {shown} of {rows.length} shown
         </p>
         <div className="flex gap-1">
           <Button
+            {...settingRow("Show all")}
             size="sm"
             variant="ghost"
             disabled={shown === rows.length}
@@ -1091,6 +1206,7 @@ function HomeRowsSettings({ profile, addons }: { profile: Profile; addons: Insta
             Show all
           </Button>
           <Button
+            {...settingRow("Hide all")}
             size="sm"
             variant="ghost"
             disabled={shown === 0}
@@ -1099,6 +1215,7 @@ function HomeRowsSettings({ profile, addons }: { profile: Profile; addons: Insta
             Hide all
           </Button>
           <Button
+            {...settingRow("Reset")}
             size="sm"
             variant="ghost"
             onClick={() => {
@@ -1204,7 +1321,7 @@ function IntegrationsSettings({ profile }: { profile: Profile }) {
           </p>
         )}
         {integrations.data?.map((integration, index) => (
-          <div key={integration.id}>
+          <div key={integration.id} data-setting={integration.name}>
             {index > 0 && <Divider />}
             <IntegrationRow profileId={profile.id} integration={integration} />
           </div>
@@ -1620,7 +1737,7 @@ function AccountSettings({ onSignedOut }: { onSignedOut: () => void }) {
           )}
         </div>
         <Divider />
-        <div className="p-5">
+        <div {...settingRow("Recovery codes")} className="p-5">
           <p className="font-medium">Recovery codes</p>
           <p className="mt-1 text-sm text-zinc-400">
             Each code works once. Generating a new set invalidates the old one.
@@ -1639,6 +1756,7 @@ function AccountSettings({ onSignedOut }: { onSignedOut: () => void }) {
       <Section title="Session">
         <div className="p-5">
           <Button
+            {...settingRow("Sign out")}
             variant="destructive"
             onClick={async () => {
               const result = await authClient.signOut()
@@ -1702,7 +1820,7 @@ function DataSettings({
   }
   return (
     <div className="space-y-7">
-      <Section title="Migrate" description="Bring a Stremio account or Nuvio profile into this profile.">
+      <Section {...settingRow("Migrate")} title="Migrate" description="Bring a Stremio account or Nuvio profile into this profile.">
         <MigrateSettings profile={profile} onBackup={exportProfile} />
       </Section>
       <Section title="Export" description="Move this profile between conduit servers.">
@@ -1711,7 +1829,9 @@ function DataSettings({
             Exports include the profile, library, watch history, add-on order, and device
             preferences.
           </p>
-          <label className="mt-4 flex max-w-2xl cursor-pointer items-center justify-between gap-6 text-sm text-zinc-200">
+          <label
+            {...settingRow("Include add-on URLs")}
+            className="mt-4 flex max-w-2xl cursor-pointer items-center justify-between gap-6 text-sm text-zinc-200">
             <span>
               Include add-on URLs
               <span className="mt-1 block text-xs text-warning-300">
@@ -1727,6 +1847,7 @@ function DataSettings({
             <SwitchIndicator checked={includeSecrets} />
           </label>
           <Button
+            {...settingRow("Export profile")}
             className="mt-5"
             variant="secondary"
             disabled={busy}
@@ -1746,7 +1867,7 @@ function DataSettings({
           </Button>
         </div>
       </Section>
-      <Section title="Import" description="Preview changes before applying them.">
+      <Section {...settingRow("Import")} title="Import" description="Preview changes before applying them.">
         <div className="p-5">
           <label className="flex max-w-3xl cursor-pointer items-center gap-4 rounded-xl border border-dashed border-zinc-700 bg-zinc-950/50 p-4 transition hover:border-amber-400/50 hover:bg-amber-400/[.03]">
             <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-zinc-800 text-zinc-300">
@@ -1845,12 +1966,12 @@ function SettingRow({
   children,
 }: {
   icon: LucideIcon
-  title: string
+  title: SettingTitle
   description: string
   children: ReactNode
 }) {
   return (
-    <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center">
+    <div {...settingRow(title)} className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center">
       <div className="flex min-w-0 flex-1 items-center gap-3">
         <div className="grid size-9 shrink-0 place-items-center rounded-lg bg-zinc-800/80 text-zinc-400">
           <Icon size={17} />
@@ -1872,7 +1993,7 @@ function SettingToggle({
   defaultChecked,
   name,
 }: {
-  label: string
+  label: SettingTitle
   description: string
   checked?: boolean
   onChange?: (value: boolean) => void
@@ -1882,7 +2003,10 @@ function SettingToggle({
   const [localChecked, setLocalChecked] = useState(defaultChecked ?? false)
   const enabled = checked ?? localChecked
   return (
-    <label className="flex cursor-pointer items-center justify-between gap-6 p-5">
+    <label
+      {...settingRow(label)}
+      className="flex cursor-pointer items-center justify-between gap-6 p-5"
+    >
       <span>
         <span className="block text-sm font-medium text-zinc-200">{label}</span>
         <span className="mt-1 block text-xs leading-5 text-zinc-400">{description}</span>
@@ -1911,7 +2035,7 @@ function RangeRow({
   suffix,
   onChange,
 }: {
-  label: string
+  label: SettingTitle
   description: string
   value: number
   min: number
@@ -1921,7 +2045,7 @@ function RangeRow({
   onChange: (value: number) => void
 }) {
   return (
-    <div className="p-5">
+    <div {...settingRow(label)} className="p-5">
       <div className="flex items-start justify-between gap-4">
         <div>
           <p className="text-sm font-medium text-zinc-200">{label}</p>
@@ -2003,7 +2127,7 @@ function InfoAction({
   muted,
 }: {
   icon: LucideIcon
-  title: string
+  title: SettingTitle
   description: string
   href?: string
   muted?: boolean
@@ -2026,6 +2150,7 @@ function InfoAction({
   )
   return href ? (
     <a
+      {...settingRow(title)}
       className="flex items-center gap-4 p-5 transition hover:bg-white/[.025]"
       href={href}
       target="_blank"
@@ -2034,7 +2159,9 @@ function InfoAction({
       {content}
     </a>
   ) : (
-    <div className="flex items-center gap-4 p-5">{content}</div>
+    <div {...settingRow(title)} className="flex items-center gap-4 p-5">
+      {content}
+    </div>
   )
 }
 function Stat({ label, value }: { label: string; value: string }) {

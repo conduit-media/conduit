@@ -24,6 +24,7 @@ import {
 import { Button } from "./ui/button"
 import { Input } from "./ui/input"
 import { Section } from "./ui/section"
+import { settingRow } from "../lib/settings-search"
 import { Select } from "./ui/select"
 import { SwitchIndicator } from "./ui/switch"
 
@@ -85,7 +86,7 @@ export function MediaServersSettings({ profileId }: { profileId: string }) {
           <ServerRow key={server.id} profileId={profileId} server={server} onChange={show} />
         ))}
         {servers.data && (
-          <div className="p-5">
+          <div {...settingRow("Connect a server")} className="p-5">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-medium text-zinc-200">

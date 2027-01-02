@@ -575,3 +575,23 @@ video::cue {
   animation-iteration-count: 1 !important;
   transition-duration: 0.01ms !important;
 }
+
+/* The setting a search result opened, for a moment. */
+@media (width < 40rem) {
+  [data-setting] {
+    /* Not right at the edge. */
+    scroll-margin-block: 7rem;
+  }
+}
+
+[data-found] {
+  outline: 2px solid var(--color-amber-400);
+  outline-offset: -2px;
+  background-color: color-mix(in srgb, var(--color-amber-400) 12%, transparent);
+}
+
+section[data-found] {
+  outline-offset: 6px;
+  border-radius: 0.5rem;
+  background-color: transparent;
+}

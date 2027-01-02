@@ -1,6 +1,6 @@
 //! Trakt, Simkl and MDBList. Follows `IntegrationsSettings` in the web app.
 
-use super::{SettingsEvent, SettingsPage, info_row, labeled, sections, titled};
+use super::{Setting, SettingsEvent, SettingsPage, info_row, labeled, sections, titled};
 use crate::{
     api::{Api, DeviceSignIn, Integration, IntegrationAuth, SignInStatus},
     input::{Kind, Submitted, TextField},
@@ -314,6 +314,7 @@ impl Integrations {
                     .child(text)
                     .child(buttons),
             )
+            .children(Setting::named(&integration.name).map(Setting::mark))
             .children(match connecting {
                 _ if connection.is_some() => None,
                 Connecting::No => None,
@@ -430,7 +431,7 @@ impl Render for Integrations {
         }
         let addons = info_row(
             "link-horizontal",
-            "Stremio add-ons",
+            Setting::StremioAddons,
             "conduit uses the add-ons installed for your active profile directly.",
         );
         sections([titled("Tracking", rows), titled("Add-ons", [addons])])

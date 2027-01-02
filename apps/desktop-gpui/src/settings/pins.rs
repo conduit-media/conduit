@@ -1,6 +1,6 @@
 //! Adds, changes and removes the PIN of a profile and the household's parental PIN.
 
-use super::{SettingsPage, labeled, problem};
+use super::{Setting, SettingsPage, labeled, problem};
 use crate::{
     api::{Accounts, Api, Profile},
     focus::Press as _,
@@ -180,15 +180,19 @@ impl PinSettings {
     }
 
     fn row(&self, owner: Owner, cx: &mut Context<Self>) -> Div {
-        let (id, title, description) = match owner {
+        let (setting, id, title, description) = match owner {
             Owner::Profile => (
+                Setting::ProfilePin,
                 "profile-pin",
-                format!("PIN for {}", self.profile.name),
+                Setting::ProfilePin
+                    .title()
+                    .replace("{profile}", &self.profile.name),
                 "Asked for when this profile opens.",
             ),
             Owner::Household => (
+                Setting::ParentalPin,
                 "parental-pin",
-                "Parental PIN".into(),
+                Setting::ParentalPin.title().into(),
                 "Opens every profile, and locks those that are not for kids and have no age \
                  limit. Adding a profile or changing its limit takes it too.",
             ),
@@ -226,6 +230,7 @@ impl PinSettings {
                     .children(buttons),
             )
             .children(change.map(|change| self.form(change, cx)))
+            .child(setting.mark())
     }
 
     fn form(&self, change: &Change, cx: &mut Context<Self>) -> Div {
