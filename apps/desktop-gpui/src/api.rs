@@ -17,7 +17,7 @@ use crate::{
     socket::{self, Socket},
     store, updates,
 };
-use anyhow::{Context as _, Result, bail};
+use anyhow::{Context as _, Result, anyhow, bail};
 use conduit_core::{
     AddonManifest, CatalogItem, CatalogResponse, ExtraArg, PlaybackSource, ResourceRequest, Stream,
     home::HomeRowSetting,
@@ -630,11 +630,45 @@ pub struct Subtitle {
     /// The place of the add-on that found it. 0 is for the source itself.
     #[serde(skip)]
     pub provider: usize,
+    /// Made of images. The address is a playlist of the video with them in the picture.
+    #[serde(skip)]
+    pub image: bool,
 }
 
 /// The ones that a source brings itself.
 pub fn source_subtitles(stream: &Stream) -> Vec<Subtitle> {
-    entries(json!({ "subtitles": stream.subtitles }), "subtitles")
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct BurnIn {
+        burn_in: String,
+        #[serde(default)]
+        lang: String,
+        label: Option<String>,
+    }
+    let list = json!({ "subtitles": stream.subtitles });
+    let images = entries(list.clone(), "subtitles").into_iter();
+    let images = images.map(|image: BurnIn| Subtitle {
+        url: image.burn_in,
+        lang: image.lang,
+        label: image.label,
+        provider: 0,
+        image: true,
+    });
+    entries(list, "subtitles")
+        .into_iter()
+        .chain(images)
+        .collect()
+}
+
+/// Asks for a converted video with subtitles in it, which a media server can refuse.
+pub async fn check_burn_in(playlist: String) -> Result<()> {
+    on_runtime(async move {
+        let response = HTTP.get(playlist).send().await;
+        // Its own error would name the address, which plays the video.
+        let response = response.map_err(|_| anyhow!("The media server could not be reached."))?;
+        check(response).await.map(drop)
+    })
+    .await
 }
 
 #[derive(Clone)]
@@ -1673,6 +1707,23 @@ pub fn normalize_server_url(value: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sources_bring_text_and_images() {
+        let stream = json!({ "subtitles": [
+            { "burnIn": "https://a.example/v.m3u8?subtitle=3", "lang": "eng" },
+            { "url": "https://a.example/1.srt", "lang": "eng" },
+            { "lang": "fra" },
+        ] });
+        let stream: Stream = serde_json::from_value(stream).unwrap();
+        let found = source_subtitles(&stream).into_iter();
+        let found: Vec<_> = found.map(|it| (it.url, it.image)).collect();
+        let listed = [
+            ("https://a.example/1.srt".into(), false),
+            ("https://a.example/v.m3u8?subtitle=3".into(), true),
+        ];
+        assert_eq!(found, listed);
+    }
 
     #[test]
     fn server_urls_are_normalized() {

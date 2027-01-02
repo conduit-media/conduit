@@ -5,7 +5,7 @@ mod night_mode;
 mod track_menu;
 
 use crate::{
-    api::Subtitle,
+    api::{self, Subtitle},
     episodes::{EpisodeList, Picked},
     images::FADE,
     languages::{self, Candidate, Choices, Languages, Pick},
@@ -21,15 +21,15 @@ use crate::{
     theme::{self, alpha, icon},
     torrent::{self, Torrent},
     up_next::{self, Prompt, PromptEvent, Then},
-    video::{Player, Scale, Snapshot, Source, TrackKind},
+    video::{Player, Scale, Snapshot, Source, Track, TrackKind},
     zoom::{px, units},
 };
 use conduit_core::StreamCandidate;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    IntoElement, KeyBinding, KeyDownEvent, Keystroke, MouseButton, PlatformInput, Render, Rgba,
-    SharedString, Svg, Task, Window, WindowBackgroundAppearance, actions, canvas, div,
-    linear_color_stop, linear_gradient, prelude::*,
+    AnyElement, AnyWindowHandle, App, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
+    Focusable, IntoElement, KeyBinding, KeyDownEvent, Keystroke, MouseButton, PlatformInput,
+    Render, Rgba, SharedString, Svg, Task, Window, WindowBackgroundAppearance, actions, canvas,
+    div, linear_color_stop, linear_gradient, prelude::*,
 };
 use std::time::{Duration, Instant};
 use track_menu::{AddonSubtitle, Menu, TrackMenus, name_subtitles, subtitle_name};
@@ -188,6 +188,21 @@ enum Choice {
     Addon(String),
 }
 
+/// A converted video with subtitles in the picture, which plays instead of the source.
+struct BurnIn {
+    /// As listed, without the audio track.
+    url: String,
+    before: Original,
+    /// Kept for the title once there is a picture.
+    remember: Option<Choices>,
+}
+
+/// What the source itself had selected, or has to select once it plays again.
+struct Original {
+    tracks: Vec<Track>,
+    subtitle: Choice,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Slider {
     Seek,
@@ -209,8 +224,13 @@ pub struct PlayerView {
     focus: FocusHandle,
     title: SharedString,
     artwork: Artwork,
-    /// What mpv opened.
+    window: AnyWindowHandle,
+    /// The source, also while a version with burned-in subtitles plays.
     url: String,
+    burn_in: Option<BurnIn>,
+    going_back: Option<Original>,
+    /// The image subtitles that the media server was asked for.
+    checking: Option<(String, Task<()>)>,
     player: Option<Player>,
     /// Where the video comes from when it is a torrent.
     torrent: Option<Torrent>,
@@ -342,7 +362,11 @@ impl PlayerView {
             focus,
             title: source.title.clone().into(),
             artwork: artwork.unwrap_or_default(),
+            window: window.window_handle(),
             url: String::new(),
+            burn_in: None,
+            going_back: None,
+            checking: None,
             player: None,
             torrent: None,
             media_session: None,
@@ -403,8 +427,11 @@ impl PlayerView {
         source.audio_language = Some(self.languages.audio.clone());
         source.subtitle_delay = self.menus.delay as f64 / 1000.;
         let torrent = torrent::is_magnet(&source.url);
-        if self.automatic || self.fallback {
-            let limit = match (torrent, self.automatic) {
+        // A media server needs a while before the first converted piece is there.
+        let converted = self.burn_in.is_some();
+        let played = converted || self.going_back.is_some();
+        if self.automatic || self.fallback || converted {
+            let limit = match (torrent, self.automatic && !played) {
                 (true, _) => START_TORRENT_WITHIN,
                 (false, true) => START_WITHIN,
                 (false, false) => SWITCH_WITHIN,
@@ -431,7 +458,18 @@ impl PlayerView {
 
     /// Shows what went wrong, unless another source can still be tried.
     fn fail(&mut self, error: SharedString, cx: &mut Context<Self>) {
-        let started = self.snapshot.first_frame;
+        // Another video is on its way.
+        if self.leaving {
+            return;
+        }
+        if let Some(BurnIn { before, .. }) = self.burn_in.take() {
+            self.show_notice(
+                "The media server could not show these subtitles.".into(),
+                cx,
+            );
+            return self.go_back(before, cx);
+        }
+        let started = self.started();
         // A list someone is reading stays, and so does a video without add-ons.
         let replaced = if started {
             self.automatic && self.falls_back() && !self.drawer_open()
@@ -447,6 +485,11 @@ impl PlayerView {
         cx.notify();
     }
 
+    /// Whether the source played, even if it loads again now.
+    fn started(&self) -> bool {
+        self.snapshot.first_frame || self.going_back.is_some()
+    }
+
     /// Whether another source may take over from this one.
     fn falls_back(&self) -> bool {
         self.drawer.is_some() && preferences::get().source_fallback_tries > 0
@@ -454,8 +497,10 @@ impl PlayerView {
 
     /// Shows the loading page until another source is there.
     fn give_way(&mut self, asked: bool, cx: &mut Context<Self>) {
-        let started = self.snapshot.first_frame;
+        let started = self.started();
         self.stop();
+        self.burn_in = None;
+        self.going_back = None;
         self.error = None;
         // `reached` counts from here on.
         self.snapshot.first_frame = false;
@@ -495,7 +540,12 @@ impl PlayerView {
     }
 
     fn open(&mut self, source: &Source, window: &mut Window, cx: &mut Context<Self>) {
-        self.url = source.url.clone();
+        if self.leaving {
+            return;
+        }
+        if self.burn_in.is_none() {
+            self.url = source.url.clone();
+        }
         // Lets the video below the window through.
         window.set_background_appearance(WindowBackgroundAppearance::Transparent);
         match Player::open(source, window, cx) {
@@ -600,7 +650,7 @@ impl PlayerView {
 
     /// Whether the source plays, as far as anyone can tell.
     pub fn works(&self) -> bool {
-        self.snapshot.first_frame && self.error.is_none()
+        (self.started() || self.burn_in.is_some()) && self.error.is_none()
     }
 
     pub fn failed(&self) -> bool {
@@ -644,6 +694,7 @@ impl PlayerView {
     /// Pauses this video until another one replaces it.
     pub fn wait_for_next(&mut self, cx: &mut Context<Self>) {
         self.leaving = true;
+        self.checking = None;
         self.set("pause", "yes");
         self.set_drawer(DrawerOpen::Closed, cx);
         self.follow_playback(cx);
@@ -866,6 +917,9 @@ impl PlayerView {
         if self.snapshot.duration > 0. {
             self.updates_with_duration = self.updates_with_duration.saturating_add(1);
         }
+        if started {
+            self.version_shows(cx);
+        }
         self.choose_automatically(cx);
         if started {
             self.show_controls(cx);
@@ -948,7 +1002,7 @@ impl PlayerView {
 
     /// Picks the audio and subtitles in the title's languages, once each.
     fn choose_automatically(&mut self, cx: &mut Context<Self>) {
-        if self.snapshot.duration <= 0. {
+        if self.snapshot.duration <= 0. || self.leaving {
             return;
         }
         let tracks = &self.snapshot.tracks;
@@ -967,7 +1021,9 @@ impl PlayerView {
                 self.select_track(TrackKind::Audio, Some(track.id), cx);
             }
         }
-        if !self.choose_subtitle {
+        // Goes on when the media server refuses or fails, once the source is back.
+        let converting = self.checking.is_some() || self.burn_in.is_some();
+        if !self.choose_subtitle || converting || self.going_back.is_some() {
             return;
         }
         let embedded = self
@@ -982,8 +1038,10 @@ impl PlayerView {
                 embedded: true,
                 forced: track.forced,
             });
-        // They are listed as they came in, but the first add-on is still preferred.
-        let mut addons: Vec<_> = self.addon_subtitles.iter().collect();
+        // They are listed as they came in, but the first add-on is still preferred. Only a viewer
+        // decides that a media server has to convert the video.
+        let addons = self.addon_subtitles.iter();
+        let mut addons: Vec<_> = addons.filter(|subtitle| !subtitle.image).collect();
         addons.sort_by_key(|subtitle| subtitle.provider);
         let addons = addons.into_iter().map(|subtitle| Candidate {
             track: Choice::Addon(subtitle.url.clone()),
@@ -1011,8 +1069,8 @@ impl PlayerView {
         let remembered = match choice {
             Choice::Track(None) => Choices::subtitles_off(),
             Choice::Track(Some(id)) => {
-                let mut tracks = self.snapshot.tracks.iter();
-                let track = tracks.find(|track| track.kind == kind && track.id == *id);
+                let mut tracks = self.listed_tracks(kind).iter();
+                let track = tracks.find(|it| it.kind == kind && it.id == *id);
                 let (lang, title) = track.map_or((None, None), |track| {
                     (track.lang.as_deref(), track.title.as_deref())
                 });
@@ -1027,13 +1085,148 @@ impl PlayerView {
                 Choices::subtitles(subtitle.map(|item| item.lang.as_str()), None)
             }
         };
+        if let Choice::Addon(url) = choice
+            && self.is_image(url)
+        {
+            return self.ask_for_burn_in(url, remembered, cx);
+        }
         self.remember(remembered, cx);
         if kind == TrackKind::Audio {
             self.choose_audio = false;
         } else {
             self.choose_subtitle = false;
+            self.checking = None;
         }
         self.apply(kind, choice, cx);
+    }
+
+    /// The tracks in the menu. Around a converted version, the subtitles are those of the source.
+    fn listed_tracks(&self, kind: TrackKind) -> &[Track] {
+        let burn_in = self.burn_in.as_ref().map(|it| &it.before);
+        match burn_in.or(self.going_back.as_ref()) {
+            Some(original) if kind == TrackKind::Sub => &original.tracks,
+            _ => &self.snapshot.tracks,
+        }
+    }
+
+    /// The subtitles that show, or will when the video is back.
+    fn shown_subtitle(&self) -> Choice {
+        match (&self.burn_in, &self.going_back) {
+            (Some(burn_in), _) => Choice::Addon(burn_in.url.clone()),
+            (_, Some(original)) => original.subtitle.clone(),
+            _ => selected_subtitle(&self.snapshot.tracks),
+        }
+    }
+
+    fn is_image(&self, url: &str) -> bool {
+        let mut subtitles = self.addon_subtitles.iter();
+        subtitles.any(|item| item.url == url && item.image)
+    }
+
+    /// The video plays on until the media server agrees.
+    fn ask_for_burn_in(&mut self, url: &str, remember: Choices, cx: &mut Context<Self>) {
+        self.checking = None;
+        cx.notify();
+        // Another video is about to replace this one. Without a player, it may also be loading again.
+        let loads_again = self.burn_in.is_some() || self.going_back.is_some();
+        if self.leaving || (self.player.is_none() && !loads_again) {
+            return;
+        }
+        if self.burn_in.as_ref().is_some_and(|it| it.url == url) {
+            return;
+        }
+        let asked = url.to_owned();
+        let check = cx.spawn(async move |this, cx| {
+            let answer = api::check_burn_in(asked.clone()).await;
+            let _ = this.update(cx, |this, cx| {
+                this.checking = None;
+                match answer {
+                    Ok(()) => this.burn_in(asked, remember, cx),
+                    Err(error) => {
+                        this.show_notice(error.to_string().into(), cx);
+                        this.choose_automatically(cx);
+                    }
+                }
+                cx.notify();
+            });
+        });
+        self.checking = Some((url.to_owned(), check));
+    }
+
+    fn burn_in(&mut self, url: String, remember: Choices, cx: &mut Context<Self>) {
+        let burn_in = self.burn_in.take().map(|it| it.before);
+        let before = burn_in
+            .or(self.going_back.take())
+            .unwrap_or_else(|| Original {
+                // One that is still being loaded counts, too, but not one that failed.
+                subtitle: match self.picked_subtitle.take() {
+                    Some((request, url)) if self.snapshot.failed_subtitle != Some(request) => {
+                        Choice::Addon(url)
+                    }
+                    _ => self.shown_subtitle(),
+                },
+                tracks: self.snapshot.tracks.clone(),
+            });
+        let address = with_audio(&url, &before.tracks);
+        self.burn_in = Some(BurnIn {
+            url,
+            before,
+            remember: Some(remember),
+        });
+        self.choose_audio = false;
+        self.restart(address, cx);
+    }
+
+    fn go_back(&mut self, to: Original, cx: &mut Context<Self>) {
+        self.going_back = Some(to);
+        self.restart(self.url.clone(), cx);
+    }
+
+    /// The first picture is there, of the video with subtitles in it or of the source after that.
+    fn version_shows(&mut self, cx: &mut Context<Self>) {
+        let remember = self.burn_in.as_mut().and_then(|it| it.remember.take());
+        if let Some(choice) = remember {
+            self.choose_subtitle = false;
+            self.remember(choice, cx);
+        }
+        let Some(Original { tracks, subtitle }) = self.going_back.take() else {
+            return;
+        };
+        let mut audio = tracks.iter().filter(|track| track.kind == TrackKind::Audio);
+        if let Some(track) = audio.find(|track| track.selected) {
+            self.select_track(TrackKind::Audio, Some(track.id), cx);
+        }
+        self.apply(TrackKind::Sub, &subtitle, cx);
+    }
+
+    /// Opens another version of this video in place.
+    fn restart(&mut self, url: String, cx: &mut Context<Self>) {
+        let mut source = Source {
+            url,
+            title: self.title.to_string(),
+            start: self.reached(),
+            paused: self.snapshot.paused,
+            ..Default::default()
+        };
+        self.hand_over(&mut source, cx);
+        self.stop();
+        self.error = None;
+        self.reached = source.start;
+        self.snapshot = Snapshot {
+            position: source.start,
+            duration: self.snapshot.duration,
+            paused: source.paused,
+            volume: self.snapshot.volume,
+            rate: self.snapshot.rate,
+            ..Default::default()
+        };
+        let (window, this) = (self.window, cx.weak_entity());
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                this.update(cx, |this, cx| this.start(source, window, cx))
+            });
+        });
+        cx.notify();
     }
 
     /// Keeps a choice for the next time this title plays.
@@ -1047,6 +1240,27 @@ impl PlayerView {
     }
 
     fn apply(&mut self, kind: TrackKind, choice: &Choice, cx: &mut Context<Self>) {
+        let mut burn_in = None;
+        if kind == TrackKind::Sub && !self.leaving {
+            burn_in = self.burn_in.take();
+        }
+        if let Some(BurnIn { before, .. }) = burn_in {
+            let subtitle = choice.clone();
+            return self.go_back(Original { subtitle, ..before }, cx);
+        }
+        match (&mut self.going_back, choice) {
+            (Some(original), _) if kind == TrackKind::Sub => {
+                original.subtitle = choice.clone();
+                return cx.notify();
+            }
+            (Some(original), Choice::Track(Some(id))) => {
+                let tracks = original.tracks.iter_mut();
+                for track in tracks.filter(|track| track.kind == kind) {
+                    track.selected = track.id == *id;
+                }
+            }
+            _ => {}
+        }
         match choice {
             Choice::Track(id) => self.select_track(kind, *id, cx),
             Choice::Addon(url) => self.pick_addon_subtitle(url, cx),
@@ -1224,17 +1438,16 @@ impl PlayerView {
 
     /// Turns the subtitles off, or the ones from before back on.
     fn toggle_subtitles(&mut self, cx: &mut Context<Self>) {
-        let mut tracks = self.snapshot.tracks.iter();
-        let selected = tracks.find(|track| track.kind == TrackKind::Sub && track.selected);
-        if let Some(track) = selected {
-            self.last_subtitle = Some(Choice::Track(Some(track.id)));
+        let selected = self.shown_subtitle();
+        if selected != Choice::Track(None) {
+            self.last_subtitle = Some(selected);
             self.choose(TrackKind::Sub, &Choice::Track(None), cx);
             self.flash("Subtitles off", cx);
         } else if let Some(choice) = self.last_subtitle.clone() {
             let tracks = &self.snapshot.tracks;
             let name = tracks
                 .iter()
-                .find(|track| choice == Choice::Track(Some(track.id)))
+                .find(|track| track.kind == TrackKind::Sub && choice == choice_of(track))
                 .and_then(subtitle_name);
             let name = name.unwrap_or_else(|| "Subtitles on".into());
             self.choose(TrackKind::Sub, &choice, cx);
@@ -1269,6 +1482,7 @@ impl PlayerView {
         self.updates = None;
         self.start_limit = None;
         self.stall = None;
+        self.checking = None;
         if let Some(player) = self.player.take() {
             player.close();
         }
@@ -2185,6 +2399,30 @@ fn control_with(shadow: Svg, glyph: impl IntoElement, zoom: f32) -> Div {
         )
 }
 
+fn selected_subtitle(tracks: &[Track]) -> Choice {
+    let mut tracks = tracks.iter();
+    let track = tracks.find(|track| track.kind == TrackKind::Sub && track.selected);
+    track.map_or(Choice::Track(None), choice_of)
+}
+
+/// Also finds it again when the video loads again, which gives other numbers to separate files.
+fn choice_of(track: &Track) -> Choice {
+    match &track.external_filename {
+        Some(url) => Choice::Addon(url.clone()),
+        None => Choice::Track(Some(track.id)),
+    }
+}
+
+/// Converted videos have one audio track, so the address says which. Without it the
+/// media server takes its default, which is not always the first.
+fn with_audio(url: &str, tracks: &[Track]) -> String {
+    let audio = tracks.iter().filter(|track| track.kind == TrackKind::Audio);
+    match audio.clone().position(|track| track.selected) {
+        Some(index) if audio.count() > 1 => format!("{url}&audio={index}"),
+        _ => url.to_owned(),
+    }
+}
+
 /// mpv also calls it the end when a source stops sending.
 fn stopped_early(position: f64, duration: f64) -> bool {
     position < duration * 0.9
@@ -2230,11 +2468,45 @@ pub fn format_time(seconds: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn a_lost_connection_is_not_the_end() {
         assert!(stopped_early(83., 150.));
         assert!(!stopped_early(149.5, 150.));
         assert!(!stopped_early(12., 0.));
+    }
+
+    fn track(id: i64, kind: &str, selected: bool, file: Option<&str>) -> Track {
+        let track =
+            json!({ "id": id, "type": kind, "selected": selected, "external-filename": file });
+        serde_json::from_value(track).unwrap()
+    }
+
+    #[test]
+    fn a_burned_in_version_keeps_the_audio_track() {
+        let mut tracks = vec![
+            track(1, "video", true, None),
+            track(1, "audio", true, None),
+            track(2, "audio", false, None),
+        ];
+        assert_eq!(with_audio("a?b=1", &tracks), "a?b=1&audio=0");
+        assert_eq!(with_audio("a?b=1", &tracks[..2]), "a?b=1");
+        tracks[1].selected = false;
+        tracks[2].selected = true;
+        assert_eq!(with_audio("a?b=1", &tracks), "a?b=1&audio=1");
+    }
+
+    #[test]
+    fn the_subtitles_from_before_are_found_again() {
+        let file = "https://a.example/1.srt";
+        assert_eq!(selected_subtitle(&[]), Choice::Track(None));
+        let tracks = [track(1, "sub", false, None), track(2, "sub", true, None)];
+        assert_eq!(selected_subtitle(&tracks), Choice::Track(Some(2)));
+        let tracks = [
+            track(1, "sub", false, None),
+            track(2, "sub", true, Some(file)),
+        ];
+        assert_eq!(selected_subtitle(&tracks), Choice::Addon(file.into()));
     }
 }

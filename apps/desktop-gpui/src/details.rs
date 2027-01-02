@@ -49,6 +49,8 @@ const CHIP: f32 = 28.;
 /// the name, which they would soon replace.
 const PATIENCE: Duration = Duration::from_millis(250);
 
+const NO_AUTOMATIC_SOURCE: &str = "No automatic source was available. Choose a source below.";
+
 actions!(details, [Back]);
 
 pub fn bind_keys(cx: &mut App) {
@@ -290,6 +292,10 @@ impl Details {
                 {
                     this.play_automatically(this.episode, cx);
                 } else if !this.is_series() || this.open.video_id.is_some() {
+                    if this.open.start == Start::Automatic {
+                        // A player may be waiting for an episode that is not listed.
+                        this.ask_for_source(NO_AUTOMATIC_SOURCE, cx);
+                    }
                     this.load_streams(cx);
                 } else if this.episode.is_none() {
                     this.resume = Resume::Off;
@@ -497,10 +503,7 @@ impl Details {
                         this.try_source(&source, false, cx)
                     }
                     Some(source) => this.play(&source, StartedBy::Autoplay, cx),
-                    None => this.ask_for_source(
-                        "No automatic source was available. Choose a source below.",
-                        cx,
-                    ),
+                    None => this.ask_for_source(NO_AUTOMATIC_SOURCE, cx),
                 }
                 cx.notify();
             });

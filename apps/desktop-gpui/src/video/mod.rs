@@ -63,6 +63,7 @@ pub struct Source {
     /// Normal speed when not given.
     pub rate: Option<f64>,
     pub scale: Scale,
+    pub paused: bool,
 }
 
 /// How the video fills a window of another shape.
@@ -129,6 +130,16 @@ pub struct Track {
     #[serde(default)]
     pub external: bool,
     pub external_filename: Option<String>,
+}
+
+impl Track {
+    /// Whether these subtitles are made of images, as PGS and VobSub are.
+    pub fn is_image(&self) -> bool {
+        let codec = self.codec.as_deref().unwrap_or_default();
+        ["pgs", "dvd_sub", "dvb_sub"]
+            .iter()
+            .any(|it| codec.contains(it))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -418,6 +429,12 @@ fn create_mpv(source: &Source) -> Result<Mpv> {
         }
         if let Some(rate) = source.rate {
             init.set_option("speed", rate.to_string().as_str())?;
+        }
+        init.set_option("pause", source.paused)?;
+        // Versions that a media server converts have pieces of 6 seconds. A seek otherwise lands at
+        // the start of the next one.
+        if source.url.contains("/v1/media-auto/") {
+            init.set_option("hr-seek-demuxer-offset", "6")?;
         }
         if let Some(volume) = source.volume {
             init.set_option("volume", format!("{volume:.0}").as_str())?;
