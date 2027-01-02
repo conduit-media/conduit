@@ -732,17 +732,32 @@ class PlaybackSessionController(
         }
         if (!neverStarted && last != null) {
             // Load the source again where it stopped, because the player may have lost that position.
-            state = state.copy(
-                request = request.copy(startPositionMs = last.positionMs),
-                sessionId = "playback-${++sessionSequence}",
-                playback = PlaybackState(),
-                recoveryError = null,
-            )
-            checkpointSequence = 0L
+            reload(request, last.positionMs)
             return
         }
         state = state.copy(playback = state.playback.copy(error = null), recoveryError = null)
         if (neverStarted) callbacks?.retryLoad?.invoke() else send(PlaybackCommand.RetryVideoOutput)
+    }
+
+    private fun reload(request: PlaybackRequest, positionMs: Long) {
+        val sessionId = "playback-${++sessionSequence}"
+        state = state.copy(
+            request = request.copy(startPositionMs = positionMs),
+            sessionId = sessionId,
+            playback = PlaybackState(),
+            recoveryError = null,
+            transition = state.transition?.let { if (it.loadingSessionId == state.sessionId) it.copy(loadingSessionId = sessionId) else it },
+        )
+        checkpointSequence = 0L
+    }
+
+    /** Plays the current source on this device again, from where a TV or other receiver left it. */
+    internal fun resumeHere(positionMs: Long, playing: Boolean) {
+        val request = state.request ?: return
+        persist()
+        reload(request, positionMs)
+        // The player that now opens starts with the last command, which was meant for the receiver.
+        send(if (playing) PlaybackCommand.Play else PlaybackCommand.Pause)
     }
 
     fun manualSourceSwitchFailed(sessionId: String) {

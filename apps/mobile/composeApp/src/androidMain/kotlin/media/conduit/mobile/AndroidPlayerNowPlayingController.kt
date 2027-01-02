@@ -51,6 +51,7 @@ internal data class AndroidNowPlayingSnapshot(
 
 internal class AndroidPlayerNowPlayingController(
     context: Context,
+    pausesWhenNoisy: Boolean = true,
     private val controls: () -> Controls,
 ) {
     internal data class Controls(
@@ -104,7 +105,7 @@ internal class AndroidPlayerNowPlayingController(
     init {
         createNotificationChannel()
         AndroidNowPlayingActionDispatcher.register(this)
-        registerNoisyReceiver()
+        if (pausesWhenNoisy) registerNoisyReceiver()
     }
 
     fun updateMetadata(title: String?, subtitle: String?, artworkUrl: String?) {

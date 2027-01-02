@@ -106,6 +106,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import media.conduit.mobile.cast.CastButton
+import media.conduit.mobile.cast.CastPanel
+import media.conduit.mobile.cast.CastPlayer
+import media.conduit.mobile.cast.rememberCastController
 import media.conduit.mobile.downloads.*
 import media.conduit.mobile.foundation.*
 import media.conduit.mobile.account.ConduitApi
@@ -1994,17 +1998,23 @@ private fun BoxScope.PlaybackSessionHost(
     val session = controller.state
     val watchParty = LocalWatchParty.current
     val tv = LocalTvPresentation.current
-    // A television has no touch surface to restore a mini player from.
-    val miniplayerOnBack = preferences.miniplayerOnBack && tv == null
     val engineBridge = remember { PlayerEngineBridge() }
     val request = session.request ?: return
     CloseWhenRefused(request.identity, controller)
     val compactControls = preferences.compactPlayerControls && tv == null
+    val inWatchParty = watchParty?.party != null || controller.partyGuest
+    val (cast, castPlatform) = rememberCastController(controller, available = tv == null) ?: (null to null)
+    val casting = cast?.casting == true
+    var castPanelOpen by remember { mutableStateOf(false) }
+    // A television has no touch surface to restore a mini player from. Closing the player would stop a receiver.
+    val miniplayerOnBack = (preferences.miniplayerOnBack || casting) && tv == null
+    // A party keeps everyone at the same moment, which a receiver's own buffering would break.
+    LaunchedEffect(inWatchParty) { if (inWatchParty) cast?.disconnect() }
     var streamInfoVisible by remember(session.sessionId) { mutableStateOf(false) }
     val externalPlayer = rememberExternalPlayerLauncher(allowVlc = request.requestHeaders.isEmpty())
     val openExternally: (() -> Unit)? = if (
         compactControls && externalPlayer != null && !request.isDownload && request.p2pRequestId == null &&
-        watchParty?.party == null && !controller.partyGuest &&
+        !inWatchParty &&
         (request.url.startsWith("https://", ignoreCase = true) || request.url.startsWith("http://", ignoreCase = true))
     ) {
         {
@@ -2032,7 +2042,8 @@ private fun BoxScope.PlaybackSessionHost(
     }
     val fullScreen = session.presentation == PlaybackPresentation.FullScreen
     val streamInfoOpen = streamInfoVisible && compactControls && fullScreen
-    val appPlayerPanelOpen = streamInfoOpen || session.episodePickerOpen ||
+    val castPanelVisible = castPanelOpen && cast != null && fullScreen && session.transition == null
+    val appPlayerPanelOpen = streamInfoOpen || castPanelVisible || session.episodePickerOpen ||
         session.streamPicker != null || session.queueOpen
     val systemPip = session.presentation == PlaybackPresentation.SystemPip
     val pipHandoffVisible = systemPip && systemPipKeepsAppVisible
@@ -2153,8 +2164,9 @@ private fun BoxScope.PlaybackSessionHost(
         }
         if (!session.playback.playing && session.playback.durationMs > 0) controller.persist()
     }
-    LaunchedEffect(session.sessionId, request.url, request.autoRecoveryAttempt, session.playback.engine) {
-        if (!request.autoRecoveryAttempt) return@LaunchedEffect
+    LaunchedEffect(session.sessionId, request.url, request.autoRecoveryAttempt, session.playback.engine, casting) {
+        // A receiver takes longer, and hands a source it can't play back to this device.
+        if (!request.autoRecoveryAttempt || casting) return@LaunchedEffect
         kotlinx.coroutines.delay(automaticSourceTimeoutMs(preferences.androidPlaybackEngine, session.playback.engine, request.p2pRequestId != null))
         val current = controller.state
         val playback = current.playback
@@ -2300,7 +2312,7 @@ private fun BoxScope.PlaybackSessionHost(
     val skipPromptVisible = skipPrompt.isVisible(controlsVisible, skipPromptEligible)
     val deviceLevels = rememberDeviceLevels().takeIf { tv == null }
     val playerLevels = remember(deviceLevels) { deviceLevels?.let(::PlayerLevels) }
-    val levelSwipesOn = playerLevels != null && preferences.touchGestures && preferences.brightnessVolumeSwipes
+    val levelSwipesOn = playerLevels != null && preferences.touchGestures && preferences.brightnessVolumeSwipes && !casting
     LifecycleResumeEffect(playerLevels, fullScreen && levelSwipesOn) {
         if (fullScreen && levelSwipesOn) playerLevels.enter()
         onPauseOrDispose { playerLevels?.leave() }
@@ -2382,7 +2394,22 @@ private fun BoxScope.PlaybackSessionHost(
             LocalTranslucentPlayerPanels provides preferences.translucentPlayerPanels,
             LocalAppPlayerPanelOpen provides appPlayerPanelOpen,
         ) {
-        NativePlayer(
+        if (cast != null && casting) CastPlayer(
+            cast = cast,
+            request = request,
+            playback = session.playback,
+            presentation = session.presentation,
+            controlsEnabled = playbackTransition == null && miniMotion.fillsScreen,
+            compactControls = compactControls,
+            panelOpen = appPlayerPanelOpen,
+            hasNext = upNext != null,
+            currentPlayback = { controller.state.playback },
+            onNext = controller::playNext,
+            onSources = controller::openSources,
+            onEpisodes = controller::openEpisodes,
+            onDevice = { castPanelOpen = true },
+            modifier = playerModifier,
+        ) else NativePlayer(
             url = request.url,
             live = isLiveType(request.identity.mediaType),
             loadId = session.sessionId,
@@ -2486,6 +2513,11 @@ private fun BoxScope.PlaybackSessionHost(
             )
         } else if ((fullScreen && miniMotion.fillsScreen) || pipHandoffVisible) {
             val compactInsets = compactPlayerLandscapeInsets(preferences.compactPlayerControls && !pipHandoffVisible)
+            if (cast != null && castPlatform != null && castPanelVisible) {
+                CompositionLocalProvider(LocalTranslucentPlayerPanels provides preferences.translucentPlayerPanels) {
+                    CastPanel(cast, castPlatform, onDismiss = { castPanelOpen = false })
+                }
+            }
             if (streamInfoOpen) {
                 CompositionLocalProvider(LocalTranslucentPlayerPanels provides preferences.translucentPlayerPanels) {
                     PlayerStreamInfoDialog(
@@ -2513,7 +2545,7 @@ private fun BoxScope.PlaybackSessionHost(
                 PlayerBufferingOverlay(Modifier.matchParentSize())
             }
             FadingChrome(
-                playbackTransition != null || (controlsVisible && !appPlayerPanelOpen && !playerOverlayVisible) || pipHandoffVisible,
+                playbackTransition != null || ((controlsVisible || casting) && !appPlayerPanelOpen && !playerOverlayVisible) || pipHandoffVisible,
                 Modifier.align(Alignment.TopStart),
                 FadeMillis,
             ) {
@@ -2533,7 +2565,7 @@ private fun BoxScope.PlaybackSessionHost(
                     } else {
                         PlayerBackButton(showBackground = !preferences.compactPlayerControls) {
                             if (playbackTransition != null) controller.close()
-                            else controller.leaveFullScreen(preferences.miniplayerOnBack)
+                            else controller.leaveFullScreen(miniplayerOnBack)
                         }
                     }
                     Spacer(Modifier.width(10.dp))
@@ -2560,6 +2592,9 @@ private fun BoxScope.PlaybackSessionHost(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
+                    }
+                    if (cast != null && !inWatchParty && (showPlaybackActions || casting)) {
+                        CastButton(casting) { castPanelOpen = true }
                     }
                     if (showPlaybackActions && watchParty != null) {
                         IconButton(onClick = { watchParty.sheetOpen = true }) {
