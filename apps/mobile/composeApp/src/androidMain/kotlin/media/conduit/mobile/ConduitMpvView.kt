@@ -34,6 +34,7 @@ internal data class MpvPlaybackSnapshot(
     val playbackSpeed: Float,
     val bufferedPositionMs: Long = 0,
     val streamDetails: PlaybackStreamDetails? = null,
+    val waitingForData: Boolean = false,
 )
 
 internal data class MpvTrack(
@@ -802,6 +803,7 @@ internal class ConduitMpvView(
                 trackRevision = trackRevision,
                 playbackSpeed = speed,
                 bufferedPositionMs = mpv.getPropertyDouble("demuxer-cache-time").toMillis(),
+                waitingForData = loaded && rendered && !paused && !ended && (pausedForCache || seeking),
                 streamDetails = if (includeStreamDetails && loaded) {
                     val audio = cachedTracks["audio"]?.firstOrNull(MpvTrack::selected)
                     val subtitle = cachedTracks["sub"]?.firstOrNull(MpvTrack::selected)

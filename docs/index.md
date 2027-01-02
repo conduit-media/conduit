@@ -54,6 +54,15 @@ Both work between profiles of the same household. Linking to any profile needs a
 server newer than `0.1.6`. Older servers can only link to the household's first
 profile.
 
+### When a source fails
+
+When a source fails or stops sending video, conduit goes on from the same place
+with the source most like it, and says so. It tries up to three others, and never
+one that already failed for that video. A source you picked yourself is not
+replaced: the player offers **Try next source** instead. Change the number of
+tries, or turn this off, under **Settings > Playback > Try other sources when one
+fails**.
+
 ## Desktop app
 
 The app for Windows, macOS, and Linux is a native program written in Rust. It
@@ -64,7 +73,7 @@ See [Media compatibility](media-compatibility.md#packaged-desktop-app).
 
 It has everything listed above, and:
 
-- switches source or episode while you watch, and tries another source when one fails
+- switches source or episode while you watch
 - plays torrent sources, or opens a direct source in another player
 - styles, delays, and auto-syncs subtitles, and remembers audio and subtitle
   choices per title

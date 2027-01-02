@@ -138,6 +138,8 @@ data class PlaybackState(
     val engine: NativePlaybackEngine = NativePlaybackEngine.Media3,
     val fallbackReason: String? = null,
     val bufferedPositionMs: Long = 0,
+    /** Playback should be moving, but the source has not sent enough. Never true while paused. */
+    val waitingForData: Boolean = false,
     @kotlinx.serialization.Transient val streamDetails: PlaybackStreamDetails? = null,
 )
 

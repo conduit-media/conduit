@@ -176,6 +176,7 @@ twice today, once in TypeScript and once in Kotlin.
 | Collections | `collections.ts` | `Collections.kt` | full |
 | Saving progress | `progress.ts` | `PlaybackProgressOutbox.kt`, `IncrementalProgressRepository.kt` | reduced, no offline outbox |
 | Resuming the saved source, and the source tried when it fails | `stream-selection.ts` | `PlaybackResume.kt` | full |
+| Trying other sources when one fails | `source-fallback.ts` | `SourceFallback.kt` | full |
 | Switching sources while watching | not there | `PlaybackSession.kt` | full, a clip that ends before the current position counts as failed |
 | Asking whether to resume | `preferences.ts`, saved but not used | `PlaybackResume.kt` | full |
 | Opening a source in another player | `external-player.ts` | not compared | full, a failure is not noticed on Windows |
