@@ -20,6 +20,10 @@ interface IosPlayerBridge {
         hardwareDecoding: Boolean,
         headersJson: String?,
         subtitlesJson: String?,
+        /** Counted from 0, or -1 to choose by language. */
+        audioTrack: Int,
+        /** The address of a separate file, or the id of a track inside the video. Null chooses by language. */
+        pickedSubtitle: String?,
     )
     fun updateExternalSubtitles(subtitlesJson: String)
     fun setTransportEnabled(enabled: Boolean)

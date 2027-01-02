@@ -24,6 +24,7 @@ import {
   SERVER_NAMES,
   type Fetch,
   type MediaServer,
+  type PlaylistOptions,
   type ServerCredentials,
   type ServerState,
   type StateChange,
@@ -277,13 +278,13 @@ export class MediaServers {
   }
 
   /** The playlist behind a converted stream. The signature is all that grants access. */
-  async playlist(id: string, item: string, source: string, token: string, mpv: boolean, height?: number) {
+  async playlist(id: string, item: string, source: string, token: string, options: PlaylistOptions) {
     if (!sameText(token, this.signature("media-auto", id, item, source))) return undefined
     const [connection] = await this.db
       .select()
       .from(mediaServerConnections)
       .where(eq(mediaServerConnections.id, id))
-    return connection && this.liveFor(connection).client.playlist?.(item, source, mpv, height)
+    return connection && this.liveFor(connection).client.playlist?.(item, source, options)
   }
 
   /** Artwork for titles other add-ons do not know. Its address is saved with progress, so it cannot hold a token. */

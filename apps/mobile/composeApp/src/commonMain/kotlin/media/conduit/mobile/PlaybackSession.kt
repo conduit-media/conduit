@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import media.conduit.mobile.account.CatalogItem
 import media.conduit.mobile.account.DiagnosticLogStore
@@ -45,6 +46,9 @@ data class PlaybackRequest(
     /** The ones among [subtitles] that came with the source, which stay first. */
     val sourceSubtitles: List<SubtitleItem> = emptyList(),
     val subtitlesResolved: Boolean = false,
+    /** What the media server can draw into the picture, and what it does now. */
+    val burnInSubtitles: List<BurnInSubtitle> = emptyList(),
+    val burnIn: BurnIn? = null,
     val title: String,
     val mediaName: String,
     val mediaAliases: List<String> = emptyList(),
@@ -70,7 +74,10 @@ data class PlaybackRequest(
     val episodes: List<VideoItem> = emptyList(),
     val metadata: MetaItem? = null,
     val streamDescription: String? = null,
-)
+) {
+    /** What the player opens, which is not [url] while a media server draws subtitles into the picture. */
+    val playbackUrl: String get() = burnIn?.playlist ?: url
+}
 
 sealed interface PlaybackCommand {
     data class PartyState(val seekMs: Long?, val rate: Float, val playing: Boolean) : PlaybackCommand
@@ -246,6 +253,8 @@ class PlaybackSessionController(
     private val pendingPersistence = linkedMapOf<String, PendingPersistence>()
     private var persistenceJob: Job? = null
     private var streamLookupJob: Job? = null
+    private var burnInJob: Job? = null
+    private var onBurnInShown: () -> Unit = {}
 
     /** Sources remain usable after the details screen's composition and scope end. */
     internal fun launchStreamLookup(block: suspend CoroutineScope.() -> Unit): Job {
@@ -290,7 +299,7 @@ class PlaybackSessionController(
             // the existing playback state avoids rebuilding the stream and
             // leaving the details screen behind a second loading surface.
             state.copy(
-                request = request,
+                request = request.copy(burnIn = current.burnIn),
                 presentation = PlaybackPresentation.FullScreen,
                 transition = cover?.takeIf { it.loadingSessionId == state.sessionId },
             )
@@ -329,7 +338,9 @@ class PlaybackSessionController(
     fun updatePlayback(playback: PlaybackState) {
         val request = state.request ?: return
         val isNewError = playback.error != null && playback.error != state.playback.error
+        if (isNewError && giveUpBurnIn()) return
         state = state.withPlayback(playback)
+        if (playback.readyToPresent) finishBurnIn()
         if (isNewError && !state.resolvingReplacement) {
             if (state.started) sourceFailed(state.sessionId, playback.error)
             else sourceFallback.markFailed(request.identity, request.source)
@@ -716,6 +727,7 @@ class PlaybackSessionController(
     fun sourceFailed(sessionId: String, message: String) {
         val request = state.request ?: return
         if (state.sessionId != sessionId || state.transition != null || request.isDownload) return
+        if (giveUpBurnIn()) return
         sourceFallback.markFailed(request.identity, request.source)
         // Replacing a source needs the details screen, and must not close a list the viewer is reading.
         val automatic = request.autoRecoveryAttempt && sourceFallback.limit > 0 && hasLiveOwner && state.streamPicker == null
@@ -735,7 +747,7 @@ class PlaybackSessionController(
 
     /** Ends a load in the error panel without stopping it, so a slow source can still start. */
     fun failLoad(message: String) {
-        if (state.request == null) return
+        if (state.request == null || giveUpBurnIn()) return
         DiagnosticLogStore.warn("playback/session", "load failed session=${state.sessionId} video=${state.targetIdentity?.videoId}")
         state = state.copy(recoveryError = message)
     }
@@ -778,6 +790,71 @@ class PlaybackSessionController(
         }
         state = state.copy(playback = state.playback.copy(error = null), recoveryError = null)
         if (neverStarted) callbacks?.retryLoad?.invoke() else send(PlaybackCommand.RetryVideoOutput)
+    }
+
+    /**
+     * Plays the version with [subtitle] in the picture from here on. [tracks] is the menu of the current one.
+     * When the server refuses, nothing changes. [onShown] is called once that version has a picture.
+     */
+    internal fun burnIn(
+        subtitle: BurnInSubtitle,
+        tracks: List<PlayerTrack>,
+        onShown: () -> Unit = {},
+        check: suspend (String) -> Unit = ::checkBurnIn,
+    ) {
+        val sessionId = state.sessionId
+        burnInJob?.cancel()
+        burnInJob = scope.launch {
+            val failure = runCatching { check(subtitle.burnIn) }.exceptionOrNull()
+            ensureActive()
+            if (state.sessionId != sessionId) return@launch
+            if (failure == null) {
+                onBurnInShown = onShown
+                // The converted version has one audio track, so it says nothing about the one before it.
+                changeBurnIn(BurnIn(subtitle, tracks, audio = state.playback.audioTrack ?: state.request?.burnIn?.audio))
+            } else showNotice((failure as? IllegalStateException)?.message ?: BurnInFailed)
+        }
+    }
+
+    /** Something else was picked while the media server was being asked. */
+    internal fun cancelBurnIn() {
+        burnInJob?.cancel()
+    }
+
+    /** The version that was asked for shows. Back in the one before, its tracks are selected by now. */
+    private fun finishBurnIn() {
+        val request = state.request ?: return
+        when {
+            request.burnIn == null -> return
+            request.burnIn.subtitle == null -> state = state.copy(request = request.copy(burnIn = null))
+            else -> onBurnInShown().also { onBurnInShown = {} }
+        }
+    }
+
+    /** Goes back to the version without subtitles in the picture, and to [picked] when that is not null. */
+    internal fun stopBurnIn(picked: PlayerTrack?) {
+        burnInJob?.cancel()
+        val current = state.request?.burnIn?.takeIf { it.subtitle != null } ?: return
+        changeBurnIn(BurnIn(null, current.tracks, picked, current.audio))
+    }
+
+    private fun changeBurnIn(burnIn: BurnIn) {
+        // The source of a replacement is on its way, and brings its own.
+        val request = state.request?.takeIf { state.transition == null } ?: return
+        persist()
+        val last = state.lastPlayback
+        reload(request.copy(burnIn = burnIn), last?.positionMs ?: request.startPositionMs)
+        val paused = last != null && !last.playing && !last.buffering
+        // A new player starts playing at normal speed.
+        if (paused || (last != null && last.rate != 1.0)) sendPartyState(null, last!!.rate.toFloat(), !paused)
+    }
+
+    /** True when the version that failed was only there for its subtitles, so the one before it goes on. */
+    private fun giveUpBurnIn(): Boolean {
+        val burnIn = state.request?.burnIn?.takeIf { it.subtitle != null && state.transition == null } ?: return false
+        stopBurnIn(burnIn.tracks.firstOrNull { it.selected })
+        showNotice(BurnInFailed)
+        return true
     }
 
     private fun reload(request: PlaybackRequest, positionMs: Long) {

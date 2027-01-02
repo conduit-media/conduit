@@ -39,7 +39,7 @@ internal fun castProblem(request: PlaybackRequest, kind: CastKind): String? {
         request.isDownload -> "Downloads can't be cast. Play this title from an online source instead."
         request.p2pRequestId != null -> "Torrents can't be cast. Choose a direct source instead."
         request.requestHeaders.isNotEmpty() -> "This source only works inside Conduit. Choose another source to cast."
-        !reachableByReceiver(request.url) -> "Only this device can reach this source. Choose another source to cast."
+        !reachableByReceiver(request.playbackUrl) -> "Only this device can reach this source. Choose another source to cast."
         format in unsupported.getValue(kind) ->
             "${if (kind == CastKind.AirPlay) "AirPlay" else "Google Cast"} can't play ${format?.uppercase()} video. Choose another source."
         else -> null
@@ -57,7 +57,7 @@ private fun reachableByReceiver(url: String): Boolean {
 
 /** The file format by name: from the link, or from the file name that its add-on gave. */
 private fun mediaFormat(request: PlaybackRequest): String? {
-    val link = request.url.substringBefore('#').lowercase()
+    val link = request.playbackUrl.substringBefore('#').lowercase()
     if (".m3u8" in link || "format=m3u8" in link) return "m3u8"
     if (".mpd" in link || "format=mpd" in link) return "mpd"
     return listOfNotNull(link.substringBefore('?'), request.source?.filename?.lowercase())
@@ -68,7 +68,7 @@ private fun mediaFormat(request: PlaybackRequest): String? {
 /** Receivers choose how to play a source by its type, which [probe] asks the server for if no name tells. */
 internal suspend fun castContentType(request: PlaybackRequest, probe: suspend (String) -> String?): String =
     contentTypes[mediaFormat(request)]
-        ?: probe(request.url)?.substringBefore(';')?.trim()?.takeIf { it.startsWith("video/") || "mpegurl" in it.lowercase() || "dash" in it }
+        ?: probe(request.playbackUrl)?.substringBefore(';')?.trim()?.takeIf { it.startsWith("video/") || "mpegurl" in it.lowercase() || "dash" in it }
         ?: "video/mp4"
 
 /** The type a server gives for a link, without downloading the video. */

@@ -129,6 +129,8 @@ export interface Subtitle {
   label?: string
   /** A copy of what is inside the video, from a media server. */
   embedded?: boolean
+  /** Instead of `url`: a converted version of the video with these images in the picture. */
+  burnIn?: string
 }
 
 export async function loadCatalog(

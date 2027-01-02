@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonPrimitive
 
 import conduit_mobile.composeapp.generated.resources.*
+import media.conduit.mobile.account.burnInSubtitles
 import media.conduit.mobile.account.sourceSubtitles
 import media.conduit.mobile.foundation.LocalReducedMotion
 import org.jetbrains.compose.resources.stringResource
@@ -2144,6 +2145,7 @@ internal fun MediaDetailsScreen(
             subtitles = (sourceStream.sourceSubtitles(currentAddonName) + externalSubtitles).distinctBy { it.url },
             sourceSubtitles = sourceStream.sourceSubtitles(currentAddonName),
             subtitlesResolved = externalSubtitlesLoaded,
+            burnInSubtitles = sourceStream.burnInSubtitles(currentAddonName),
             title = playerContentTitle,
             mediaName = mediaName,
             mediaAliases = meta?.progressAliases().orEmpty(),

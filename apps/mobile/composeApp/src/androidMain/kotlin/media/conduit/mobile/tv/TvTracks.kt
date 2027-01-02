@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import media.conduit.mobile.LocalBurnInMenu
 import media.conduit.mobile.LocalInitialFocus
 import media.conduit.mobile.NightModeControl
 import media.conduit.mobile.PlayerChapter
@@ -106,7 +107,10 @@ internal fun BoxScope.TvChapterDrawer(chapters: List<PlayerChapter>, positionMs:
 
 /** Languages across the top, that language's subtitles below, and [style] on its own page. */
 @Composable
-internal fun BoxScope.TvSubtitleDrawer(tracks: List<PlayerTrack>, preferredLanguage: String?, onOff: () -> Unit, style: @Composable () -> Unit) {
+internal fun BoxScope.TvSubtitleDrawer(playerTracks: List<PlayerTrack>, preferredLanguage: String?, onPlayerOff: () -> Unit, style: @Composable () -> Unit) {
+    val burnIn = LocalBurnInMenu.current
+    val tracks = burnIn?.tracks(playerTracks) ?: playerTracks
+    val onOff = burnIn?.turnOff(onPlayerOff) ?: onPlayerOff
     var styleOpen by remember { mutableStateOf(false) }
     val pageStart = LocalInitialFocus.current
     var pageChanged by remember { mutableStateOf(false) }

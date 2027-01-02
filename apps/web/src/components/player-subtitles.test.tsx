@@ -41,7 +41,7 @@ function deferred<T>() {
   return { promise, resolve }
 }
 function track(language: string): TextTrack {
-  return { language, label: language, mode: "disabled", cues: [] } as unknown as TextTrack
+  return { id: "", language, label: language, mode: "disabled", cues: [] } as unknown as TextTrack
 }
 
 describe("browser subtitle selection", () => {
@@ -78,11 +78,11 @@ describe("browser subtitle selection", () => {
     vi.unstubAllGlobals()
     vi.useRealTimers()
   })
-  async function render(tracks: TextTrack[], providers: InstalledAddon[] = [], own?: core.Subtitle[]) {
+  async function render(tracks: TextTrack[], providers: InstalledAddon[] = [], own?: core.Subtitle[], url = "https://example.test/video.mp4") {
     await act(async () => {
       root.render(
         <Player
-          url="https://example.test/video.mp4"
+          url={url}
           type="movie"
           videoId="movie"
           profileId="profile"
@@ -274,6 +274,188 @@ describe("browser subtitle selection", () => {
     tracks.push(nativeTracks[1]!)
     await act(async () => video.dispatchEvent(new Event("loadedmetadata")))
     expect(host.querySelector('[aria-label^="Subtitles:"]')!.getAttribute("aria-label")).toContain("Copy")
+  })
+
+  describe("images that the media server draws into the video", () => {
+    const image = { id: "5", lang: "ger", burnIn: "https://server.test/burned.mp4?subtitle=5" } as core.Subtitle
+    const source = () => host.querySelector("video")!.src
+
+    const remembered = () =>
+      (JSON.parse(localStorage.getItem("conduit.title-playback.v1") ?? "{}") as Record<string, { subtitleLanguage?: string }>)["profile:movie"]
+        ?.subtitleLanguage
+    /** What a browser does with another address: it starts over, and then knows how long the video is. */
+    const load = async (video: HTMLVideoElement) => {
+      video.currentTime = 0
+      Object.defineProperty(video, "duration", { value: 600, configurable: true })
+      await act(async () => video.dispatchEvent(new Event("durationchange")))
+    }
+
+    it("plays the version with them, and the one from before when turned off", async () => {
+      vi.mocked(fetch).mockResolvedValue(new Response("#EXTM3U"))
+      const video = await render([nativeTracks[1]!], [], [image])
+      await load(video)
+      video.currentTime = 90
+      click(/^Subtitles:/)
+      await act(async () => click("German1"))
+      expect(source()).toBe(image.burnIn)
+      await render([], [], [image])
+      await load(video)
+      expect(video.currentTime).toBe(90)
+      expect(remembered(), "before it shows").toBeUndefined()
+      await act(async () => video.dispatchEvent(new Event("canplay")))
+      expect(remembered()).toBe("de")
+      video.currentTime = 120
+      // The browser finds no tracks in this version, but the menu still has the others.
+      await act(async () => click("English1"))
+      expect(source()).toBe("https://example.test/video.mp4")
+      await render([nativeTracks[1]!], [], [image])
+      await load(video)
+      expect(video.currentTime).toBe(120)
+      expect(nativeTracks[1]!.mode).toBe("showing")
+    })
+    it("plays on and says why when the server refuses", async () => {
+      const message = "Jellyfin does not let this account convert video"
+      vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify({ message }), { status: 400 }))
+      await render([nativeTracks[1]!], [], [image])
+      click(/^Subtitles:/)
+      await act(async () => click("German1"))
+      expect(host.textContent).toContain(message)
+      expect(source()).toBe("https://example.test/video.mp4")
+      expect(nativeTracks[1]!.mode).toBe("showing")
+    })
+    it("does not return to an old position when the source is chosen again", async () => {
+      vi.mocked(fetch).mockResolvedValue(new Response("#EXTM3U"))
+      const video = await render([nativeTracks[1]!], [], [image])
+      Object.defineProperty(video, "duration", { value: 600, configurable: true })
+      await act(async () => video.dispatchEvent(new Event("durationchange")))
+      video.currentTime = 90
+      click(/^Subtitles:/)
+      await act(async () => click("German1"))
+      await act(async () => click("Off"))
+      await render([], [], [], "https://example.test/other.mp4")
+      await act(async () => video.dispatchEvent(new Event("durationchange")))
+      video.currentTime = 300
+      await render([nativeTracks[1]!], [], [image])
+      await act(async () => video.dispatchEvent(new Event("durationchange")))
+      expect(source()).toBe("https://example.test/video.mp4")
+      expect(video.currentTime).toBe(300)
+    })
+    it("keeps a pick that is made on the way back", async () => {
+      vi.mocked(fetch).mockResolvedValue(new Response("#EXTM3U"))
+      await render([nativeTracks[1]!], [], [image])
+      click(/^Subtitles:/)
+      await act(async () => click("German1"))
+      await render([], [], [image])
+      await act(async () => click("English1"))
+      await act(async () => click("Off"))
+      await render([nativeTracks[1]!], [], [image])
+      expect(nativeTracks[1]!.mode).toBe("disabled")
+    })
+    it("plays the image picked on the way back to text", async () => {
+      vi.mocked(fetch).mockResolvedValue(new Response("#EXTM3U"))
+      const other = { id: "6", lang: "fre", burnIn: "https://server.test/burned.mp4?subtitle=6" } as core.Subtitle
+      await render([nativeTracks[1]!], [], [image, other])
+      click(/^Subtitles:/)
+      await act(async () => click("German1"))
+      await render([], [], [image, other])
+      await act(async () => click("English1"))
+      const answer = deferred<Response>()
+      vi.mocked(fetch).mockReturnValue(answer.promise)
+      click("French1")
+      await render([nativeTracks[1]!], [], [image, other])
+      expect(nativeTracks[1]!.mode).toBe("showing")
+      await act(async () => answer.resolve(new Response("#EXTM3U")))
+      expect(source()).toBe(other.burnIn)
+    })
+    it("goes back to the subtitles from before when the converted version fails", async () => {
+      vi.mocked(fetch).mockResolvedValue(new Response("#EXTM3U"))
+      const video = await render([nativeTracks[1]!], [], [image])
+      click(/^Subtitles:/)
+      await act(async () => click("German1"))
+      await act(async () => video.dispatchEvent(new Event("error")))
+      expect(source()).toBe("https://example.test/video.mp4")
+      await render([nativeTracks[1]!], [], [image])
+      expect(nativeTracks[1]!.mode).toBe("showing")
+      expect(remembered()).toBeUndefined()
+    })
+    it("keeps the audio track, and stays paused", async () => {
+      vi.mocked(fetch).mockResolvedValue(new Response("#EXTM3U"))
+      const audio = [true, false].map((enabled) => ({ enabled, language: "en", label: "" }))
+      Object.defineProperty(HTMLMediaElement.prototype, "audioTracks", { value: audio, configurable: true })
+      try {
+        const video = await render([nativeTracks[1]!], [], [image])
+        await act(async () => video.dispatchEvent(new Event("play")))
+        audio.forEach((track, index) => (track.enabled = index === 1))
+        await act(async () => video.dispatchEvent(new Event("loadedmetadata")))
+        click(/^Subtitles:/)
+        await act(async () => click("German1"))
+        expect(source()).toBe(`${image.burnIn}&audio=1`)
+        expect(video.autoplay).toBe(false)
+        audio.forEach((track, index) => (track.enabled = index === 0))
+        await act(async () => click("English1"))
+        await render([nativeTracks[1]!], [], [image])
+        expect(audio.map((track) => track.enabled)).toEqual([false, true])
+      } finally {
+        Reflect.deleteProperty(HTMLMediaElement.prototype, "audioTracks")
+      }
+    })
+    it("takes the audio track that plays when the server agrees", async () => {
+      const answer = deferred<Response>()
+      vi.mocked(fetch).mockReturnValue(answer.promise)
+      const audio = [true, false].map((enabled) => ({ enabled, language: "en", label: "" }))
+      Object.defineProperty(HTMLMediaElement.prototype, "audioTracks", { value: audio, configurable: true })
+      try {
+        const video = await render([nativeTracks[1]!], [], [image])
+        await act(async () => video.dispatchEvent(new Event("loadedmetadata")))
+        click(/^Subtitles:/)
+        click("German1")
+        audio.forEach((track, index) => (track.enabled = index === 1))
+        await act(async () => video.dispatchEvent(new Event("loadedmetadata")))
+        await act(async () => answer.resolve(new Response("#EXTM3U")))
+        expect(source()).toBe(`${image.burnIn}&audio=1`)
+      } finally {
+        Reflect.deleteProperty(HTMLMediaElement.prototype, "audioTracks")
+      }
+    })
+    it.each(["before", "after"])("still shows text that arrives %s a refusal", async (when) => {
+      const lookup = deferred<core.Subtitle[]>()
+      vi.spyOn(core, "loadSubtitles").mockReturnValue(lookup.promise)
+      const answer = deferred<Response>()
+      const text = "https://example.test/en.vtt"
+      vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:text")
+      vi.mocked(fetch).mockImplementation((url) =>
+        url === text ? Promise.resolve(new Response("WEBVTT")) : answer.promise,
+      )
+      const video = await render([], [addon], [image])
+      click(/^Subtitles:/)
+      click("German1")
+      const refuse = () => act(async () => answer.resolve(new Response("{}", { status: 400 })))
+      if (when === "after") await refuse()
+      await act(async () => lookup.resolve([{ id: "1", lang: "en", url: text }]))
+      if (when === "before") await refuse()
+      expect(video.querySelectorAll("track")).toHaveLength(1)
+    })
+    it.each([{}, { forcedSubtitlesOnly: true }])("never chooses them by itself (%o)", async (settings) => {
+      localStorage.setItem(
+        "conduit.device-preferences.v1",
+        JSON.stringify({ subtitleLanguage: "de", secondarySubtitleLanguage: null, ...settings }),
+      )
+      localStorage.setItem("conduit.title-playback.v1", JSON.stringify({ "profile:movie": { subtitleLanguage: "de" } }))
+      await render([], [], [{ ...image, label: "Forced" }])
+      expect(source()).toBe("https://example.test/video.mp4")
+      expect(fetch).not.toHaveBeenCalled()
+    })
+    it("puts text that arrives later first, also when the language is chosen", async () => {
+      const lookup = deferred<core.Subtitle[]>()
+      vi.spyOn(core, "loadSubtitles").mockReturnValue(lookup.promise)
+      vi.mocked(fetch).mockResolvedValue(new Response("WEBVTT"))
+      await render([nativeTracks[1]!], [addon], [image])
+      click(/^Subtitles:/)
+      await act(async () => lookup.resolve([{ id: "1", lang: "de", url: "https://example.test/de.vtt" }]))
+      await act(async () => click("German2"))
+      expect(vi.mocked(fetch).mock.calls).toEqual([["https://example.test/de.vtt"]])
+      expect(source()).toBe("https://example.test/video.mp4")
+    })
   })
 
   it("turns an unrelated native track off when neither language is available", async () => {

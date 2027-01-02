@@ -313,14 +313,19 @@ actual fun NativePlayer(
     // Android TV draws its own control bar in the session host and calls back through this bridge.
     val engineBridge = LocalPlayerEngineBridge.current
     var tracksRevision by remember { mutableIntStateOf(0) }
-    var trackFallback by remember(player) { mutableStateOf<androidx.media3.common.TrackSelectionParameters?>(null) }
-    var selectedSubtitleId by remember(loadId, url, requestHeaders) { mutableStateOf<String?>(null) }
-    var selectedSubtitleLanguage by remember(loadId, url, requestHeaders) { mutableStateOf<String?>(null) }
+    /** What to go back to, with its [wantedAudio], when a track that was picked does not play. */
+    var trackFallback by remember(player) { mutableStateOf<Pair<androidx.media3.common.TrackSelectionParameters, String?>?>(null) }
+    // Back from a version with subtitles in the picture, where another track was picked.
+    val burnInMenu = LocalBurnInMenu.current
+    val pickedSubtitle = burnInMenu?.picked
+    var keptAudio by remember(loadId, url, requestHeaders) { mutableStateOf(burnInMenu?.audio) }
+    var selectedSubtitleId by remember(loadId, url, requestHeaders) { mutableStateOf(pickedSubtitle?.key) }
+    var selectedSubtitleLanguage by remember(loadId, url, requestHeaders) { mutableStateOf(pickedSubtitle?.languageKey) }
     var selectedSubtitleLabel by remember(loadId, url, requestHeaders) { mutableStateOf<String?>(null) }
     var subtitlesEnabled by remember(loadId, url, requestHeaders) { mutableStateOf(true) }
-    var manualSubtitleSelection by remember(loadId, url, requestHeaders) { mutableStateOf(false) }
+    var manualSubtitleSelection by remember(loadId, url, requestHeaders) { mutableStateOf(pickedSubtitle != null) }
     var lastTrackChangeAt by remember(player) { mutableLongStateOf(0L) }
-    var autoAudioSelection by remember(player) { mutableStateOf<String?>(null) }
+    var wantedAudio by remember(loadId, url, requestHeaders) { mutableStateOf<String?>(null) }
     var resizeMode by remember(player) { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
     var showRemainingTime by remember(player) { mutableStateOf(false) }
     val preferredAudioCode = remember(preferredAudioLanguage) { devicePreferredLanguageCode(preferredAudioLanguage) }
@@ -417,7 +422,8 @@ actual fun NativePlayer(
                 val fallback = trackFallback
                 if (fallback != null && SystemClock.elapsedRealtime() - lastTrackChangeAt < 8_000) {
                     val restorePosition = player.currentPosition.coerceAtLeast(0)
-                    player.trackSelectionParameters = fallback
+                    player.trackSelectionParameters = fallback.first
+                    wantedAudio = fallback.second
                     trackFallback = null
                     playbackError = null
                     player.prepare()
@@ -465,7 +471,8 @@ actual fun NativePlayer(
                     textGroups
                         .flatMap { group -> (0 until group.length).map { index -> group to index } }
                         .firstOrNull { (group, index) ->
-                            group.isTrackSupported(index) && player.ownTrackId(group.getTrackFormat(index).id) == id
+                            group.isTrackSupported(index) &&
+                                (player.ownTrackId(group.getTrackFormat(index).id) == id || player.embeddedTrackKey(group, index) == id)
                         }
                 } ?: labelMatches.firstOrNull() ?: languageMatches.firstOrNull()
                 if (!subtitlesEnabled) {
@@ -498,14 +505,18 @@ actual fun NativePlayer(
                     fallbackToLibmpv("Media3 could not decode any audio track in this stream.")
                 } else {
                     val candidates = audio.flatMap { group -> (0 until group.length).filter(group::isTrackSupported).map { index -> group to index } }
-                    val best = candidates.maxByOrNull { (group, index) -> audioTrackScore(group.getTrackFormat(index), preferredAudioCode) }
+                    fun key(track: Pair<Tracks.Group, Int>) = "${player.ownTrackId(track.first.mediaTrackGroup.id)}:${track.second}"
                     val selected = candidates.firstOrNull { (group, index) -> group.isTrackSelected(index) }
-                    if (best != null && audioTrackScore(best.first.getTrackFormat(best.second), preferredAudioCode) > (selected?.let { audioTrackScore(it.first.getTrackFormat(it.second), preferredAudioCode) } ?: Int.MIN_VALUE)) {
-                        val key = "${player.ownTrackId(best.first.mediaTrackGroup.id)}:${best.second}"
-                        if (autoAudioSelection != key) {
-                            autoAudioSelection = key
-                            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_AUDIO).addOverride(TrackSelectionOverride(best.first.mediaTrackGroup, best.second)).build()
-                        }
+                    wantedAudio = audioToPlay(
+                        candidates.associate { key(it) to audioTrackScore(it.first.getTrackFormat(it.second), preferredAudioCode) },
+                        selected?.let(::key),
+                        wantedAudio,
+                        keptAudio?.let(audio.flatMap { group -> (0 until group.length).map { index -> group to index } }::getOrNull)?.let(::key),
+                    )
+                    val wanted = candidates.firstOrNull { key(it) == wantedAudio }
+                    // Separate subtitles change the ids, so the player forgets the choice.
+                    if (wanted != null && wanted != selected) {
+                        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_AUDIO).addOverride(TrackSelectionOverride(wanted.first.mediaTrackGroup, wanted.second)).build()
                     }
                 }
             }
@@ -612,7 +623,7 @@ actual fun NativePlayer(
                 requestHeaders = requestHeaders,
                 subtitles = subtitles,
                 startPositionMs = fallbackStartPositionMs.takeIf { it > 0 } ?: startPositionMs,
-                playWhenReady = active && (fallbackReason == null || fallbackPlayWhenReady),
+                playWhenReady = active && fallbackPlayWhenReady,
                 preferredAudioLanguage = preferredAudioLanguage,
                 preferredSubtitleLanguage = preferredSubtitleLanguage,
                 playbackSpeed = fallbackPlaybackSpeed,
@@ -623,6 +634,7 @@ actual fun NativePlayer(
                 secondarySubtitleLanguage = secondarySubtitleLanguage,
                 subtitlesResolved = subtitlesResolved,
                 forcedSubtitlesOnly = forcedSubtitlesOnly,
+                audioTrack = keptAudio,
             )
         }
     }
@@ -693,7 +705,7 @@ actual fun NativePlayer(
                 player.pause()
             }
         } else {
-            mpvView?.setPaused(!(active && (fallbackReason == null || fallbackPlayWhenReady)))
+            mpvView?.setPaused(!(active && fallbackPlayWhenReady))
         }
     }
     LaunchedEffect(loadId, player, mpvView, landscape, activeEngine, nowPlayingController) {
@@ -729,6 +741,7 @@ actual fun NativePlayer(
                     videoHeight = mpvSnapshot.videoHeight,
                     streamDetails = mpvSnapshot.streamDetails.takeIf { readStreamDetails },
                     chapters = if (live) emptyList() else mpvSnapshot.chapters,
+                    audioTrack = mpvView?.audioTrack(),
                     ended = mpvSnapshot.ended,
                     error = playbackError,
                     pipReady = landscape &&
@@ -764,6 +777,7 @@ actual fun NativePlayer(
                     videoHeight = player.videoSize.height,
                     streamDetails = if (readStreamDetails && initialLoadComplete) player.streamDetails() else null,
                     chapters = if (live) emptyList() else player.currentTracks.chapters(),
+                    audioTrack = player.currentTracks.audioTrack(),
                     ended = player.playbackState == Player.STATE_ENDED,
                     error = playbackError,
                     pipReady = playerPipReady,
@@ -949,6 +963,7 @@ actual fun NativePlayer(
             if (canStartNativePlayback(active, fallbackPlayWhenReady, firstFrameRendered)) player.play() else player.pause()
         } else {
             val nextPlaying = !playing
+            fallbackPlayWhenReady = nextPlaying
             mpvView?.setPaused(!nextPlaying)
             playing = nextPlaying
         }
@@ -1286,6 +1301,7 @@ actual fun NativePlayer(
                                         selectedSubtitleLanguage = language
                                         selectedSubtitleLabel = label
                                         subtitlesEnabled = enabled
+                                        burnInMenu?.onOtherPicked?.invoke()
                                         onTrackChoice(subtitleChoice(enabled, language, label))
                                     },
                                     onAudioSelected = { track -> onTrackChoice(audioChoice(track.language, track.label)) },
@@ -1310,16 +1326,21 @@ actual fun NativePlayer(
                                 onSubtitleDelayChanged = onSubtitleDelayChanged,
                                 onSyncByEar = { trackPanel = null; syncByEarOpen = true },
                                 onAutoSync = autoSync,
-                                onBeforeSelection = { trackFallback = player.trackSelectionParameters; lastTrackChangeAt = SystemClock.elapsedRealtime() },
+                                onBeforeSelection = { trackFallback = player.trackSelectionParameters to wantedAudio; lastTrackChangeAt = SystemClock.elapsedRealtime() },
                                 onSubtitleSelectionChanged = { id, language, enabled ->
                                     manualSubtitleSelection = true
                                     selectedSubtitleId = id
                                     selectedSubtitleLanguage = language
                                     selectedSubtitleLabel = null
                                     subtitlesEnabled = enabled
+                                    burnInMenu?.onOtherPicked?.invoke()
                                     onTrackChoice(subtitleChoice(enabled, language, null))
                                 },
-                                onAudioSelected = { format -> onTrackChoice(audioChoice(format.language, format.label)) },
+                                onAudioSelected = { key, format ->
+                                    wantedAudio = key
+                                    keptAudio = null
+                                    onTrackChoice(audioChoice(format.language, format.label))
+                                },
                                 subtitlesLoading = !subtitlesResolved,
                                 nightMode = nightMode,
                                 onDismiss = { trackPanel = null },
@@ -1390,6 +1411,9 @@ private fun ExoPlayer.attachSubtitles(subtitles: List<SubtitleItem>) {
 /** With separate subtitles, Media3 puts "0:" before the ids of the video's own tracks and "1:" and up before the others. */
 private fun ExoPlayer.ownTrackId(id: String?): String? =
     if (currentMediaItem?.localConfiguration?.subtitleConfigurations.isNullOrEmpty()) id else id?.substringAfter(':')
+
+/** In the menu, and the same after the video loads again. */
+private fun ExoPlayer.embeddedTrackKey(group: Tracks.Group, index: Int) = "embedded:${ownTrackId(group.mediaTrackGroup.id)}:$index"
 
 private fun media3SubtitleConfigurations(subtitles: List<SubtitleItem>) = subtitles.map { subtitle ->
     val lower = subtitle.url.substringBefore('?').lowercase()
@@ -1601,7 +1625,7 @@ private fun BoxScope.PlayerTrackPanel(
     onAutoSync: suspend () -> SubtitleAutoSyncResult,
     onBeforeSelection: () -> Unit,
     onSubtitleSelectionChanged: (String?, String?, Boolean) -> Unit,
-    onAudioSelected: (Format) -> Unit,
+    onAudioSelected: (String, Format) -> Unit,
     subtitlesLoading: Boolean,
     nightMode: NightModeControl,
     onDismiss: () -> Unit,
@@ -1621,7 +1645,7 @@ private fun BoxScope.PlayerTrackPanel(
     fun select(option: PlayerTrackOption, close: Boolean) {
         onBeforeSelection()
         if (type == C.TRACK_TYPE_TEXT) onSubtitleSelectionChanged(option.trackId, option.languageKey, true)
-        if (type == C.TRACK_TYPE_AUDIO) onAudioSelected(option.group.getTrackFormat(option.index))
+        if (type == C.TRACK_TYPE_AUDIO) onAudioSelected(option.key, option.group.getTrackFormat(option.index))
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(type, false).clearOverridesOfType(type).addOverride(TrackSelectionOverride(option.group.mediaTrackGroup, option.index)).build()
         if (close) onDismiss()
     }
@@ -1636,10 +1660,10 @@ private fun BoxScope.PlayerTrackPanel(
         if (options.isNotEmpty()) embedded = options.filterNot(PlayerTrackOption::external)
         val attached = options.associateBy(PlayerTrackOption::trackId)
         fun row(key: String, option: PlayerTrackOption, selected: Boolean, onSelect: () -> Unit) =
-            PlayerTrack(key, option.languageKey, option.languageName, option.variantName, null, selected, option.supported, option.external, onSelect)
+            PlayerTrack(key, option.languageKey, option.languageName, option.variantName, null, selected, option.supported, option.external, option.image, onSelect)
         // A pick counts at once, and the player follows once it has the file.
         val playing = options.any(PlayerTrackOption::selected)
-        val rows = embedded.map { option -> row("embedded:${option.key}", option, option.selected && options.isNotEmpty()) { select(option, false) } } +
+        val rows = embedded.map { option -> row(player.embeddedTrackKey(option.group, option.index), option, option.selected && options.isNotEmpty()) { select(option, false) } } +
             subtitles.map { subtitle ->
                 val key = subtitleSelectionKey(subtitle)
                 attached[key]?.let { option -> row(key, option, option.selected || (!playing && key == selectedSubtitleId)) { select(option, false) } } ?: run {
@@ -1651,7 +1675,7 @@ private fun BoxScope.PlayerTrackPanel(
                 }
             }
         if (onTv) {
-            TvSubtitleDrawer(rows, preferredSubtitleLanguage, onOff = ::turnSubtitlesOff) {
+            TvSubtitleDrawer(rows, preferredSubtitleLanguage, ::turnSubtitlesOff) {
                 SubtitleStyleControls(
                     subtitleStyle, onSubtitleStyleChanged, Modifier.verticalScroll(rememberScrollState()), contentColor = Color.White,
                     delayMs = subtitleDelayMs, onDelayChange = onSubtitleDelayChanged, onSyncByEar = onSyncByEar, onAutoSync = onAutoSync,
@@ -1722,6 +1746,8 @@ private data class PlayerTrackOption(
 ) {
     private val format get() = group.getTrackFormat(index)
     val supported get() = group.isTrackSupported(index)
+    /** The player converts subtitles to its own type, and then keeps theirs in `codecs`. */
+    val image get() = isImageSubtitle(format.sampleMimeType) || isImageSubtitle(format.codecs)
     val selected get() = group.isTrackSelected(index)
     private val labelLanguage get() = format.label?.substringBefore('(')?.substringBefore('[')?.trim()?.lowercase()
     val languageKey get() = format.language?.takeIf { it.isNotBlank() }?.substringBefore('-') ?: when (labelLanguage) { "english" -> "en"; "spanish", "español" -> "es"; "german", "deutsch" -> "de"; "arabic", "العربية" -> "ar"; "japanese", "日本語" -> "ja"; "indonesian", "bahasa indonesia" -> "id"; "french", "français" -> "fr"; "italian", "italiano" -> "it"; "portuguese", "português" -> "pt"; else -> labelLanguage ?: "und" }
@@ -1750,3 +1776,6 @@ private fun ExoPlayer.streamDetails(): PlaybackStreamDetails {
         subtitle = subtitle?.let { playbackTrackName(it.label, it.language) ?: "Selected track" },
     )
 }
+
+private fun Tracks.audioTrack(): Int? = groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+    .flatMap { group -> (0 until group.length).map(group::isTrackSelected) }.playingTrack()

@@ -57,15 +57,20 @@ export interface ServerSource {
   subtitles: ServerSubtitle[]
 }
 
-/** Subtitles as text, which the server takes out of the video when they are inside it. */
+/** Subtitles, which the server takes out of the video when they are inside it. */
 export interface ServerSubtitle {
   id: string
-  url: string
+  /** Where they are as text. Missing for images, which the server can only draw into the video. */
+  url?: string
+  /** For `MediaServer.playlist`, which then has these images in the picture. */
+  burnIn?: number
   language?: string
   /** What sets it apart from others in its language. */
   label?: string
   /** Inside the video file, where most players find it themselves. */
   embedded: boolean
+  /** Inside the video file, but no browser can show it. */
+  unknownToBrowsers?: boolean
 }
 
 /** What the server remembers about one movie or episode for the connected user. */
@@ -87,6 +92,15 @@ export type StateChange =
   | { watched: boolean }
   | { positionMs: number; durationMs: number; at: Date }
 
+export interface PlaylistOptions {
+  mpv: boolean
+  height?: number
+  /** The image subtitles to draw into the picture, as `ServerSubtitle.burnIn`. */
+  subtitle?: number
+  /** Which of the file's audio tracks to take, counted from 0, instead of the main one. */
+  audio?: number
+}
+
 /** Everything that differs between Jellyfin, Plex, and the others. */
 export interface MediaServer {
   /** The libraries that hold video, with all of their movies and shows, newest first. */
@@ -98,7 +112,7 @@ export interface MediaServer {
    * Players move between them as the connection changes. With `height`, there is only that one.
    * mpv cannot move, so it always gets one.
    */
-  playlist?(itemId: string, sourceId: string, mpv: boolean, height?: number): Promise<string | undefined>
+  playlist?(itemId: string, sourceId: string, options: PlaylistOptions): Promise<string | undefined>
   /** Played items, last played first. Only the latest ones unless `all` is set. */
   played(all: boolean): Promise<ServerState[]>
   /** The state of these items. Items that are gone from the server are left out. */

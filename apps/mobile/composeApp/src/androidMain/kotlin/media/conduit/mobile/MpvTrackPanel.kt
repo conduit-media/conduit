@@ -48,7 +48,7 @@ internal fun BoxScope.MpvTrackPanel(
             onSubtitleSelectionChanged(null, null, null, false)
         }
         if (onTv) {
-            TvSubtitleDrawer(subtitles, preferredLanguage, onOff = turnOff) {
+            TvSubtitleDrawer(subtitles, preferredLanguage, turnOff) {
                 SubtitleStyleControls(
                     subtitleStyle, onSubtitleStyleChanged, Modifier.verticalScroll(rememberScrollState()), contentColor = Color.White,
                     delayMs = subtitleDelayMs, onDelayChange = onSubtitleDelayChanged, onSyncByEar = onSyncByEar, onAutoSync = onAutoSync,
@@ -98,7 +98,7 @@ private fun MpvTrack.audioDetail(): String = listOfNotNull(
 private fun MpvTrack.asPlayerTrack(name: String, detail: String?, onSelect: () -> Unit) = PlayerTrack(
     // An add-on subtitle gets another id once it is loaded.
     selectionKey ?: id.toString(), mpvSubtitleLanguageKey(language, label), mpvLanguageName(), name, detail, selected,
-    external = type == "sub" && !isEmbeddedSubtitle(), onSelect = onSelect,
+    external = type == "sub" && !isEmbeddedSubtitle(), image = image, onSelect = onSelect,
 )
 
 private fun MpvTrack.isEmbeddedSubtitle(): Boolean = selectionKey?.startsWith("embedded:") == true

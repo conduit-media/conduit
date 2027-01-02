@@ -37,7 +37,8 @@ Choose one before you play, or switch during playback, under **Quality** in the 
 - The desktop app cannot change quality during playback, so Auto stays at 720p there. So do phones and TVs while they play with mpv.
 - Converted versions have stereo sound and the main audio track only.
 - They are missing when the server does not let the account convert video. Converting takes processing power on the media server.
-- Subtitles made of images, such as PGS and VobSub, are missing from converted versions and in browsers. Play the original in an app to see them.
+- Subtitles made of images, such as PGS and VobSub, show in the original in the apps. In a browser and in converted versions, picking them makes Jellyfin or Emby draw them into the video. It loads again at the same position, at the quality you chose, or up to 1080p from the original. Turning them off or picking others goes back.
+- Drawing them in takes more processing power than sending the original. Conduit never picks them by itself, and lists them after the text subtitles in the same language.
 
 ## What syncs
 

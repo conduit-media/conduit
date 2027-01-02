@@ -17,7 +17,7 @@ vi.mock("../lib/desktop", async (original) => ({
 ).IS_REACT_ACT_ENVIRONMENT = true
 
 function track(language: string): TextTrack {
-  return { language, label: language, mode: "disabled", cues: [] } as unknown as TextTrack
+  return { id: "", language, label: language, mode: "disabled", cues: [] } as unknown as TextTrack
 }
 
 describe("browser player shortcuts", () => {

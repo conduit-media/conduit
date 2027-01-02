@@ -20,6 +20,8 @@ private struct ConduitPendingLoad {
     let hardwareDecoding: Bool
     let headers: [String: String]
     let subtitles: [ConduitSubtitle]
+    let audioTrack: Int?
+    let pickedSubtitle: String?
 }
 
 /// Subtitles in files of their own. The menu lists them at once, but each is only downloaded when it is
@@ -147,6 +149,11 @@ struct AudioSelectionCandidate<T> {
     let selected: Bool
 }
 
+/// Whether this is the track that a viewer picked before the video loaded again.
+func isPickedSubtitle(_ picked: String?, id: Int, url: String) -> Bool {
+    picked == (url.isEmpty ? String(id) : url)
+}
+
 /// mpv's `alang` only reads a track's language tag. This also matches tracks
 /// that name their language in the title. Returns the track to switch to, or
 /// nil when the selected track already matches or no track does.
@@ -182,11 +189,17 @@ func readAheadLimitMiB(deviceMemoryBytes: UInt64) -> Int {
 /// Tuning is file-local, so Automatic on the next load restores engine defaults.
 func playbackFileOptions(
     initialPositionMs: Int64,
+    url: String = "",
+    audioTrack: Int? = nil,
     readAheadSeconds: Int = 0,
     hardwareDecoding: Bool? = nil,
     deviceMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
 ) -> [String] {
     var options = [String(format: "start=%.3f", Double(max(0, initialPositionMs)) / 1000.0)]
+    if let audioTrack { options.append("aid=\(audioTrack + 1)") }
+    // Versions that a media server converts have pieces of 6 seconds. A seek otherwise lands at the
+    // start of the next one.
+    if url.contains("/v1/media-auto/") { options.append("hr-seek-demuxer-offset=6") }
     if readAheadSeconds > 0 {
         let seconds = min(120, max(10, readAheadSeconds))
         options += [
@@ -247,7 +260,9 @@ final class ConduitMPVPlayerBridge: NSObject, IosPlayerBridge {
         readAheadSeconds: Int32,
         hardwareDecoding: Bool,
         headersJson: String?,
-        subtitlesJson: String?
+        subtitlesJson: String?,
+        audioTrack: Int32,
+        pickedSubtitle: String?
     ) {
         ensurePlayerViewController().loadFile(
             url,
@@ -256,7 +271,9 @@ final class ConduitMPVPlayerBridge: NSObject, IosPlayerBridge {
             readAheadSeconds: Int(readAheadSeconds),
             hardwareDecoding: hardwareDecoding,
             headers: parseHeaders(headersJson),
-            subtitles: parseSubtitles(subtitlesJson)
+            subtitles: parseSubtitles(subtitlesJson),
+            audioTrack: audioTrack < 0 ? nil : Int(audioTrack),
+            pickedSubtitle: pickedSubtitle
         )
     }
     func updateExternalSubtitles(subtitlesJson: String) {
@@ -562,6 +579,7 @@ final class ConduitMPVPlayerViewController: UIViewController {
     private var subtitleDelayMs: Int64 = 0
     private var subtitleLookupResolved = false
     private var manualSubtitleSelection = false
+    private var pickedSubtitle: String?
     private var subtitleSizePercent = 100
     private var subtitleOffsetPercent = 0
     private var subtitleControlsClearance: CGFloat = 0
@@ -870,7 +888,9 @@ final class ConduitMPVPlayerViewController: UIViewController {
         readAheadSeconds: Int,
         hardwareDecoding: Bool,
         headers: [String: String],
-        subtitles: [ConduitSubtitle]
+        subtitles: [ConduitSubtitle],
+        audioTrack: Int?,
+        pickedSubtitle: String?
     ) {
         emitDiagnostic(
             level: "info",
@@ -884,7 +904,9 @@ final class ConduitMPVPlayerViewController: UIViewController {
             readAheadSeconds: readAheadSeconds,
             hardwareDecoding: hardwareDecoding,
             headers: headers,
-            subtitles: subtitles
+            subtitles: subtitles,
+            audioTrack: audioTrack,
+            pickedSubtitle: pickedSubtitle
         )
 
         let prepareLoad = { [weak self] in
@@ -1979,8 +2001,9 @@ final class ConduitMPVPlayerViewController: UIViewController {
         isPlayerEnded = false
         waitingForInitialVideoFrame = true
         preferredSubtitleApplied = false
-        preferredAudioApplied = false
+        preferredAudioApplied = request.audioTrack != nil
         manualSubtitleSelection = false
+        pickedSubtitle = request.pickedSubtitle
         setStringProperty("sid", "no")
         setStringProperty("secondary-sid", "no")
         externalSubtitles = ExternalSubtitles(all: request.subtitles)
@@ -2010,6 +2033,8 @@ final class ConduitMPVPlayerViewController: UIViewController {
                     "-1",
                     playbackFileOptions(
                         initialPositionMs: request.initialPositionMs,
+                        url: request.url,
+                        audioTrack: request.audioTrack,
                         readAheadSeconds: request.readAheadSeconds,
                         hardwareDecoding: request.hardwareDecoding
                     ).joined(separator: ","),
@@ -2447,12 +2472,14 @@ final class ConduitMPVPlayerViewController: UIViewController {
 
     private func applyPreferredSubtitleSelection() {
         guard mpv != nil, hasLoadedFile, !manualSubtitleSelection, !preferredSubtitleApplied else { return }
-        let candidates = subtitleTracks.filter { !externalSubtitles.failed.contains($0.externalFilename) }.map {
+        let available = subtitleTracks.filter { !externalSubtitles.failed.contains($0.externalFilename) }
+        let picked = available.first { isPickedSubtitle(pickedSubtitle, id: $0.id, url: $0.externalFilename) }
+        let candidates = available.map {
             SubtitleSelectionCandidate(
                 track: $0, language: $0.language, title: $0.title, embedded: !$0.external, forced: $0.forced
             )
         }
-        switch preferredSubtitle(
+        switch picked.map(SubtitleSelectionDecision.select) ?? preferredSubtitle(
             candidates: candidates, primary: preferredSubtitleLanguage, secondary: secondarySubtitleLanguage,
             systemLanguage: Locale.preferredLanguages.first ?? "en", embeddedReady: true,
             addonsReady: subtitleLookupResolved,

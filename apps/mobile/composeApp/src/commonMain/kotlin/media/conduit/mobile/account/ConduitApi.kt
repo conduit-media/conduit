@@ -63,6 +63,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.merge
 import kotlin.time.TimeSource
+import media.conduit.mobile.BurnInSubtitle
 import media.conduit.mobile.SavedRating
 import media.conduit.mobile.coreValue
 
@@ -534,6 +535,11 @@ internal fun StreamItem.requestHeaders(): Map<String, String> = behaviorHints?.p
 
 /** What the source itself brings, such as the files next to a video on a media server. */
 internal fun StreamItem.sourceSubtitles(addonName: String? = null): List<SubtitleItem> = subtitles.toSubtitles(addonName)
+
+/** The ones without a file, which the media server has to draw into the picture. */
+internal fun StreamItem.burnInSubtitles(addonName: String? = null): List<BurnInSubtitle> = (subtitles as? JsonArray).orEmpty()
+    .mapNotNull { runCatching { addonJson.decodeFromJsonElement<BurnInSubtitle>(it) }.getOrNull() }
+    .map { it.copy(addonName = addonName) }
 
 private fun JsonElement?.toSubtitles(addonName: String?): List<SubtitleItem> = (this as? JsonArray).orEmpty()
     .mapNotNull { runCatching { addonJson.decodeFromJsonElement<SubtitleItem>(it) }.getOrNull() }

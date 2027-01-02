@@ -46,6 +46,7 @@ internal data class MpvTrack(
     val selectionKey: String?,
     val selected: Boolean,
     val forced: Boolean,
+    val image: Boolean = false,
 )
 
 private data class MpvLoadRequest(
@@ -59,6 +60,7 @@ private data class MpvLoadRequest(
     val preferredSubtitleLanguage: String,
     val playbackSpeed: Float,
     val subtitlesEnabled: Boolean,
+    val audioTrack: Int?,
 )
 
 private const val EmbeddedSubtitleSelectionPrefix = "embedded:"
@@ -290,6 +292,8 @@ internal class ConduitMpvView(
         secondarySubtitleLanguage: String? = currentSecondarySubtitle,
         subtitlesResolved: Boolean = this.subtitlesResolved,
         forcedSubtitlesOnly: Boolean = currentForcedSubtitlesOnly,
+        /** Counted from 0, or null to choose by language. */
+        audioTrack: Int? = null,
     ) {
         if (!mpv.isInitialized) {
             errorMessage = "libmpv could not be initialized on this device."
@@ -377,6 +381,7 @@ internal class ConduitMpvView(
                 preferredSubtitleLanguage = preferredSubtitleLanguage,
                 playbackSpeed = currentPlaybackSpeed,
                 subtitlesEnabled = subtitlesEnabled,
+                audioTrack = audioTrack,
             )
         }
         enqueueNative { loadPendingSourceNative() }
@@ -429,6 +434,7 @@ internal class ConduitMpvView(
                 selectedSubtitleLanguage = selectedSubtitleLanguage,
                 selectedSubtitleLabel = selectedSubtitleLabel,
                 subtitlesEnabled = subtitlesEnabled,
+                audioTrack = audioTrack(),
             )
         }
     }
@@ -581,6 +587,7 @@ internal class ConduitMpvView(
                         ),
                     selected = node.nodeBoolean("selected") ?: false,
                     forced = forced,
+                    image = isImageSubtitle(node.nodeString("codec")),
                 )
             }
             .orEmpty()
@@ -668,6 +675,8 @@ internal class ConduitMpvView(
         }
     }
 
+    fun audioTrack(): Int? = cachedTracks["audio"].orEmpty().map(MpvTrack::selected).playingTrack()
+
     private fun automaticSubtitleDecision(): SubtitleDecision<String> {
         val tracks = cachedTracks["sub"].orEmpty()
         val candidates = tracks.mapNotNull { track ->
@@ -716,6 +725,8 @@ internal class ConduitMpvView(
         pendingLoadRequest = null
         activeLoadGeneration = request.generation
         pendingExternalSubtitles = request.subtitles
+        // Any that were added since went to the previous video.
+        loadedExternalSubtitleKeys = emptySet()
         externalSubtitleLoadQueued = false
         loadingExternalSubtitleKey = null
         pickedExternalSubtitleKeys = emptySet()
@@ -735,6 +746,10 @@ internal class ConduitMpvView(
         val fileOptions = buildList {
             add("pause=yes")
             if (request.startPositionMs > 0) add("start=${request.startPositionMs / 1000.0}")
+            request.audioTrack?.let { add("aid=${it + 1}") }
+            // Versions that a media server converts have pieces of 6 seconds. A seek otherwise lands
+            // at the start of the next one.
+            if ("/v1/media-auto/" in request.url) add("hr-seek-demuxer-offset=6")
         }.joinToString(",")
         mpv.command("loadfile", request.url, "replace", "-1", fileOptions)
         // Keep mpv's automatic subtitle selection from racing the explicit

@@ -155,6 +155,8 @@ data class PlaybackState(
     @kotlinx.serialization.Transient val streamDetails: PlaybackStreamDetails? = null,
     /** In the order they play. Empty for most files, and always with Media3. */
     @kotlinx.serialization.Transient val chapters: List<PlayerChapter> = emptyList(),
+    /** Which of several audio tracks plays, counted from 0. */
+    @kotlinx.serialization.Transient val audioTrack: Int? = null,
 )
 
 data class PlaybackStreamDetails(
