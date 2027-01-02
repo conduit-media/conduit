@@ -121,9 +121,24 @@ class OfflineExperienceTest {
         ActivityScenario.launch(MainActivity::class.java).use {
             compose.waitUntil(30_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("Offline · showing saved activity")).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Library").performClick()
-            compose.onNodeWithText("Downloads").performClick()
+            compose.onNodeWithContentDescription("Open downloads").performClick()
             compose.waitUntil(15_000) { compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("Delete")).fetchSemanticsNodes().size == 1 }
             compose.onNodeWithText("Private Title").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun downloadsAreOfferedOfflineBeforeAnythingIsSaved() {
+        seedAccount()
+        val downloads = AndroidDownloads.get(InstrumentationRegistry.getInstrumentation().targetContext)
+        downloads.items.value.forEach { downloads.remove(it.id) }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            compose.waitUntil(30_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("Offline · showing saved activity")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Library").performClick()
+            compose.onNodeWithContentDescription("Open downloads").performClick()
+            compose.onNodeWithText("Nothing downloaded yet").assertIsDisplayed()
+            androidx.test.espresso.Espresso.pressBack()
+            compose.onNodeWithContentDescription("Open watch history").assertIsDisplayed()
         }
     }
 

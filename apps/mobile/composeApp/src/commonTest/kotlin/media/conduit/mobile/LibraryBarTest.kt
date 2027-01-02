@@ -5,16 +5,16 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class LibraryBarTest {
-    // "All types" and "By last watched" at the default text size, in dp.
-    private fun bar(width: Int, type: Int = 104, sort: Int = 153) =
-        libraryBarSlots(width, type, sort, tools = 84, gap = 10, toolsGap = 6)
+    // "All types" and "Last watched" at the default text size, in dp.
+    private fun bar(width: Int, type: Int = 104, sort: Int = 127) =
+        libraryBarSlots(width, type, sort, tools = 110, gap = 10, toolsGap = 6)
 
     @Test
     fun sharesOneLineWithTheSortFilterOnTheSecondColumn() {
         val bar = bar(width = 370)
         assertEquals(LibraryBarSlot(0, 116, 0), bar.type)
-        assertEquals(LibraryBarSlot(126, 153, 0), bar.sort)
-        assertEquals(LibraryBarSlot(286, 84, 0), bar.tools)
+        assertEquals(LibraryBarSlot(126, 127, 0), bar.sort)
+        assertEquals(LibraryBarSlot(260, 110, 0), bar.tools)
     }
 
     @Test
@@ -28,7 +28,7 @@ class LibraryBarTest {
     fun movesTheToolsDownOnANarrowPhone() {
         val bar = bar(width = 328)
         assertEquals(0, bar.sort.line)
-        assertEquals(LibraryBarSlot(244, 84, 1), bar.tools)
+        assertEquals(LibraryBarSlot(218, 110, 1), bar.tools)
     }
 
     @Test
@@ -39,7 +39,7 @@ class LibraryBarTest {
                 val bar = bar(width, type, sort)
                 val slots = listOf(bar.type, bar.sort, bar.tools)
                 val case = "width $width, scale $scale, sort $sort: $bar"
-                assertTrue(bar.type.width >= type && bar.sort.width >= minOf(sort, width) && bar.tools.width == 84, case)
+                assertTrue(bar.type.width >= type && bar.sort.width >= minOf(sort, width) && bar.tools.width == 110, case)
                 assertTrue(slots.all { it.x >= 0 && it.x + it.width <= width }, case)
                 slots.zipWithNext { a, b -> assertTrue(b.line > a.line || b.x >= a.x + a.width + 6, case) }
             }

@@ -10,6 +10,7 @@
     <string name="history_title">Watch history</string>
     <string name="history_open">Open watch history</string>
     <string name="calendar_open">Open release calendar</string>
+    <string name="downloads_open">Open downloads</string>
     <string name="library_empty">Nothing saved here yet.</string>
     <string name="history_empty">Nothing watched yet.</string>
     <string name="sync_loading">Loading saved data</string>

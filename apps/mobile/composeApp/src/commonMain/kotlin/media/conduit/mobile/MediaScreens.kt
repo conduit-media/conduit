@@ -140,6 +140,7 @@ internal fun MobileLibraryScreen(
     onMutation: suspend (ProfileMutation) -> Result<Unit>,
     onOpenHistory: () -> Unit,
     onOpenCalendar: () -> Unit,
+    onOpenDownloads: () -> Unit,
     onSelect: (CatalogItem) -> Unit,
     onSelectVideo: (CatalogItem, String?) -> Unit,
     gridState: androidx.compose.foundation.lazy.grid.LazyGridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState(),
@@ -208,26 +209,23 @@ internal fun MobileLibraryScreen(
                 onSelect = { filter = it },
             )
             CompactFilterMenu(
-                value = sort.label,
+                // Without "By", so the page tools fit beside it on most phones.
+                value = sort.label.removePrefix("By ").replaceFirstChar(Char::uppercase),
                 options = LibrarySort.entries.map { it.name to it.label },
                 selectedKey = sort.name,
                 onSelect = { selected -> LibrarySort.entries.firstOrNull { it.name == selected }?.let { sort = it } },
             )
-            // Page tools share one glass pill. Their 44dp touch areas reach 2dp past it on every side.
+            // Page tools share one glass pill. Their touch areas reach 2dp past it above and below.
             Box {
                 Box(Modifier.matchParentSize().padding(LibraryToolsBleed).glassPill())
-                Row {
+                Row(Modifier.padding(horizontal = 3.dp)) {
                     LibraryTool(Icons.Outlined.History, stringResource(Res.string.history_open), 22.dp, onOpenHistory)
+                    if (LocalDownloads.current != null) Box {
+                        LibraryTool(Icons.Outlined.Download, stringResource(Res.string.downloads_open), 22.dp, onOpenDownloads)
+                        DownloadingDot(Modifier.align(Alignment.TopEnd).padding(top = 11.dp, end = 4.dp))
+                    }
                     LibraryTool(Icons.Outlined.CalendarMonth, stringResource(Res.string.calendar_open), 20.dp, onOpenCalendar)
                 }
-            }
-        }
-        // The sync notice and the way into Downloads scroll with the posters.
-        val downloads = rememberProfileDownloads()
-        val notices = @Composable {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SyncStatusRow(syncState, onRetry)
-                LibraryDownloadsRow(downloads)
             }
         }
         val ordered = items
@@ -242,7 +240,7 @@ internal fun MobileLibraryScreen(
                     )
                 }
             }
-            Box(Modifier.padding(start = PageGutter, end = PageGutter, top = gridTop)) { notices() }
+            Box(Modifier.padding(start = PageGutter, end = PageGutter, top = gridTop)) { SyncStatusRow(syncState, onRetry) }
         } else {
             LazyVerticalGrid(
                 state = gridState,
@@ -253,7 +251,7 @@ internal fun MobileLibraryScreen(
             ) {
                 // Always there, so a notice that appears later pushes the posters down instead of landing out of view.
                 item(key = "notices", span = { GridItemSpan(maxLineSpan) }) {
-                    Box(Modifier.padding(top = if (syncState.issue != null || syncState.offline || downloads.isNotEmpty()) 16.dp else 0.dp)) { notices() }
+                    Box(Modifier.padding(top = if (syncState.issue != null || syncState.offline) 16.dp else 0.dp)) { SyncStatusRow(syncState, onRetry) }
                 }
                 items(ordered, key = { "${it.type}:${it.id}" }) { item ->
                     val catalogItem = item.asCatalogItem()
@@ -750,7 +748,8 @@ private val LibraryToolsBleed = 2.dp
 @Composable
 private fun LibraryTool(icon: ImageVector, label: String, iconSize: Dp, onClick: () -> Unit) {
     Box(
-        Modifier.size(44.dp).clickable(
+        // Narrower than tall, so three tools still share a line with the filters on a 393dp phone.
+        Modifier.size(width = 36.dp, height = 44.dp).clickable(
             interactionSource = null,
             indication = ripple(bounded = false, radius = 20.dp),
             role = androidx.compose.ui.semantics.Role.Button,
