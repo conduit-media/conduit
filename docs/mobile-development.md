@@ -30,6 +30,8 @@ The mobile client currently supports:
   playback speed, audio and subtitle selection, subtitle presentation options,
   touch gestures (including swipes for brightness and volume), episode
   navigation, background audio, and lock-screen media controls;
+- an offer on phones, tablets and TVs to go on with the title that was playing when the
+  app closed, off until turned on in Settings > Playback;
 - add-on and M3U playlist installation, enable/disable, reorder, refresh, and removal;
 - profile JSON export and import with server preview, merge, and confirmed replacement;
 - device preferences for appearance, navigation, playback, subtitles, and

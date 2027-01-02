@@ -71,6 +71,8 @@ pub struct Preferences {
     pub auto_select_saved_streams: bool,
     /// How many other sources are tried when one fails. 0 turns it off.
     pub source_fallback_tries: u32,
+    /// Offers the title that was playing when the app closed.
+    pub resume_on_reopen: bool,
     pub skip_segments: bool,
     pub skip_button_placement: Side,
     pub autoplay: bool,
@@ -116,6 +118,7 @@ impl Default for Preferences {
             resume_behavior: ResumeBehavior::Ask,
             auto_select_saved_streams: false,
             source_fallback_tries: 3,
+            resume_on_reopen: false,
             skip_segments: true,
             skip_button_placement: Side::Left,
             autoplay: true,

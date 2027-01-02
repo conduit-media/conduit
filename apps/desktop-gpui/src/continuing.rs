@@ -6,7 +6,7 @@ use crate::{
     api::WatchProgress,
     focus::Press as _,
     home::progress_edge,
-    images::{self, artwork},
+    images::{self, Artwork, artwork},
     library::{self, Library},
     menu,
     meta::{Meta, Video, continue_badge, now_ms, today},
@@ -54,10 +54,10 @@ pub struct ContinueCard {
     /// When an episode that is not out yet comes out, or nothing if that is not
     /// known. `None` is for what can be watched.
     upcoming: Option<String>,
-    badge: String,
-    episode: Option<String>,
-    title: Option<String>,
-    fraction: f32,
+    pub badge: String,
+    pub episode: Option<String>,
+    pub title: Option<String>,
+    pub fraction: f32,
 }
 
 /// The titles to go on with, the last watched one first. Their details are
@@ -314,12 +314,18 @@ pub fn poster_view(
         .flex_none()
 }
 
+/// The first picture that loads, blurred if it may spoil an episode.
+pub fn picture(card: &ContinueCard, size: (f32, f32), cx: &App) -> Option<Artwork> {
+    let mut images = card.images.iter();
+    let url = images.find(|url| !images::failed(url, cx))?;
+    let blurs = preferences::blur_episodes() && card.spoiler.as_ref() == Some(url);
+    let picture = if blurs { images::blurred } else { artwork };
+    Some(picture(url.clone(), size))
+}
+
 /// A card on Home, with a picture of the episode.
 pub fn card_view(index: usize, card: &ContinueCard, cx: &App) -> Stateful<Div> {
     let height = CARD_WIDTH * 9. / 16.;
-    let mut images = card.images.iter();
-    let image = images.find(|url| !images::failed(url, cx)).cloned();
-    let blurs = preferences::blur_episodes();
     let text = |text: String, size: f32| {
         div()
             .truncate()
@@ -358,18 +364,10 @@ pub fn card_view(index: usize, card: &ContinueCard, cx: &App) -> Stateful<Div> {
         .rounded(px(16.))
         .bg(theme::zinc_900())
         .cursor_pointer()
-        .children(image.map(|url| {
-            let picture = if blurs && card.spoiler.as_ref() == Some(&url) {
-                images::blurred
-            } else {
-                artwork
-            };
-            picture(url, (CARD_WIDTH, height))
-                .absolute()
-                .inset_0()
-                .size_full()
-                .rounded(px(16.))
-        }))
+        .children(
+            picture(card, (CARD_WIDTH, height), cx)
+                .map(|picture| picture.absolute().inset_0().size_full().rounded(px(16.))),
+        )
         .child(div().absolute().inset_0().rounded(px(16.)).bg(scrim))
         .child(caption)
         .when(!card.badge.is_empty(), |view| view.child(badge(card)))

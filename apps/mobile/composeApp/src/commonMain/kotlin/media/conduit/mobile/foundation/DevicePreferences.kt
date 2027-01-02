@@ -116,6 +116,8 @@ data class DevicePreferences(
     val torrentCacheSize: TorrentCacheSize = TorrentCacheSize.Default,
     val torrentConnections: TorrentConnections = TorrentConnections.Balanced,
     val resumeBehavior: ResumeBehavior = ResumeBehavior.Ask,
+    /** Offers the title that was playing when the app closed. */
+    val resumeOnReopen: Boolean = false,
     val readAheadSeconds: Int? = null,
     val hardwareDecoding: Boolean = true,
     val mixAudioWithOtherApps: Boolean = false,
@@ -200,6 +202,7 @@ class DevicePreferencesRepository(private val store: SettingsStore, private val 
         resumeBehavior = store.get(prefix + "resume-behavior")
             ?.let { runCatching { ResumeBehavior.valueOf(it) }.getOrNull() }
             ?: if (store.get(prefix + "amoled") != null) ResumeBehavior.Always else ResumeBehavior.Ask,
+        resumeOnReopen = bool("resume-on-reopen", false),
         readAheadSeconds = store.get(prefix + "read-ahead-seconds")?.toIntOrNull()?.coerceIn(10, 120),
         hardwareDecoding = bool("hardware-decoding", true),
         mixAudioWithOtherApps = bool("mix-audio-with-other-apps", false),
@@ -249,6 +252,7 @@ class DevicePreferencesRepository(private val store: SettingsStore, private val 
         store.put(prefix + "android-playback-engine", value.androidPlaybackEngine.name)
         store.put(prefix + "external-player", value.externalPlayer.toString())
         store.put(prefix + "resume-behavior", value.resumeBehavior.name)
+        store.put(prefix + "resume-on-reopen", value.resumeOnReopen.toString())
         store.put(prefix + "read-ahead-seconds", value.readAheadSeconds?.toString().orEmpty())
         store.put(prefix + "hardware-decoding", value.hardwareDecoding.toString())
         store.put(prefix + "mix-audio-with-other-apps", value.mixAudioWithOtherApps.toString())

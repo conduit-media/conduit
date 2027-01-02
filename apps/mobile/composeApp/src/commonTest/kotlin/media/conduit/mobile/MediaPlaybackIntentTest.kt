@@ -19,11 +19,14 @@ class MediaPlaybackIntentTest {
         assertFalse(shouldAutoResume(MediaOpenMode.Details, autoSelectSavedStreams = true, source))
         assertFalse(shouldAutoResume(MediaOpenMode.AutoResume, autoSelectSavedStreams = false, source))
         assertFalse(shouldAutoResume(MediaOpenMode.AutoResume, autoSelectSavedStreams = true, null))
+        assertTrue(shouldAutoResume(MediaOpenMode.Reopen, autoSelectSavedStreams = false, source))
+        assertFalse(shouldAutoResume(MediaOpenMode.Reopen, autoSelectSavedStreams = false, null))
     }
 
     @Test
     fun autoResumeEntryWithoutEligibleSourceOpensStreamSelection() {
         assertTrue(shouldOpenStreamSelectionImmediately(MediaOpenMode.AutoResume, true, null))
+        assertTrue(shouldOpenStreamSelectionImmediately(MediaOpenMode.Reopen, false, null))
         assertTrue(shouldOpenStreamSelectionImmediately(MediaOpenMode.AutoResume, false, source))
         assertFalse(shouldOpenStreamSelectionImmediately(MediaOpenMode.Details, true, source))
     }

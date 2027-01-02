@@ -105,6 +105,7 @@ internal class TvShellModel(
     val onWatchParty: (() -> Unit)?,
     /** True while a shared overlay (the watch party panel) covers the shell. */
     val overlayOpen: Boolean,
+    val reopenOffer: ReopenOffer,
 )
 
 internal class TvStreamsModel(

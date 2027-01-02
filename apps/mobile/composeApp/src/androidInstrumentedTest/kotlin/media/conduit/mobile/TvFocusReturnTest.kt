@@ -26,6 +26,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlin.time.Instant
 import kotlinx.coroutines.test.StandardTestDispatcher
 import media.conduit.mobile.account.*
 import media.conduit.mobile.foundation.AppDestination
@@ -47,6 +48,7 @@ class TvFocusReturnTest {
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private var detailsOpen by mutableStateOf(false)
+    private var reopened by mutableStateOf<ContinueWatchingEntry?>(null)
 
     // The mode outlives this test on the device, and phone tests need touch.
     @After
@@ -81,6 +83,25 @@ class TvFocusReturnTest {
 
         compose.waitUntil(5_000) { !exists(hasText("Who is watching?")) }
         compose.waitUntil(5_000) { railEntries.any { exists(isFocused() and hasText(it)) } }
+    }
+
+    @Test
+    fun dismissingTheReopenCardLeadsToThePage() {
+        show(AppDestination.Home)
+        focusCard("Two")
+        press(KeyEvent.KEYCODE_BACK)
+        waitForFocus(hasText("Home"))
+        val three = ProgressSummary(
+            videoId = "Three", mediaType = "movie", mediaId = "Three", name = "Three", positionMs = 600_000,
+            durationMs = 6_000_000, watched = false, continueWatching = true, updatedAt = "2026-01-01T00:00:00Z",
+        )
+        val entries = continueWatchingEntries(listOf(three), ProgressIndex(listOf(three)), emptyMap(), Instant.parse(three.updatedAt))
+        compose.runOnIdle { reopened = entries.single() }
+        waitForFocus(titled("Three"))
+
+        press(KeyEvent.KEYCODE_DPAD_UP)
+
+        waitForFocus(titled("Two"))
     }
 
     private fun show(destination: AppDestination) {
@@ -135,6 +156,7 @@ class TvFocusReturnTest {
                     shareText = {},
                     onWatchParty = null,
                     overlayOpen = false,
+                    reopenOffer = ReopenOffer(reopened, onPlay = {}, onDismiss = { reopened = null }),
                 ),
             )
         }

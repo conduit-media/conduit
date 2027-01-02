@@ -241,7 +241,7 @@ internal fun rememberWatchMetadataCache(
  * next one when an image fails to load. Covers are shown whole over a dimmed copy, never cropped.
  */
 @Composable
-private fun BoxScope.WideArtwork(title: String, picture: String?, metadata: MetaItem?, poster: String?, blurred: Boolean = false) {
+internal fun BoxScope.WideArtwork(title: String, picture: String?, metadata: MetaItem?, poster: String?, blurred: Boolean = false) {
     val sources = listOfNotNull(
         picture?.let { it to ContentScale.Crop },
         metadata?.background?.let { it to ContentScale.Crop },
