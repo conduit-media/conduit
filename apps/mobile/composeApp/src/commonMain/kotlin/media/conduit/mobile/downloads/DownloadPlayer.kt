@@ -54,6 +54,7 @@ internal class ProfileDownloads(
     private val snapshot: () -> ProfileSnapshot?,
     private val preferences: () -> DevicePreferences,
     val openScreen: () -> Unit,
+    val closeScreen: () -> Unit,
 ) {
     var onProgressChanged: (ProgressSummary) -> Unit = {}
     var onPlayQueueItem: (PlaybackQueueItem) -> Unit = {}

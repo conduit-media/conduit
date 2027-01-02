@@ -57,7 +57,7 @@ synchronizes account and profile data but does not proxy video.
 
 On phones and tablets, **Download** on a source saves the movie or
 episode for offline viewing, with its subtitles. Downloads are listed under
-Library and Settings. Links to a single file can be saved, and torrents in
+Library. Links to a single file can be saved, and torrents in
 [builds with P2P](#optional-p2p-builds). Other sources say why they can't be: segmented
 streams (HLS, DASH), and unencrypted `http://` links.
 Live TV playlists and channels may use `http://`. Transfers continue in the background, wait

@@ -70,8 +70,6 @@ import media.conduit.mobile.rememberAllowed
 @Composable
 internal fun DownloadsScreen(
     active: Boolean,
-    onBack: () -> Unit,
-    onBackCancelled: () -> Unit,
     onOpenTitle: (Download) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -86,9 +84,9 @@ internal fun DownloadsScreen(
     val (finished, pending) = allowed.items.partition { it.state == DownloadState.Done }
     val items = pending + finished.sortedWith(compareBy({ it.name.lowercase() }, { it.season ?: 0 }, { it.episode ?: 0 }))
 
-    PlatformBackHandler(enabled = active, onBack = onBack, onBackCancelled = onBackCancelled, interactiveBack = true)
+    PlatformBackHandler(enabled = active, onBack = profile.closeScreen, onBackCancelled = profile.openScreen, interactiveBack = true)
     Column(modifier.fillMaxSize()) {
-        ProfileHeader("Downloads", onBack)
+        ProfileHeader("Downloads", profile.closeScreen)
         if (own.isEmpty()) {
             NoDownloads(Modifier.padding(bottom = 64.dp))
         } else if (items.isEmpty()) {
