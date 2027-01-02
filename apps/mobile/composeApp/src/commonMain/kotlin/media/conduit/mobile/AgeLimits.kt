@@ -147,7 +147,7 @@ internal fun ageLimitOptions(kids: Boolean): List<Pair<Int?, String>> =
 @Composable
 internal fun AgeLimitField(limit: Int?, kids: Boolean, available: Boolean, onChange: (Int?) -> Unit) {
     Column {
-        Text("Age limit", fontWeight = FontWeight.Medium)
+        Text(Setting.AgeLimit.title, fontWeight = FontWeight.Medium)
         Text(if (available) AGE_LIMIT_DESCRIPTION else AGE_LIMIT_UNAVAILABLE, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (available) FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             ageLimitOptions(kids).forEach { (value, label) ->

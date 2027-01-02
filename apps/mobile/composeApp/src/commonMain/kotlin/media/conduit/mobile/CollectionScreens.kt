@@ -47,11 +47,11 @@ internal fun CollectionsSettingsScreen(
     } else {
         SettingsGroup("Your collections") {
             collections.forEach { collection ->
-                key(collection.id) { SettingsAction(collection.name, collectionSummary(collection)) { onEdit(collection) } }
+                key(collection.id) { UnlistedAction(collection.name, collectionSummary(collection)) { onEdit(collection) } }
             }
         }
     }
-    ConduitButton(DialogAction("New collection") { onEdit(newCollection()) }, Modifier.fillMaxWidth(), main = true, minHeight = PrimaryButtonHeight)
+    ConduitButton(DialogAction(Setting.NewCollection.title) { onEdit(newCollection()) }, Modifier.searchTarget(Setting.NewCollection).fillMaxWidth(), main = true, minHeight = PrimaryButtonHeight)
 }
 
 /** Edits one collection locally; Save sends it to the server. */
@@ -99,8 +99,8 @@ internal fun CollectionEditorScreen(
                     IconButton(onClick = { sources = sources.filterIndexed { other, _ -> other != index } }) { Icon(Icons.Rounded.Close, "Remove $title") }
                 }
             }
-            SettingsAction("Add a catalog", "Add single titles by holding their posters") { adding = true }
-            if (onFindTmdbLists != null) SettingsAction("Add from TMDB", "A franchise, person, or network") { addingList = TmdbLists.keys.first() }
+            UnlistedAction("Add a catalog", "Add single titles by holding their posters") { adding = true }
+            if (onFindTmdbLists != null) UnlistedAction("Add from TMDB", "A franchise, person, or network") { addingList = TmdbLists.keys.first() }
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         ConduitButton(

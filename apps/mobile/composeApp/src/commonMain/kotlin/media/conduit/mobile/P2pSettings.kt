@@ -103,21 +103,22 @@ internal fun rememberTorrentCache(): TorrentCache {
 
 /** The rows below "Allow P2P sources". */
 @Composable
-internal fun TorrentSettings(preferences: DevicePreferences, update: (DevicePreferences) -> Unit) {
+internal fun TorrentSettings(support: SettingsSupport, update: (DevicePreferences) -> Unit) {
     var sizePicker by remember { mutableStateOf(false) }
     var connectionsPicker by remember { mutableStateOf(false) }
-    if (preferences.p2pEnabled) {
-        SettingsValueAction("Torrent cache size", preferences.torrentCacheSize.label) { sizePicker = true }
-        SettingsValueAction("Torrent connections", preferences.torrentConnections.label) { connectionsPicker = true }
+    val preferences = support.preferences
+    if (support.has(Setting.TorrentCacheSize)) {
+        SettingsValueAction(Setting.TorrentCacheSize, preferences.torrentCacheSize.label) { sizePicker = true }
+        SettingsValueAction(Setting.TorrentConnections, preferences.torrentConnections.label) { connectionsPicker = true }
     }
     val cache = rememberTorrentCache()
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(vertical = 11.dp),
+        Modifier.searchTarget(Setting.TorrentCache).fillMaxWidth().heightIn(min = 60.dp).padding(vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("Torrent cache", style = SettingsTitleStyle)
+            Text(Setting.TorrentCache.title, style = SettingsTitleStyle)
             Text(cache.description, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp))
         }
         ConduitButton(DialogAction("Clear", enabled = cache.clearable, busy = cache.clearing) { cache.clear() }, small = true)

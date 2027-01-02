@@ -85,7 +85,7 @@ internal fun AddonSourceRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text("Add-ons", fontWeight = FontWeight.Medium)
+            Text(Setting.ProfileAddons.title, fontWeight = FontWeight.Medium)
             Text(describeAddonSource(target, choice, profiles), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (changeable) Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)

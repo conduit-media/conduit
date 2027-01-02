@@ -122,12 +122,12 @@ internal fun ProfileTransferScreen(
             when (task) {
                 TransferTask.Choose -> {
                     TransferValueRow("Profile", profile.name)
-                    TransferTaskRow("Export profile", "Save a JSON backup", enabled = !busy) {
+                    TransferTaskRow(Setting.ExportProfile.title, "Save a JSON backup", enabled = !busy, Modifier.searchTarget(Setting.ExportProfile)) {
                         backFocus.requestFocus()
                         task = TransferTask.Export
                         message = null
                     }
-                    TransferTaskRow("Import profile", "Choose a file and review changes", enabled = !busy) {
+                    TransferTaskRow(Setting.ImportProfile.title, "Choose a file and review changes", enabled = !busy, Modifier.searchTarget(Setting.ImportProfile)) {
                         backFocus.requestFocus()
                         task = TransferTask.Import
                         message = null
@@ -144,7 +144,7 @@ internal fun ProfileTransferScreen(
                     ) {
                         Checkbox(checked = includeSecrets, onCheckedChange = null, enabled = !busy)
                         Column(Modifier.weight(1f).padding(start = 8.dp, end = 4.dp)) {
-                            Text("Include add-on URLs", color = Color.White, fontSize = 15.sp)
+                            Text(Setting.IncludeAddonUrls.title, color = Color.White, fontSize = 15.sp)
                             TransferDetail("URLs may contain credentials.")
                         }
                     }
@@ -259,9 +259,9 @@ private fun TransferValueRow(label: String, value: String) {
 }
 
 @Composable
-private fun TransferTaskRow(title: String, detail: String, enabled: Boolean, onClick: () -> Unit) {
+private fun TransferTaskRow(title: String, detail: String, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     TransferDivider()
-    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(vertical = 14.dp),
+    Row(modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)

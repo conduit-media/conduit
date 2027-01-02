@@ -6,10 +6,12 @@ import android.graphics.Color
 import android.graphics.Paint
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -23,6 +25,7 @@ import media.conduit.mobile.foundation.AndroidSecureStore
 import media.conduit.mobile.foundation.ServerEndpoint
 import org.junit.Rule
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -184,6 +187,30 @@ class OfflineExperienceTest {
         }
     }
 
+    @Test
+    fun aSettingsResultShowsItsRowAndBackKeepsTheSearch() {
+        seedAccount()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.waitUntil(30_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("Offline · showing saved activity")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Settings").performClick()
+            val field = compose.onNode(androidx.compose.ui.test.hasSetTextAction())
+            listOf("autoplay" to "Automatically continue playback", "tv live" to "Show Live TV").forEach { (query, title) ->
+                field.performTextReplacement(query)
+                compose.onNodeWithText(title).performClick()
+                // Not in the results, so the page is open.
+                compose.waitUntil(15_000) { compose.onAllNodes(androidx.compose.ui.test.hasSetTextAction()).fetchSemanticsNodes().isEmpty() }
+                val navigation = compose.onNodeWithText("Library").fetchSemanticsNode().boundsInRoot
+                val row = compose.onNodeWithText(title).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                assertTrue("The navigation bar covers $title", row.bottom < navigation.top)
+                // Not Espresso's, which a keyboard that is still closing can take.
+                scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                compose.waitUntil(15_000) { compose.onAllNodes(androidx.compose.ui.test.hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+                field.assertTextEquals(query)
+                compose.onNodeWithText(title).assertIsDisplayed()
+            }
+        }
+    }
+
     private fun seedAccount(
         endpoint: ServerEndpoint = ServerEndpoint("http://127.0.0.1:18745", "Local hardening fixture"),
         addons: List<InstalledAddonSummary> = emptyList(),
@@ -199,7 +226,7 @@ class OfflineExperienceTest {
         val secure = AndroidSecureStore(context.getSharedPreferences("conduit_secure_values", 0))
         val session = StoredSession(endpoint.baseUrl, "local-fixture-only", "2099-01-01T00:00:00Z")
         val bootstrap = BootstrapResponse(listOf(HouseholdSummary("issue45-household", "Home", "owner",
-            listOf(ProfileSummary("issue45-profile", "David", false, lock = profileLock)))), AccountUser("fixture@example.test"))
+            listOf(ProfileSummary("issue45-profile", "David", false, lock = profileLock, liveTv = false)))), AccountUser("fixture@example.test"))
         SessionVault(secure).apply { save(session); saveBootstrap(session, bootstrap) }
         val titles = listOf("Arrival", "Severance", "Dune", "Interstellar", "The Bear", "Past Lives")
         val library = titles.mapIndexed { index, title ->
