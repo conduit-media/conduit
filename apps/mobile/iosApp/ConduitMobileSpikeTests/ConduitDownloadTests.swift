@@ -87,7 +87,7 @@ final class ConduitDownloadTests: XCTestCase {
                 addonId: "test", sourceKey: "test", kind: "direct", infoHash: nil, fileIdx: nil,
                 name: nil, title: nil, filename: nil, bingeGroup: nil
             ),
-            url: "\(base)/\(path)", headers: [FileServer.header: "test"],
+            url: "\(base)/\(path)", headers: [FileServer.header: "test"], torrent: nil,
             videoTitle: nil, season: nil, episode: nil, aliases: [], poster: nil, artwork: nil, logo: nil,
             subtitles: [SubtitleItem(id: "en", url: "\(base)/subtitle.srt", lang: "eng", addonName: nil)],
             savedSubtitles: [], posterSaved: false, rating: nil, state: .queued, totalBytes: nil, etag: nil, canResume: true,
