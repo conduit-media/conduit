@@ -1,12 +1,31 @@
 //! Desktop torrent helper. The Electron shell writes one `StartRequest` JSON
 //! line to stdin and reads `Status` JSON lines from stdout. Closing stdin stops
 //! the session and removes its private cache before the process exits.
-use conduit_p2p::{Engine, Phase, StartRequest, Status};
+//!
+//! `conduit-p2p --cache-used DIRECTORY` instead prints the bytes that downloads
+//! take up, and `--clear-cache` deletes them first.
+use conduit_p2p::{cache_used, clear_cache, Engine, Phase, StartRequest, Status};
 use std::io::{BufRead, Write};
+use std::path::PathBuf;
+use std::process::ExitCode;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
-fn main() {
+fn main() -> ExitCode {
+    let mut arguments = std::env::args_os().skip(1);
+    let (Some(command), Some(directory)) = (arguments.next(), arguments.next()) else {
+        play();
+        return ExitCode::SUCCESS;
+    };
+    let directory = PathBuf::from(directory);
+    if command == "--clear-cache" && clear_cache(&directory).is_err() {
+        return ExitCode::FAILURE;
+    }
+    println!("{}", cache_used(&directory));
+    ExitCode::SUCCESS
+}
+
+fn play() {
     let mut line = String::new();
     if std::io::stdin().lock().read_line(&mut line).is_err() {
         return;

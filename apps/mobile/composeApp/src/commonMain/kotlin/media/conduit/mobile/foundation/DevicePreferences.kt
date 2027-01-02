@@ -42,6 +42,31 @@ enum class ResumeBehavior(val label: String) {
     Restart("Start over"),
 }
 
+/** How much of a torrent stays on the device while it plays. */
+enum class TorrentCacheSize(val label: String, val megabytes: Long) {
+    Mb512("512 MB", 512),
+    Gb1("1 GB", 1024),
+    Gb2("2 GB", 2048),
+    Gb5("5 GB", 5120),
+    Gb10("10 GB", 10240);
+
+    val bytes: Long get() = megabytes * 1024 * 1024
+
+    companion object {
+        val Default = Gb2
+        const val Description = "A video that fits is downloaded whole. Mobile data uses at most 512 MB. Applies to the next torrent."
+    }
+}
+
+enum class TorrentConnections(val label: String, val description: String) {
+    Soft("Soft", "Fewer peers and up to 4 MB/s. Easier on your router and battery."),
+    Balanced("Balanced", "Up to 8 MB/s. Works well for most torrents."),
+    Fast("Fast", "More peers and up to 16 MB/s. Helps with slow torrents and very high quality video.");
+
+    /** The engine's name for it. */
+    val id: String get() = name.lowercase()
+}
+
 data class DevicePreferences(
     val amoledBlack: Boolean = false,
     val accentColor: AccentColor = AccentColor.Amber,
@@ -78,6 +103,8 @@ data class DevicePreferences(
     val skipButtonPosition: SkipButtonPosition = SkipButtonPosition.Left,
     /** Only takes effect in builds that include the P2P engine; store builds exclude it. */
     val p2pEnabled: Boolean = true,
+    val torrentCacheSize: TorrentCacheSize = TorrentCacheSize.Default,
+    val torrentConnections: TorrentConnections = TorrentConnections.Balanced,
     val resumeBehavior: ResumeBehavior = ResumeBehavior.Ask,
     val readAheadSeconds: Int? = null,
     val hardwareDecoding: Boolean = true,
@@ -145,6 +172,12 @@ class DevicePreferencesRepository(private val store: SettingsStore, private val 
             ?: SkipButtonPosition.Left,
         // The old "p2p" key was saved as false while its switch was stuck disabled, so it never held a choice.
         p2pEnabled = bool("p2p-allowed", true),
+        torrentCacheSize = store.get(prefix + "torrent-cache-size")
+            ?.let { runCatching { TorrentCacheSize.valueOf(it) }.getOrNull() }
+            ?: TorrentCacheSize.Default,
+        torrentConnections = store.get(prefix + "torrent-connections")
+            ?.let { runCatching { TorrentConnections.valueOf(it) }.getOrNull() }
+            ?: TorrentConnections.Balanced,
         androidPlaybackEngine = store.get(prefix + "android-playback-engine")
             ?.let { runCatching { AndroidPlaybackEngine.valueOf(it) }.getOrNull() }
             ?: AndroidPlaybackEngine.Automatic,
@@ -193,6 +226,8 @@ class DevicePreferencesRepository(private val store: SettingsStore, private val 
         store.put(prefix + "skip-segments", value.skipSegments.toString())
         store.put(prefix + "skip-button-position", value.skipButtonPosition.name)
         store.put(prefix + "p2p-allowed", value.p2pEnabled.toString())
+        store.put(prefix + "torrent-cache-size", value.torrentCacheSize.name)
+        store.put(prefix + "torrent-connections", value.torrentConnections.name)
         store.put(prefix + "android-playback-engine", value.androidPlaybackEngine.name)
         store.put(prefix + "external-player", value.externalPlayer.toString())
         store.put(prefix + "resume-behavior", value.resumeBehavior.name)

@@ -39,6 +39,15 @@ enum Action {
         cache_directory: String,
         #[serde(default)]
         metered: bool,
+        /// The user's choices. Left out, the engine's defaults apply.
+        cache_bytes: Option<u64>,
+        connections: Option<serde_json::Value>,
+    },
+    P2pCache {
+        protocol_version: u32,
+        cache_directory: String,
+        /// Deletes what no torrent is using first.
+        clear: bool,
     },
     P2pStatus {
         protocol_version: u32,
@@ -78,6 +87,9 @@ impl Action {
             | Self::StartP2p {
                 protocol_version, ..
             }
+            | Self::P2pCache {
+                protocol_version, ..
+            }
             | Self::P2pStatus {
                 protocol_version, ..
             }
@@ -115,6 +127,11 @@ enum State {
         request_id: String,
         generation: u64,
         status: serde_json::Value,
+    },
+    #[cfg(feature = "p2p")]
+    P2pCache {
+        protocol_version: u32,
+        used_bytes: u64,
     },
     Resolved {
         protocol_version: u32,
@@ -181,13 +198,25 @@ impl ConduitEngine {
                 source,
                 cache_directory,
                 metered,
+                cache_bytes,
+                connections,
                 ..
             } => {
                 if let Err(message) = validate_request_id(&request_id) {
                     return error(None, "invalid_request_id", message, true);
                 }
-                self.start_p2p(request_id, source, cache_directory, metered)
+                let options = P2pOptions {
+                    metered,
+                    cache_bytes,
+                    connections,
+                };
+                self.start_p2p(request_id, source, cache_directory, options)
             }
+            Action::P2pCache {
+                cache_directory,
+                clear,
+                ..
+            } => p2p_cache(&cache_directory, clear),
             Action::P2pStatus { request_id, .. } => self.p2p_state(request_id),
             Action::PauseP2p {
                 request_id, paused, ..
@@ -331,6 +360,59 @@ impl ConduitEngine {
     }
 }
 
+/// What the user chose, and the network they are on.
+#[cfg_attr(not(feature = "p2p"), allow(dead_code))]
+struct P2pOptions {
+    metered: bool,
+    cache_bytes: Option<u64>,
+    connections: Option<serde_json::Value>,
+}
+
+#[cfg(feature = "p2p")]
+impl P2pOptions {
+    fn cache_bytes(&self) -> u64 {
+        let chosen = self.cache_bytes.unwrap_or(conduit_p2p::CACHE_BYTES);
+        if self.metered {
+            chosen.min(conduit_p2p::METERED_CACHE_BYTES)
+        } else {
+            chosen
+        }
+    }
+    fn connections(&self) -> conduit_p2p::Connections {
+        let chosen = self.connections.clone();
+        chosen
+            .and_then(|chosen| serde_json::from_value(chosen).ok())
+            .unwrap_or_default()
+    }
+}
+
+#[cfg(feature = "p2p")]
+fn p2p_cache(directory: &str, clear: bool) -> State {
+    let directory = std::path::Path::new(directory);
+    if clear && conduit_p2p::clear_cache(directory).is_err() {
+        return error(
+            None,
+            "p2p_cache_in_use",
+            "Unable to clear the torrent cache",
+            true,
+        );
+    }
+    State::P2pCache {
+        protocol_version: PROTOCOL_VERSION,
+        used_bytes: conduit_p2p::cache_used(directory),
+    }
+}
+
+#[cfg(not(feature = "p2p"))]
+fn p2p_cache(_directory: &str, _clear: bool) -> State {
+    error(
+        None,
+        "p2p_unavailable",
+        "P2P is unavailable in this build",
+        true,
+    )
+}
+
 impl ConduitEngine {
     fn stop_p2p(&mut self) {
         #[cfg(feature = "p2p")]
@@ -344,7 +426,7 @@ impl ConduitEngine {
         request_id: String,
         source: serde_json::Value,
         cache_directory: String,
-        metered: bool,
+        options: P2pOptions,
     ) -> State {
         #[cfg(feature = "p2p")]
         {
@@ -371,11 +453,8 @@ impl ConduitEngine {
                 source,
                 cache_directory: cache_directory.into(),
                 public_peers: true,
-                cache_bytes: if metered {
-                    conduit_p2p::METERED_CACHE_BYTES
-                } else {
-                    conduit_p2p::CACHE_BYTES
-                },
+                cache_bytes: options.cache_bytes(),
+                connections: options.connections(),
             }) {
                 Ok(engine) => {
                     self.generation += 1;
@@ -393,7 +472,7 @@ impl ConduitEngine {
         }
         #[cfg(not(feature = "p2p"))]
         {
-            let _ = (source, cache_directory, metered);
+            let _ = (source, cache_directory, options);
             error(
                 Some(request_id),
                 "p2p_unavailable",
@@ -808,5 +887,35 @@ mod p2p_contract_tests {
             serde_json::to_value(state).unwrap()["code"],
             "p2p_unavailable"
         );
+    }
+
+    #[cfg(feature = "p2p")]
+    #[test]
+    fn metered_networks_limit_the_chosen_torrent_cache() {
+        const MIB: u64 = 1024 * 1024;
+        let options = |metered, cache_mib: Option<u64>| P2pOptions {
+            metered,
+            cache_bytes: cache_mib.map(|mib| mib * MIB),
+            connections: None,
+        };
+        assert_eq!(options(false, None).cache_bytes(), 2048 * MIB);
+        assert_eq!(options(true, None).cache_bytes(), 512 * MIB);
+        assert_eq!(options(false, Some(10240)).cache_bytes(), 10240 * MIB);
+        assert_eq!(options(true, Some(10240)).cache_bytes(), 512 * MIB);
+        assert_eq!(options(true, Some(256)).cache_bytes(), 256 * MIB);
+    }
+
+    #[cfg(feature = "p2p")]
+    #[test]
+    fn torrent_connections_are_balanced_unless_chosen() {
+        let options = |connections: Option<&str>| P2pOptions {
+            metered: false,
+            cache_bytes: None,
+            connections: connections.map(Into::into),
+        };
+        use conduit_p2p::Connections::{Balanced, Fast};
+        assert_eq!(options(None).connections(), Balanced);
+        assert_eq!(options(Some("fast")).connections(), Fast);
+        assert_eq!(options(Some("unknown")).connections(), Balanced);
     }
 }

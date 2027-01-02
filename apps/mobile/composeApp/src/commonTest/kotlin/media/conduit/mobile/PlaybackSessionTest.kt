@@ -1296,4 +1296,12 @@ class PlaybackSessionTest {
         assertEquals(request, controller.state.request)
         assertEquals(PlaybackCommand.RetryVideoOutput, controller.state.command?.command)
     }
+
+    @Test
+    fun theTorrentCacheSaysWhatItHoldsAndWhyItCannotBeCleared() {
+        assertEquals("Empty", torrentCacheDescription(0, running = false, failed = false))
+        assertEquals("1.5 GB used", torrentCacheDescription(1_500_000_000, running = false, failed = false))
+        assertEquals("1.5 GB used by the open video. Deleted when you close it.", torrentCacheDescription(1_500_000_000, running = true, failed = false))
+        assertEquals("Could not clear 1.5 GB. Try again.", torrentCacheDescription(1_500_000_000, running = false, failed = true))
+    }
 }

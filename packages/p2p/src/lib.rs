@@ -1,9 +1,11 @@
 mod cache;
+mod disk;
 mod http;
 mod source;
 mod storage;
 
 use anyhow::{Context, Result};
+pub use disk::{cache_used, clear_cache};
 use librqbit::storage::StorageFactoryExt;
 use librqbit::{AddTorrent, AddTorrentOptions, AddTorrentResponse, Session, SessionOptions};
 use serde::{Deserialize, Serialize};
@@ -37,8 +39,7 @@ const MIN_FREE: u64 = 256 * MIB;
 const MAX_READERS: usize = 4;
 const MAX_FILES: usize = 2048;
 /// Many known peers are gone, and each one holds a place until its attempt ends.
-/// With few places and long attempts, those that work are reached late.
-const MAX_PEERS: usize = 80;
+/// With long attempts, those that work are reached late.
 const PEER_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Asked besides DHT and a torrent's own trackers, which are often dead.
@@ -59,9 +60,44 @@ pub struct StartRequest {
     /// Look for peers through DHT and public trackers. Off only in tests.
     #[serde(default = "enabled")]
     pub public_peers: bool,
-    /// Smaller on mobile data and in tests.
+    /// The user's choice. Smaller on mobile data and in tests.
     #[serde(default = "cache_bytes")]
     pub cache_bytes: u64,
+    #[serde(default)]
+    pub connections: Connections,
+}
+
+/// How hard to try to get a torrent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Connections {
+    /// Easier on the router and the battery.
+    Soft,
+    #[default]
+    Balanced,
+    /// For torrents with few or slow peers, and for very high bitrates.
+    Fast,
+}
+
+impl Connections {
+    /// Peers that are connected or being tried. iOS allows an app 256 open files,
+    /// and most peers take one.
+    fn peers(self) -> usize {
+        match self {
+            Self::Soft => 40,
+            Self::Balanced => 80,
+            Self::Fast => 160,
+        }
+    }
+
+    fn download_bytes_per_second(self) -> u32 {
+        let mib = match self {
+            Self::Soft => 4,
+            Self::Balanced => 8,
+            Self::Fast => 16,
+        };
+        mib * 1024 * 1024
+    }
 }
 
 fn enabled() -> bool {
@@ -111,26 +147,9 @@ impl Engine {
     pub fn start(request: StartRequest) -> Result<Self> {
         let magnet = request.source.magnet_url()?;
         std::fs::create_dir_all(&request.cache_directory).context("private cache unavailable")?;
-        // A persistent lock prevents one handle from sweeping another handle's
-        // active cache. Only our generated session directories are reclaimed.
-        let ownership = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(request.cache_directory.join(".owner"))?;
-        fs2::FileExt::try_lock_exclusive(&ownership).context("another P2P session is active")?;
-        for entry in std::fs::read_dir(&request.cache_directory)? {
-            let entry = entry?;
-            if entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with("conduit-p2p-")
-                && entry.file_type()?.is_dir()
-            {
-                std::fs::remove_dir_all(entry.path())?;
-            }
-        }
+        // Only our generated session directories are reclaimed.
+        let ownership = disk::own(&request.cache_directory)?;
+        disk::sweep(&request.cache_directory)?;
         let directory = tempfile::Builder::new()
             .prefix("conduit-p2p-")
             .tempdir_in(&request.cache_directory)?;
@@ -232,14 +251,14 @@ async fn run(
             }),
             disable_local_service_discovery: true,
             disable_upload: true,
-            peer_limit: Some(MAX_PEERS),
+            peer_limit: Some(request.connections.peers()),
             concurrent_init_limit: Some(1),
             // Every open stream holds one of these permits: one per connection and
             // the one below that follows them. Writing needs the others.
             runtime_worker_threads: Some(MAX_READERS + 3),
             cancellation_token: Some(cancel.child_token()),
             ratelimits: librqbit::limits::LimitsConfig {
-                download_bps: NonZeroU32::new(8 * 1024 * 1024),
+                download_bps: NonZeroU32::new(request.connections.download_bytes_per_second()),
                 upload_bps: NonZeroU32::new(1),
             },
             ..Default::default()

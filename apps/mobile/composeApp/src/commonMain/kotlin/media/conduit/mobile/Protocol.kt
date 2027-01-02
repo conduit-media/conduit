@@ -32,7 +32,13 @@ sealed interface EngineAction {
         val source: P2pSource,
         val cacheDirectory: String,
         val metered: Boolean = false,
+        val cacheBytes: Long? = null,
+        val connections: String? = null,
     ) : EngineAction
+
+    @Serializable
+    @SerialName("p2pCache")
+    data class P2pCache(override val protocolVersion: Int = ProtocolVersion, val cacheDirectory: String, val clear: Boolean) : EngineAction
 
     @Serializable
     @SerialName("p2pStatus")
@@ -86,6 +92,10 @@ sealed interface EngineState {
         val generation: Long,
         val status: P2pStatus,
     ) : EngineState
+
+    @Serializable
+    @SerialName("p2pCache")
+    data class P2pCache(override val protocolVersion: Int, val usedBytes: Long) : EngineState
 
     @Serializable
     @SerialName("resolved")

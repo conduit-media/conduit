@@ -100,13 +100,17 @@ import media.conduit.mobile.account.PIN_LENGTH
 import media.conduit.mobile.account.needsParentalPin
 import media.conduit.mobile.foundation.DevicePreferences
 import media.conduit.mobile.foundation.ResumeBehavior
+import media.conduit.mobile.foundation.TorrentCacheSize
+import media.conduit.mobile.foundation.TorrentConnections
 import media.conduit.mobile.foundation.AccentColor
 import media.conduit.mobile.foundation.AppAction
 import media.conduit.mobile.languagePreferenceLabel
 import media.conduit.mobile.languagePreferenceOptions
 import media.conduit.mobile.licenseNotices
 import media.conduit.mobile.normalizeManifestUrl
+import media.conduit.mobile.p2pAvailable
 import media.conduit.mobile.profileColor
+import media.conduit.mobile.rememberTorrentCache
 import media.conduit.mobile.slideInOrder
 
 /** How often the add-ons page looks for changes made on a phone. */
@@ -771,6 +775,7 @@ internal fun LazyListScope.playbackSettings(preferences: DevicePreferences, upda
             }
         }
     }
+    if (p2pAvailable) torrentSettings(preferences, update)
     sectionLabel("Audio and subtitles")
     item {
         TvSettingChoice("Preferred audio language", languagePreferenceLabel(preferences.preferredAudioLanguage), languagePreferenceOptions, preferences.preferredAudioLanguage) {
@@ -795,6 +800,29 @@ internal fun LazyListScope.playbackSettings(preferences: DevicePreferences, upda
             modifier = Modifier.width(360.dp).padding(horizontal = 14.dp, vertical = 8.dp),
             contentColor = Color.White,
         )
+    }
+}
+
+private fun LazyListScope.torrentSettings(preferences: DevicePreferences, update: (DevicePreferences) -> Unit) {
+    sectionLabel("Torrents")
+    item {
+        TvSettingChoice("Torrent cache size", preferences.torrentCacheSize.label, TorrentCacheSize.entries.map { it.name to it.label }, preferences.torrentCacheSize.name, TorrentCacheSize.Description) {
+            update(preferences.copy(torrentCacheSize = TorrentCacheSize.valueOf(it)))
+        }
+    }
+    item {
+        TvSettingChoice(
+            "Torrent connections",
+            preferences.torrentConnections.label,
+            TorrentConnections.entries.map { it.name to "${it.label} · ${it.description}" },
+            preferences.torrentConnections.name,
+            "Applies to the next torrent.",
+        ) { update(preferences.copy(torrentConnections = TorrentConnections.valueOf(it))) }
+    }
+    item {
+        val cache = rememberTorrentCache()
+        // Stays focusable when there is nothing to clear, so that focus is not lost.
+        TvSettingRow("Clear torrent cache", cache.description, onClick = cache::clear)
     }
 }
 

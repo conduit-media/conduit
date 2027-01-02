@@ -153,6 +153,8 @@ fun App() {
     SideEffect {
         DiagnosticLogStore.setDebugLoggingEnabled(preferences.debugLogging)
         p2pPermitted = preferences.p2pEnabled
+        p2pCacheSize = preferences.torrentCacheSize
+        p2pConnections = preferences.torrentConnections
     }
     val accessibility = rememberSystemAccessibility()
     CompositionLocalProvider(

@@ -1,5 +1,5 @@
 mod support;
-use conduit_p2p::{Engine, Phase, Source, StartRequest};
+use conduit_p2p::{cache_used, clear_cache, Engine, Phase, Source, StartRequest};
 use std::{num::NonZeroU32, path::Path, time::Duration};
 
 async fn stream_url(engine: &Engine) -> String {
@@ -55,6 +55,7 @@ async fn a_video_larger_than_the_cache_plays_within_it() {
         cache_directory: cache.path().into(),
         public_peers: false,
         cache_bytes: 16 * MIB as u64,
+        connections: Default::default(),
     })
     .unwrap();
     let url = stream_url(&engine).await;
@@ -145,6 +146,7 @@ async fn local_swarm_streams_ranges_before_completion_and_closes_without_leaks()
         cache_directory: cache.path().into(),
         public_peers: false,
         cache_bytes: 2 << 30,
+        connections: Default::default(),
     })
     .unwrap();
     let url = stream_url(&engine).await;
@@ -194,6 +196,11 @@ async fn local_swarm_streams_ranges_before_completion_and_closes_without_leaks()
             .status(),
         416
     );
+    // Clearing the cache leaves a torrent that is playing alone.
+    let used = cache_used(cache.path());
+    assert!(used > 0);
+    assert!(clear_cache(cache.path()).is_err());
+    assert!(cache_used(cache.path()) >= used);
     engine.set_paused(true);
     tokio::time::sleep(Duration::from_millis(750)).await;
     assert!(matches!(engine.status().phase, Phase::Paused));
@@ -237,6 +244,7 @@ fn unresolved_metadata_can_be_cancelled_promptly() {
         cache_directory: cache.path().into(),
         public_peers: false,
         cache_bytes: 2 << 30,
+        connections: Default::default(),
     })
     .unwrap();
     let start = std::time::Instant::now();
@@ -273,6 +281,7 @@ fn cache_ownership_preserves_active_sessions_and_sweeps_orphans() {
         cache_directory: cache.path().into(),
         public_peers: false,
         cache_bytes: 2 << 30,
+        connections: Default::default(),
     };
     let mut engine = Engine::start(request.clone()).unwrap();
     assert!(!orphan.exists());
@@ -282,4 +291,11 @@ fn cache_ownership_preserves_active_sessions_and_sweeps_orphans() {
     let mut next = Engine::start(request).unwrap();
     next.close();
     assert!(unrelated.exists());
+    std::fs::create_dir(&orphan).unwrap();
+    std::fs::write(orphan.join("partial"), vec![1; 128 * 1024]).unwrap();
+    assert!(cache_used(cache.path()) >= 128 * 1024);
+    clear_cache(cache.path()).unwrap();
+    assert_eq!(cache_used(cache.path()), 0);
+    assert!(unrelated.exists());
+    clear_cache(&cache.path().join("never-used")).unwrap();
 }

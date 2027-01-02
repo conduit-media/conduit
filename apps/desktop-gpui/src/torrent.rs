@@ -2,7 +2,7 @@
 //! torrent into a video on a local address. Follows `torrent.ts` of the
 //! Electron app.
 
-use crate::store;
+use crate::{preferences, store};
 use anyhow::{Context as _, Result, anyhow, bail};
 use conduit_core::{
     Stream,
@@ -16,7 +16,7 @@ use std::{
     path::PathBuf,
     process::{Command, Stdio},
     sync::{
-        LazyLock, Mutex, PoisonError,
+        LazyLock, Mutex, PoisonError, TryLockError,
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     thread,
@@ -38,6 +38,9 @@ static HELPER: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
     };
     helper.is_file().then_some(helper)
 });
+
+/// Held while a helper runs. They share one cache, so there is only one at a time.
+static RUNNING: Mutex<()> = Mutex::new(());
 
 /// Whether the helper is there.
 pub fn available() -> bool {
@@ -167,9 +170,57 @@ impl Drop for Torrent {
 fn request(magnet: &str) -> Result<(Command, String)> {
     let helper = HELPER.as_ref();
     let helper = helper.context("Torrent playback is unavailable in this build.")?;
-    let cache = store::cache().context("no cache directory")?.join("p2p");
-    let request = json!({ "source": source(magnet)?, "cacheDirectory": cache });
+    let preferences = preferences::get();
+    let request = json!({
+        "source": source(magnet)?,
+        "cacheDirectory": directory()?,
+        "cacheBytes": u64::from(preferences.torrent_cache_mib) << 20,
+        "connections": preferences.torrent_connections,
+    });
     Ok((Command::new(helper), request.to_string()))
+}
+
+fn directory() -> Result<PathBuf> {
+    Ok(store::cache().context("no cache directory")?.join("p2p"))
+}
+
+/// What torrents take up on this device.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cache {
+    pub bytes: u64,
+    /// A torrent is open, or still closing.
+    pub in_use: bool,
+}
+
+/// Measures the cache, and with `clear` deletes it first, unless a torrent is
+/// open. Takes a moment.
+pub fn cache(clear: bool) -> Result<Cache> {
+    // A torrent that starts meanwhile waits for this.
+    let running = RUNNING.try_lock();
+    let in_use = matches!(running, Err(TryLockError::WouldBlock));
+    let clear = clear && !in_use;
+    let helper = HELPER.as_ref().context("no helper")?;
+    let mut helper = Command::new(helper);
+    hide_console(&mut helper);
+    let output = helper
+        .arg(if clear {
+            "--clear-cache"
+        } else {
+            "--cache-used"
+        })
+        .arg(directory()?)
+        .stdin(Stdio::null())
+        .output()?;
+    anyhow::ensure!(output.status.success(), "could not clear the cache");
+    let bytes = String::from_utf8(output.stdout)?.trim().parse()?;
+    Ok(Cache { bytes, in_use })
+}
+
+/// Without this a console window opens on Windows.
+#[cfg_attr(not(windows), allow(unused_variables))]
+fn hide_console(helper: &mut Command) {
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(helper, 0x0800_0000);
 }
 
 /// Runs the helper until it is told to stop or fails.
@@ -180,15 +231,12 @@ fn stream(
     events: &Receiver<Event>,
     ready: &mut Option<oneshot::Sender<Result<String>>>,
 ) -> Result<()> {
-    // Helpers share one cache, so the previous one has to be gone first.
-    static RUNNING: Mutex<()> = Mutex::new(());
+    // The previous helper has to be gone first.
     let _running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
     if events.try_recv().is_ok() {
         return Ok(());
     }
-    // Without this a console window opens.
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut helper, 0x0800_0000);
+    hide_console(&mut helper);
     let mut child = helper
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

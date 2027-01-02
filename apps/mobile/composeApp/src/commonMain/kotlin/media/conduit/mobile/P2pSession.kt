@@ -118,13 +118,16 @@ internal class P2pSessionController {
                     client = engine
                     val id = "p2p-${++sequence}"
                     requestId = id
+                    p2pRunning = true
                     allocatedId = id
-                    val response = engine.dispatch(EngineAction.StartP2p(
+                    val response = p2pCacheLock.withLock { engine.dispatch(EngineAction.StartP2p(
                         requestId = id,
                         cacheDirectory = environment.cacheDirectory,
                         source = P2pSource(stream.infoHash, stream.url?.takeIf { it.startsWith("magnet:", ignoreCase = true) }, index, stream.sources),
                         metered = environment.metered(),
-                    ))
+                        cacheBytes = p2pCacheSize.bytes,
+                        connections = p2pConnections.id,
+                    )) }
                     checkSession(response)
                     id
                 }
@@ -173,6 +176,7 @@ internal class P2pSessionController {
         client?.close()
         client = null
         requestId = null
+        p2pRunning = false
         status = null
     }
 
