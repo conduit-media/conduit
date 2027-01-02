@@ -5,6 +5,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import media.conduit.mobile.account.LibraryItemSummary
 import media.conduit.mobile.account.MetaItem
+import media.conduit.mobile.account.ProfileSnapshot
+import media.conduit.mobile.account.ProgressSummary
 import media.conduit.mobile.account.VideoItem
 
 class CalendarReleaseTest {
@@ -52,5 +54,58 @@ class CalendarReleaseTest {
         assertEquals("S1E2 · Second", releases.first().subtitle)
         assertEquals("background.jpg", releases.first().image)
         assertEquals("episode-2", releases.first().videoId)
+    }
+
+    private fun releases(vararg episodes: Triple<Int, Int, String>) = buildMobileCalendarReleases(
+        listOf(
+            LibraryItemSummary("show", "series", "Show", updatedAt = "") to MetaItem(
+                "show", "series", "Show",
+                videos = episodes.map { (season, episode, date) -> VideoItem("show:$season:$episode", season = season, episode = episode, released = date) },
+            ),
+        ),
+    )
+
+    @Test
+    fun showsASeasonThatComesOutAtOnceAsOneEntry() {
+        val season = (1..12).map { Triple(2, it, "2026-08-12") }.toTypedArray()
+        val groups = groupCalendarReleases(releases(*season, Triple(3, 1, "2026-08-19")))
+
+        assertEquals(listOf("S2E1–E12", "S3E1"), groups.map { it.subtitle })
+        assertEquals("show:2:1", groups.first().first.videoId)
+    }
+
+    @Test
+    fun countsEpisodesThatAreNotInARow() {
+        val groups = groupCalendarReleases(releases(Triple(1, 10, "2026-08-12"), Triple(2, 1, "2026-08-12")))
+
+        assertEquals(listOf("2 episodes"), groups.map { it.subtitle })
+    }
+
+    @Test
+    fun namesDays() {
+        val today = CalendarDate(2026, 12, 31)
+        assertEquals("Today", calendarDayLabel(today, today))
+        assertEquals("Tomorrow", calendarDayLabel(CalendarDate(2027, 1, 1), today))
+        assertEquals("Saturday, January 2, 2027", calendarDayLabel(CalendarDate(2027, 1, 2), today))
+        assertEquals("Yesterday", calendarDayLabel(CalendarDate(2026, 12, 30), today))
+        assertEquals("Tuesday, December 29", calendarDayLabel(CalendarDate(2026, 12, 29), today))
+        assertEquals("Saturday, December 26", calendarDayLabel(CalendarDate(2026, 12, 26), CalendarDate(2027, 1, 1)))
+    }
+
+    @Test
+    fun addsWatchedSeriesThatAreNotSaved() {
+        fun watched(type: String, id: String) = ProgressSummary(
+            videoId = "$id:1:1", mediaType = type, mediaId = id, name = id, poster = "$id.jpg",
+            positionMs = 1, durationMs = 2, watched = true, continueWatching = true, updatedAt = "2026-08-01T00:00:00Z",
+        )
+        val saved = LibraryItemSummary("saved", "series", "Saved", updatedAt = "2026-01-01")
+        val library = calendarLibrary(
+            ProfileSnapshot(
+                "profile", emptyList(), listOf(saved), emptyList(),
+                continueWatching = listOf(watched("series", "saved"), watched("series", "other"), watched("movie", "film")),
+            ),
+        )
+
+        assertEquals(listOf(saved, LibraryItemSummary("other", "series", "other", "other.jpg", updatedAt = "")), library)
     }
 }

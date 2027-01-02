@@ -187,7 +187,7 @@ pub fn open_menu(
     menu::open(at, Anchor::BottomRight, items, window, cx);
 }
 
-fn catalog_item(progress: &WatchProgress) -> CatalogItem {
+pub fn catalog_item(progress: &WatchProgress) -> CatalogItem {
     CatalogItem {
         id: progress.core.media_id.clone(),
         media_type: progress.core.media_type.clone(),

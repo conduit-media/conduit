@@ -4164,7 +4164,11 @@ internal fun ProfileSettingsScreen(
     } else null
     when (val current = route) {
         ProfileRoute.Overview -> return ProfileOverviewScreen(activeProfile, profileSync.snapshot, upcomingTitles, { route = ProfileRoute.Settings }, { route = ProfileRoute.Switcher }, { activeProfile?.let { route = ProfileRoute.Edit(it) } }, { route = ProfileRoute.Calendar }, modifier)
-        ProfileRoute.Calendar -> return MobileCalendarScreen(profileSync.snapshot, api, active, ::navigateBack, ::cancelInteractiveBack, onSelectMedia, modifier, calendarMetadata, backLabel = "Back to profile")
+        ProfileRoute.Calendar -> return MobileCalendarScreen(
+            profileSync.snapshot, api, active, ::navigateBack, ::cancelInteractiveBack, onSelectMedia,
+            preferences.calendarView, { onPreferencesChanged(preferences.copy(calendarView = it)) },
+            modifier, calendarMetadata, backLabel = "Back to profile",
+        )
         ProfileRoute.Switcher -> return ProfileSwitcherScreen(account.bootstrap.households.flatMap { it.profiles }, activeProfile, { route = ProfileRoute.Overview }, { route = ProfileRoute.Edit(it) }, { route = ProfileRoute.Create }, { dispatch(AppAction.SelectProfile(it.id)); route = ProfileRoute.Overview }, modifier)
         ProfileRoute.Create -> return ProfileEditorScreen(null, activeProfile, api, state, account, { route = ProfileRoute.Switcher }, onProfilesChanged, onProfileDataChanged, modifier)
         is ProfileRoute.Edit -> return ProfileEditorScreen(current.profile, activeProfile, api, state, account, { route = ProfileRoute.Overview }, onProfilesChanged, onProfileDataChanged, modifier)
@@ -5155,7 +5159,7 @@ private fun ProfileOverviewScreen(profile: ProfileSummary?, snapshot: ProfileSna
             listOf(
                 listOf(StatCardData("$continued", "Continue watching", "Titles currently in progress", Icons.Rounded.PlayArrow), StatCardData("$completed", "Completed", "Movies and series you finished", Icons.Rounded.Favorite)),
                 listOf(StatCardData("$library", "Library", "Titles saved to your library", Icons.Rounded.VideoLibrary), StatCardData(trackedTime, "Tracked progress", "Unique video checkpoints", Icons.Rounded.AutoAwesome)),
-                listOf(StatCardData("${snapshot?.progress?.take(7)?.size ?: 0}", "Recent activity", "Latest history entries", Icons.Rounded.Notifications), StatCardData(upcoming, "Upcoming", "Saved upcoming releases", Icons.Rounded.Event, openCalendar)),
+                listOf(StatCardData("${snapshot?.progress?.take(7)?.size ?: 0}", "Recent activity", "Latest history entries", Icons.Rounded.Notifications), StatCardData(upcoming, "Upcoming", "Titles with releases to come", Icons.Rounded.Event, openCalendar)),
             ).forEach { pair -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { pair.forEach { StatCard(it, Modifier.weight(1f).then(it.tap)) } } }
         } }
         }

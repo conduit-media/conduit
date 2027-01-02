@@ -28,6 +28,14 @@ pub enum Side {
     Right,
 }
 
+/// What the calendar shows.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CalendarView {
+    Month,
+    Upcoming,
+}
+
 /// What a click on a source does when the video was left partway.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -99,6 +107,8 @@ pub struct Preferences {
     /// Hides what happens in an episode until it is started. Only in Continue
     /// Watching.
     pub blur_episodes: bool,
+    /// What the calendar opens with: the view used last.
+    pub calendar_view: CalendarView,
     /// The size of everything, in percent. Not in the web app: browsers have it.
     pub zoom: u32,
     /// Whose sources a title's page lists. `None` lists everyone's.
@@ -139,6 +149,7 @@ impl Default for Preferences {
             continue_posters: false,
             upcoming_row: false,
             blur_episodes: false,
+            calendar_view: CalendarView::Month,
             zoom: 100,
             last_stream_addon_id: None,
         }

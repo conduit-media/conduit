@@ -257,6 +257,13 @@ impl Library {
         self.watched.get(key).map_or(&[], Vec::as_slice)
     }
 
+    /// Continue Watching and the rows dismissed from it.
+    pub fn candidates_and_dismissed(&self) -> Vec<&WatchProgress> {
+        let rows = self.watched.values().flatten();
+        let dismissed = rows.filter(|row| row.core.dismissed);
+        self.candidates.iter().chain(dismissed).collect()
+    }
+
     /// All progress, in the form the core's rules take.
     pub fn all_progress(&self) -> Vec<media::Progress> {
         let rows = self.watched.values().flatten();

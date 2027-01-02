@@ -1,6 +1,7 @@
 export type ThemePreference = "dark" | "system"
 export type ResumeBehavior = "ask" | "always" | "restart"
 export type SkipButtonPlacement = "left" | "right"
+export type CalendarViewMode = "month" | "upcoming"
 
 /** Their colors are in `styles.css`. */
 export const accents = {
@@ -59,6 +60,8 @@ export interface DevicePreferences {
   upcomingRow: boolean
   /** Hides what happens in an episode until it is started. Only in Continue Watching. */
   blurEpisodes: boolean
+  /** What the calendar opens with: the view used last. */
+  calendarView: CalendarViewMode
   subtitleOutline: boolean
   rememberLastProfile: boolean
   debugLogging: boolean
@@ -96,6 +99,7 @@ export const defaultPreferences: DevicePreferences = {
   continuePosters: false,
   upcomingRow: false,
   blurEpisodes: false,
+  calendarView: "month",
   subtitleOutline: true,
   rememberLastProfile: true,
   debugLogging: false,
@@ -128,6 +132,7 @@ export function readPreferences(storage: Storage = localStorage): DevicePreferen
         10,
       ),
       accent: isAccent(value.accent) ? value.accent : defaultPreferences.accent,
+      calendarView: value.calendarView === "upcoming" ? "upcoming" : "month",
       volume: clamp(Number(value.volume ?? defaultPreferences.volume), 0, 100),
     }
   } catch {

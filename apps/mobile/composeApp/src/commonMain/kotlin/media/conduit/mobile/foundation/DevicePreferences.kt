@@ -38,6 +38,8 @@ data class SubtitleStyle(
     }
 }
 
+enum class CalendarViewMode { Month, Upcoming }
+
 enum class ResumeBehavior(val label: String) {
     Ask("Ask every time"),
     Always("Always resume"),
@@ -127,6 +129,8 @@ data class DevicePreferences(
     val rememberLastProfile: Boolean = true,
     /** The system can still block them. */
     val episodeNotifications: Boolean = false,
+    /** What the calendar opens with: the view used last. */
+    val calendarView: CalendarViewMode = CalendarViewMode.Month,
     val debugLogging: Boolean = false,
 )
 
@@ -208,6 +212,9 @@ class DevicePreferencesRepository(private val store: SettingsStore, private val 
         mixAudioWithOtherApps = bool("mix-audio-with-other-apps", false),
         rememberLastProfile = bool("remember-profile", true),
         episodeNotifications = bool("episode-notifications", false),
+        calendarView = store.get(prefix + "calendar-view")
+            ?.let { runCatching { CalendarViewMode.valueOf(it) }.getOrNull() }
+            ?: CalendarViewMode.Month,
         debugLogging = bool("debug-logging", false),
     )
 
@@ -258,6 +265,7 @@ class DevicePreferencesRepository(private val store: SettingsStore, private val 
         store.put(prefix + "mix-audio-with-other-apps", value.mixAudioWithOtherApps.toString())
         store.put(prefix + "remember-profile", value.rememberLastProfile.toString())
         store.put(prefix + "episode-notifications", value.episodeNotifications.toString())
+        store.put(prefix + "calendar-view", value.calendarView.name)
         store.put(prefix + "debug-logging", value.debugLogging.toString())
         return value
     }

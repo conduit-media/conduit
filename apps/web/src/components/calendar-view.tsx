@@ -5,51 +5,47 @@ import {
   CalendarDays,
   ChevronLeft,
   ChevronRight,
-  Film,
   LoaderCircle,
   Play,
   RotateCcw,
+  StretchHorizontal,
 } from "lucide-react"
-import type { InstalledAddon, LibraryItem } from "../lib/api"
+import type { InstalledAddon, WatchProgress } from "../lib/api"
 import {
   dateKey,
   daysInMonth,
+  groupReleases,
   mondayOffset,
   monthFor,
   monthKey,
   releaseDateKey,
   shiftMonth,
+  unsavedSeries,
   type CalendarMonth,
+  type CalendarRelease,
+  type ReleaseGroup,
 } from "../lib/calendar"
 import { addonsForResource } from "../lib/addons"
-import { loadMeta, type CatalogItem, type MetaItem, type Video } from "../lib/core"
+import { loadMeta, type CatalogItem, type MetaItem } from "../lib/core"
 import { useLibrary } from "../lib/library"
 import { catalogTitle, useAllowedTitles } from "../lib/ratings"
 import { episodeLabel, normalizeMetaItem } from "../lib/metadata"
+import { readPreferences, writePreferences, type CalendarViewMode } from "../lib/preferences"
+import { cn } from "../lib/utils"
+import { ReleaseImage, ReleaseRow, UpcomingReleases } from "./calendar-upcoming"
+import { useProgressList } from "./progress-view"
 import { Card } from "./ui/card"
 import { PageHeader, pageClassName } from "./ui/page"
 import { EmptyState } from "./ui/empty-state"
 
 const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-const compactDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" })
 
-interface CalendarRelease {
-  key: string
-  date: string
-  item: CatalogItem
-  video?: Video
-  image?: string
-  title: string
-  subtitle: string
-  playable: boolean
-}
-
-interface ResolvedLibraryItem {
-  saved: LibraryItem
+interface ResolvedTitle {
+  saved: CatalogItem
   meta: MetaItem
 }
 
-const NO_ITEMS: LibraryItem[] = []
+const NO_PROGRESS: WatchProgress[] = []
 
 export function CalendarView({
   profileId,
@@ -63,16 +59,25 @@ export function CalendarView({
   const [month, setMonth] = useState<CalendarMonth>(() => monthFor(new Date()))
   const currentMonth = monthFor(new Date())
   const library = useLibrary(profileId)
-  const { items } = useAllowedTitles(library.data?.items ?? NO_ITEMS, catalogTitle)
+  const progress = useProgressList(profileId, "continue")
+  const recent = useProgressList(profileId, "status", 1000)
+  const [view, setView] = useState(() => readPreferences().calendarView)
+  // Saved titles and series that are only being watched.
+  const titles = useMemo((): CatalogItem[] => {
+    const saved = library.data?.items ?? []
+    const dismissed = (recent.data ?? NO_PROGRESS).filter((row) => row.dismissed)
+    return [...saved, ...unsavedSeries([...(progress.data ?? NO_PROGRESS), ...dismissed], saved)]
+  }, [library.data, progress.data, recent.data])
+  const { items } = useAllowedTitles(titles, catalogTitle)
   const metadata = useQuery({
     queryKey: [
       "calendar-metadata",
       profileId,
-      items.map((item) => `${item.type}:${item.id}:${item.updatedAt}`),
+      items.map((item) => `${item.type}:${item.id}`).sort(),
       addons.map((addon) => [addon.id, addon.enabled]),
     ],
-    enabled: Boolean(library.data),
-    queryFn: async (): Promise<ResolvedLibraryItem[]> =>
+    enabled: Boolean(library.data) && !progress.isPending && !recent.isPending,
+    queryFn: async (): Promise<ResolvedTitle[]> =>
       Promise.all(
         items.map(async (saved) => ({
           saved,
@@ -80,19 +85,21 @@ export function CalendarView({
         })),
       ),
   })
+  const allReleases = useMemo(() => buildReleases(metadata.data ?? []), [metadata.data])
   const releases = useMemo(
-    () => buildReleases(metadata.data ?? []).filter((release) => release.date.startsWith(monthKey(month))),
-    [metadata.data, month],
+    () => allReleases.filter((release) => release.date.startsWith(monthKey(month))),
+    [allReleases, month],
   )
-  const releasesByDate = useMemo(() => {
-    const grouped = new Map<string, CalendarRelease[]>()
-    for (const release of releases) {
-      const values = grouped.get(release.date) ?? []
-      values.push(release)
-      grouped.set(release.date, values)
+  const groups = useMemo(() => groupReleases(releases), [releases])
+  const groupsByDate = useMemo(() => {
+    const grouped = new Map<string, ReleaseGroup[]>()
+    for (const group of groups) {
+      const values = grouped.get(group.first.date) ?? []
+      values.push(group)
+      grouped.set(group.first.date, values)
     }
     return grouped
-  }, [releases])
+  }, [groups])
   const cells = useMemo(
     () => [
       ...Array.from({ length: mondayOffset(month) }, () => undefined),
@@ -108,17 +115,43 @@ export function CalendarView({
     year: "numeric",
   }).format(new Date(month.year, month.month, 1))
   const isCurrentMonth = monthKey(month) === monthKey(currentMonth)
+  const today = dateKey(currentMonth, new Date().getDate())
+  const error = library.error ?? progress.error ?? recent.error ?? metadata.error
 
   return (
-    <main className={`${pageClassName} xl:flex xl:h-[calc(100vh-4rem-1px)] xl:flex-col xl:overflow-hidden xl:pb-8`}>
-      {/* One top row on xl: title, month switcher over the grid, release count over the rail. */}
-      <div className="mb-5 grid shrink-0 items-end gap-5 xl:grid-cols-[auto_minmax(0,1fr)_20rem]">
+    <main
+      className={cn(
+        pageClassName,
+        view === "month"
+          ? "xl:flex xl:h-[calc(100vh-4rem-1px)] xl:flex-col xl:overflow-hidden xl:pb-8"
+          : "flex h-full flex-col pb-0",
+      )}
+    >
+      {/* One top row on xl: title, month switcher over the grid, release count and view over the rail. */}
+      <div
+        className={cn(
+          "mb-5 grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-5",
+          view === "month" && "xl:grid-cols-[auto_minmax(0,1fr)_20rem]",
+        )}
+      >
         <PageHeader
           className="mb-0"
           title="Calendar"
-          description="New episodes and releases from your library."
+          description="Releases from your library and the series you watch."
         />
-        <div className="flex xl:justify-center">
+        <div className="flex items-center gap-3 xl:order-last">
+          {view === "month" && <div className="hidden flex-1 xl:block">
+            <ReleaseRailHeader releaseCount={releases.length} />
+          </div>}
+          <ViewSwitch
+            view={view}
+            onChange={(calendarView) => {
+              setView(calendarView)
+              writePreferences({ ...readPreferences(), calendarView })
+            }}
+          />
+        </div>
+        {view === "month" && <div className="col-span-2 flex xl:col-span-1 xl:justify-center">
           <MonthControl
             monthLabel={monthLabel}
             isCurrentMonth={isCurrentMonth}
@@ -126,24 +159,24 @@ export function CalendarView({
             onNext={() => setMonth((value) => shiftMonth(value, 1))}
             onToday={() => setMonth(currentMonth)}
           />
-        </div>
-        <div className="hidden xl:block">
-          <ReleaseRailHeader releaseCount={releases.length} />
-        </div>
+        </div>}
       </div>
 
-      {(library.isLoading || metadata.isLoading) && (
+      {(library.isLoading || progress.isLoading || recent.isLoading || metadata.isLoading) && (
         <div className="flex min-h-96 items-center justify-center gap-3 text-zinc-400">
           <LoaderCircle className="animate-spin text-amber-400" /> Building your calendar…
         </div>
       )}
-      {(library.isError || metadata.isError) && (
-        <Card className="border-red-900/70 bg-red-950/30 p-5 text-red-200">
+      {error && (
+        <Card className="mb-5 border-red-900/70 bg-red-950/30 p-5 text-red-200">
           <AlertCircle className="mr-2 inline" size={18} />
-          {library.error?.message ?? metadata.error?.message ?? "Calendar data could not be loaded."}
+          {error.message}
         </Card>
       )}
-      {library.data && metadata.data && (
+      {metadata.data && view === "upcoming" && (
+        <UpcomingReleases releases={allReleases} today={today} onSelect={onSelect} />
+      )}
+      {metadata.data && view === "month" && (
         <div className="grid items-start gap-5 xl:min-h-0 xl:flex-1 xl:grid-cols-[minmax(0,1fr)_20rem]">
           <div className="min-w-0 xl:h-full xl:min-h-0">
             <section className="min-w-0 overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900 xl:h-full">
@@ -160,7 +193,7 @@ export function CalendarView({
                     ))}
                   </div>
                   <div
-                    className="grid flex-1 grid-cols-7"
+                    className="grid flex-1 grid-cols-7 xl:min-h-0"
                     style={{ gridTemplateRows: `repeat(${weekCount}, minmax(0, 1fr))` }}
                   >
                     {paddedCells.map((day, index) =>
@@ -168,8 +201,8 @@ export function CalendarView({
                         <CalendarDay
                           key={day}
                           day={day}
-                          today={dateKey(currentMonth, new Date().getDate()) === dateKey(month, day)}
-                          releases={releasesByDate.get(dateKey(month, day)) ?? []}
+                          today={today === dateKey(month, day)}
+                          groups={groupsByDate.get(dateKey(month, day)) ?? []}
                           onSelect={onSelect}
                         />
                       ) : (
@@ -190,36 +223,16 @@ export function CalendarView({
               <ReleaseRailHeader releaseCount={releases.length} />
             </div>
             <div data-page-scroll className="max-h-[calc(100vh-10rem)] space-y-2 overflow-y-auto pr-1 xl:min-h-0 xl:flex-1 xl:max-h-none">
-              {releases.length ? (
-                releases.map((release) => (
-                  <button
-                    className="group flex w-full items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-900/75 p-3 text-left transition hover:border-amber-400/40 hover:bg-zinc-800"
-                    key={release.key}
-                    onClick={() => onSelect(release.item, release.video?.id)}
-                  >
-                    <ReleaseImage release={release} className="h-14 w-10 shrink-0 rounded-md" />
-                    <span className="min-w-0 flex-1">
-                      <span className="text-xs font-semibold text-amber-400">
-                        {formatDateKey(release.date)}
-                      </span>
-                      <span className="mt-1 block truncate text-sm font-medium">{release.title}</span>
-                      <span className="mt-0.5 block truncate text-xs text-zinc-400">
-                        {release.subtitle}
-                      </span>
-                    </span>
-                    <Play
-                      className="shrink-0 text-zinc-500 transition group-hover:text-amber-300"
-                      fill="currentColor"
-                      size={16}
-                    />
-                  </button>
+              {groups.length ? (
+                groups.map(({ key, first, subtitle }) => (
+                  <ReleaseRow key={key} release={first} subtitle={subtitle} showDate onSelect={onSelect} />
                 ))
               ) : (
                 <EmptyState
                   framed
                   icon={CalendarDays}
                   title="No releases this month"
-                  description="Add a series to your library or try another month."
+                  description="Save a title, watch a series, or try another month."
                 />
               )}
             </div>
@@ -227,6 +240,28 @@ export function CalendarView({
         </div>
       )}
     </main>
+  )
+}
+
+/** Its icon is the view that it opens. */
+function ViewSwitch({
+  view,
+  onChange,
+}: {
+  view: CalendarViewMode
+  onChange: (view: CalendarViewMode) => void
+}) {
+  const next = view === "month" ? "upcoming" : "month"
+  const Icon = next === "month" ? CalendarDays : StretchHorizontal
+  return (
+    <button
+      aria-label={`Show ${next}`}
+      className="grid size-10 place-items-center rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-300 transition hover:bg-zinc-800 hover:text-white"
+      onClick={() => onChange(next)}
+      title={`Show ${next}`}
+    >
+      <Icon size={18} />
+    </button>
   )
 }
 
@@ -300,40 +335,47 @@ function MonthButton({
 function CalendarDay({
   day,
   today,
-  releases,
+  groups,
   onSelect,
 }: {
   day: number
   today: boolean
-  releases: CalendarRelease[]
+  groups: ReleaseGroup[]
   onSelect: (item: CatalogItem, videoId?: string) => void
 }) {
   return (
     <div className="min-h-32 overflow-hidden border-b border-r border-zinc-800/80 p-2.5 xl:min-h-0">
-      <span
-        className={`grid size-6 place-items-center rounded-full text-xs font-medium tabular-nums ${
-          today ? "bg-amber-400 font-semibold text-zinc-950" : "text-zinc-400"
-        }`}
-      >
-        {day}
-      </span>
+      <div className="flex items-center justify-between">
+        <span
+          className={`grid size-6 place-items-center rounded-full text-xs font-medium tabular-nums ${
+            today ? "bg-amber-400 font-semibold text-zinc-950" : "text-zinc-400"
+          }`}
+        >
+          {day}
+        </span>
+        {/* Not all of them may fit. The list has the rest. */}
+        {groups.length > 1 && (
+          <span className="text-xs tabular-nums text-zinc-400">{groups.length} titles</span>
+        )}
+      </div>
       <div className="mt-2 flex h-[calc(100%-2rem)] gap-1.5 overflow-hidden">
-        {releases.map((release) => (
+        {groups.map(({ key, first, subtitle }) => (
           <button
-            aria-label={`${release.title}, ${release.subtitle}`}
+            aria-label={`${first.title}, ${subtitle}`}
             className="group relative h-full max-h-[7.1rem] w-auto shrink-0 aspect-[2/3] overflow-hidden rounded-lg border border-zinc-700 bg-zinc-900 text-left shadow-md transition hover:z-10 hover:-translate-y-0.5 hover:border-amber-400/70 hover:shadow-xl hover:shadow-black/50 focus-visible:outline-2 focus-visible:outline-amber-400"
-            key={release.key}
-            title={`${release.title} · ${release.subtitle}`}
-            onClick={() => onSelect(release.item, release.video?.id)}
+            key={key}
+            title={`${first.title} · ${subtitle}`}
+            onClick={() => onSelect(first.item, first.video?.id)}
           >
-            <ReleaseImage release={release} className="h-full w-full" />
+            <ReleaseImage release={first} className="h-full w-full" />
             <span className="absolute inset-0 grid place-items-center bg-zinc-950/65 opacity-0 transition group-hover:opacity-100 group-focus-visible:opacity-100">
               <span className="grid size-9 place-items-center rounded-full bg-amber-400 text-zinc-950 shadow-lg">
                 <Play fill="currentColor" size={16} />
               </span>
             </span>
             <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/75 to-transparent px-1.5 pb-1.5 pt-5 text-[10px] font-semibold leading-tight">
-              {release.subtitle}
+              {/* Without the episode's title, which would cover a small poster. */}
+              {subtitle.split(" · ", 1)[0]}
             </span>
           </button>
         ))}
@@ -342,31 +384,9 @@ function CalendarDay({
   )
 }
 
-function ReleaseImage({
-  release,
-  className,
-}: {
-  release: CalendarRelease
-  className: string
-}) {
-  return release.image ? (
-    <img
-      className={`${className} object-cover`}
-      src={release.image}
-      alt=""
-      loading="lazy"
-      referrerPolicy="no-referrer"
-    />
-  ) : (
-    <span className={`${className} grid place-items-center bg-zinc-800 text-zinc-500`}>
-      <Film size={18} />
-    </span>
-  )
-}
-
 async function resolveMetadata(
   addons: InstalledAddon[],
-  saved: LibraryItem,
+  saved: CatalogItem,
 ): Promise<MetaItem> {
   const candidates = addonsForResource(addons, "meta", saved.type, saved.id)
   const attempts = await Promise.allSettled(
@@ -378,7 +398,7 @@ async function resolveMetadata(
   return normalizeMetaItem(match?.value, saved)
 }
 
-function buildReleases(items: ResolvedLibraryItem[]): CalendarRelease[] {
+function buildReleases(items: ResolvedTitle[]): CalendarRelease[] {
   const releases: CalendarRelease[] = items.flatMap(({ saved, meta }): CalendarRelease[] => {
       const item: CatalogItem = meta
       if (saved.type === "movie") {
@@ -386,12 +406,12 @@ function buildReleases(items: ResolvedLibraryItem[]): CalendarRelease[] {
         return date
           ? [{
               key: `movie:${saved.id}:${date}`,
+              titleKey: `movie:${saved.id}`,
               date,
               item,
               image: meta.poster,
               title: meta.name,
               subtitle: "Movie release",
-              playable: true,
             }]
           : []
       }
@@ -401,13 +421,13 @@ function buildReleases(items: ResolvedLibraryItem[]): CalendarRelease[] {
         return date
           ? [{
               key: `series:${saved.id}:${video.id}:${date}`,
+              titleKey: `series:${saved.id}`,
               date,
               item,
               video,
               image: meta.poster ?? video.thumbnail,
               title: meta.name,
               subtitle: `${episodeLabel(video)}${video.title ? ` · ${video.title}` : ""}`,
-              playable: video.available !== false,
             }]
           : []
       })
@@ -418,9 +438,4 @@ function buildReleases(items: ResolvedLibraryItem[]): CalendarRelease[] {
       (a.video?.season ?? 0) - (b.video?.season ?? 0) ||
       (a.video?.episode ?? 0) - (b.video?.episode ?? 0),
   )
-}
-
-function formatDateKey(value: string): string {
-  const [year, month, day] = value.split("-").map(Number)
-  return compactDate.format(new Date(year!, month! - 1, day))
 }
