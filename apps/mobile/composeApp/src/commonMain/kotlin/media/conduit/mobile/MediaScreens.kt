@@ -148,12 +148,14 @@ internal fun MobileLibraryScreen(
     syncState: ProfileSyncState = ProfileSyncState(),
     onRetry: () -> Unit = {},
 ) {
-    var filter by remember { mutableStateOf("all") }
+    var filter by remember(snapshot?.profileId) { mutableStateOf(LibraryFilter()) }
+    var filtersOpen by remember { mutableStateOf(false) }
     var sort by remember { mutableStateOf(LibrarySort.LastWatched) }
     var actionTarget by remember { mutableStateOf<MediaActionTarget?>(null) }
     val metadataCache = rememberWatchMetadataCache(api, snapshot?.addons.orEmpty())
     val allowed = rememberAllowed(snapshot?.library.orEmpty(), LibraryItemSummary::rated)
-    val filteredItems = allowed.items.filter { filter == "all" || it.type == filter }
+    val filtered = rememberFilteredLibrary(allowed.items, filter, metadataCache, filtersOpen, syncState.offline)
+    val filteredItems = filtered.items
     val statusSort = sort == LibrarySort.Watched || sort == LibrarySort.NotWatched
     val statusKey = if (statusSort) {
         filteredItems.joinToString(prefix = sort.name, separator = "|") { "${it.type}:${it.id}:${it.updatedAt}" }
@@ -174,7 +176,7 @@ internal fun MobileLibraryScreen(
     val loadingStatus = statusKey != null && preparedStatusKey != statusKey
     // This tab stays composed behind Home, so ordering runs off the UI thread. Null until the first order is ready.
     var items by remember(snapshot?.profileId) { mutableStateOf<List<LibraryItemSummary>?>(null) }
-    LaunchedEffect(snapshot?.progressIndex, allowed.items, filter, sort, metadataCache) {
+    LaunchedEffect(snapshot?.progressIndex, filteredItems, sort, metadataCache) {
         val history = snapshot?.progressIndex ?: return@LaunchedEffect
         // Only the watched sorts read episode lists.
         snapshotFlow { if (statusSort) metadataCache.loaded else emptyMap() }.collect { metadata ->
@@ -196,36 +198,38 @@ internal fun MobileLibraryScreen(
     var barHeight by remember { mutableStateOf(44.dp) }
     val gridTop = filtersTop + barHeight + 6.dp
     Box(modifier.fillMaxSize()) {
-        // Same header pattern as Discover: each filter starts on a grid column, page tools end on the gutter.
+        // Same header pattern as Discover: filters start on the gutter, page tools end on it.
         // It floats above the grid so posters scroll under the glass filters and the app header.
         LibraryBar(
             Modifier.zIndex(1f).padding(start = PageGutter, end = PageGutter, top = filtersTop)
                 .onSizeChanged { if (it.width > 0) barHeight = with(density) { it.height.toDp() } },
         ) {
+            LibraryFilterButton(filter) { filtersOpen = true }
             CompactFilterMenu(
-                value = when (filter) { "movie" -> "Movies"; "series" -> "Series"; else -> "All types" },
-                options = listOf("all" to "All types", "movie" to "Movies", "series" to "Series"),
-                selectedKey = filter,
-                onSelect = { filter = it },
-            )
-            CompactFilterMenu(
-                // Without "By", so the page tools fit beside it on most phones.
+                // Without "By", so the page tools fit beside it on a 360dp phone.
                 value = sort.label.removePrefix("By ").replaceFirstChar(Char::uppercase),
                 options = LibrarySort.entries.map { it.name to it.label },
                 selectedKey = sort.name,
                 onSelect = { selected -> LibrarySort.entries.firstOrNull { it.name == selected }?.let { sort = it } },
             )
-            // Page tools share one glass pill. Their touch areas reach 2dp past it above and below.
+            // Page tools share one glass pill. Their 44dp touch areas reach 2dp past it on every side.
             Box {
                 Box(Modifier.matchParentSize().padding(LibraryToolsBleed).glassPill())
-                Row(Modifier.padding(horizontal = 3.dp)) {
+                Row {
                     LibraryTool(Icons.Outlined.History, stringResource(Res.string.history_open), 22.dp, onOpenHistory)
                     if (LocalDownloads.current != null) Box {
                         LibraryTool(Icons.Outlined.Download, stringResource(Res.string.downloads_open), 22.dp, onOpenDownloads)
-                        DownloadingDot(Modifier.align(Alignment.TopEnd).padding(top = 11.dp, end = 4.dp))
+                        DownloadingDot(Modifier.align(Alignment.TopEnd).padding(top = 11.dp, end = 8.dp))
                     }
                     LibraryTool(Icons.Outlined.CalendarMonth, stringResource(Res.string.calendar_open), 20.dp, onOpenCalendar)
                 }
+            }
+        }
+        // The sync notice and the filters that are on scroll with the posters.
+        val notices = @Composable {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SyncStatusRow(syncState, onRetry)
+                LibraryFilterSummary(filter) { filter = LibraryFilter() }
             }
         }
         val ordered = items
@@ -235,12 +239,16 @@ internal fun MobileLibraryScreen(
                     snapshot == null -> Text(stringResource(Res.string.sync_loading))
                     loadingStatus || ordered == null -> LoadingIndicator()
                     else -> Text(
-                        if (allowed.items.size < snapshot.library.size) allowed.notice else stringResource(Res.string.library_empty),
+                        when {
+                            allowed.items.isNotEmpty() -> stringResource(Res.string.library_no_matches)
+                            snapshot.library.isNotEmpty() -> allowed.notice
+                            else -> stringResource(Res.string.library_empty)
+                        },
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
-            Box(Modifier.padding(start = PageGutter, end = PageGutter, top = gridTop)) { SyncStatusRow(syncState, onRetry) }
+            Box(Modifier.padding(start = PageGutter, end = PageGutter, top = gridTop)) { notices() }
         } else {
             LazyVerticalGrid(
                 state = gridState,
@@ -251,7 +259,7 @@ internal fun MobileLibraryScreen(
             ) {
                 // Always there, so a notice that appears later pushes the posters down instead of landing out of view.
                 item(key = "notices", span = { GridItemSpan(maxLineSpan) }) {
-                    Box(Modifier.padding(top = if (syncState.issue != null || syncState.offline) 16.dp else 0.dp)) { SyncStatusRow(syncState, onRetry) }
+                    Box(Modifier.padding(top = if (syncState.issue != null || syncState.offline || filter.labels.isNotEmpty()) 16.dp else 0.dp)) { notices() }
                 }
                 items(ordered, key = { "${it.type}:${it.id}" }) { item ->
                     val catalogItem = item.asCatalogItem()
@@ -272,6 +280,7 @@ internal fun MobileLibraryScreen(
             }
         }
     }
+    if (filtersOpen) LibraryFilterSheet(filter, filtered, onChange = { filter = it }, onDismiss = { filtersOpen = false })
     MediaActionSheet(
         target = actionTarget,
         snapshot = snapshot,
@@ -748,8 +757,7 @@ private val LibraryToolsBleed = 2.dp
 @Composable
 private fun LibraryTool(icon: ImageVector, label: String, iconSize: Dp, onClick: () -> Unit) {
     Box(
-        // Narrower than tall, so three tools still share a line with the filters on a 393dp phone.
-        Modifier.size(width = 36.dp, height = 44.dp).clickable(
+        Modifier.size(44.dp).clickable(
             interactionSource = null,
             indication = ripple(bounded = false, radius = 20.dp),
             role = androidx.compose.ui.semantics.Role.Button,
@@ -761,30 +769,30 @@ private fun LibraryTool(icon: ImageVector, label: String, iconSize: Dp, onClick:
     }
 }
 
-/** Lays out the type filter, the sort filter and the page tools, in that order, as [libraryBarSlots] says. */
+/** Lays out the filter button, the sort filter and the page tools, in that order, as [libraryBarSlots] says. */
 @Composable
 private fun LibraryBar(modifier: Modifier, content: @Composable () -> Unit) = Layout(content, modifier) { measurables, constraints ->
     // Hidden tabs stay composed at zero size. Placing the controls there would draw them over the visible page.
     if (constraints.maxWidth == 0) return@Layout layout(0, 0) {}
-    val (type, sort, tools) = measurables
+    val (filters, sort, tools) = measurables
     val bleed = LibraryToolsBleed.roundToPx()
     val toolsPlaceable = tools.measure(Constraints())
     val slots = libraryBarSlots(
         width = constraints.maxWidth,
-        type = type.maxIntrinsicWidth(Constraints.Infinity),
+        filters = filters.maxIntrinsicWidth(Constraints.Infinity),
         sort = sort.maxIntrinsicWidth(Constraints.Infinity),
         tools = toolsPlaceable.width - 2 * bleed,
         gap = 10.dp.roundToPx(),
         toolsGap = 6.dp.roundToPx(),
     )
-    val typePlaceable = type.measure(Constraints.fixedWidth(slots.type.width))
+    val filtersPlaceable = filters.measure(Constraints.fixedWidth(slots.filters.width))
     val sortPlaceable = sort.measure(Constraints.fixedWidth(slots.sort.width))
     val lineHeight = toolsPlaceable.height
     val linePitch = lineHeight + 2.dp.roundToPx()
     layout(constraints.maxWidth, slots.tools.line * linePitch + lineHeight) {
         fun Placeable.placeIn(slot: LibraryBarSlot, x: Int = slot.x) =
             placeRelative(x, slot.line * linePitch + (lineHeight - height) / 2)
-        typePlaceable.placeIn(slots.type)
+        filtersPlaceable.placeIn(slots.filters)
         sortPlaceable.placeIn(slots.sort)
         toolsPlaceable.placeIn(slots.tools, slots.tools.x - bleed)
     }

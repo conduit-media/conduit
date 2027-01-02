@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { AlertCircle, Check, Film, Info, LoaderCircle, Play, Trash2 } from "lucide-react"
 import { api, type InstalledAddon, type LibraryItem, type WatchProgress } from "../lib/api"
 import { addonsForResource } from "../lib/addons"
@@ -10,11 +10,13 @@ import {
   posterCoverClass,
   posterTitleSlotClass,
 } from "../lib/poster-layout"
+import { filterLibrary, type LibraryFilter } from "../lib/library-filter"
 import { orderLibraryItems, type LibrarySort } from "../lib/library-order"
 import { useLibrary, useLibraryToggle } from "../lib/library"
 import { catalogTitle, useAllowedTitles } from "../lib/ratings"
 import { completionEpisodeIds, seriesWatchVideos } from "../lib/watch-status"
 import { mediaForWatchActions, setEpisodeWatched, setVideosWatched } from "../lib/watch-actions"
+import { LibraryFilterButton, LibraryFilterPanel, LibraryFilterSummary } from "./library-filters"
 import { PosterRating } from "./poster-rating"
 import { PosterWatchStatus } from "./poster-watch-status"
 import { useAddToCollectionAction } from "./add-to-collection"
@@ -32,8 +34,6 @@ import { PageHeader, pageClassName } from "./ui/page"
 import { Select } from "./ui/select"
 import { EmptyState } from "./ui/empty-state"
 
-type Filter = "all" | "movie" | "series"
-
 interface DisplayItem {
   item: LibraryItem
   catalogItem: CatalogItem | MetaItem
@@ -41,6 +41,8 @@ interface DisplayItem {
 }
 
 const PAGE_SIZE = 48
+/** Genres barely change, and looking them up asks the add-ons about every saved title. */
+const GENRES_FRESH_MS = 30 * 60_000
 
 const NO_ITEMS: LibraryItem[] = []
 
@@ -58,7 +60,8 @@ export function LibraryView({
   /** Offered from the empty library so there is always a next step. */
   onBrowse?: () => void
 }) {
-  const [filter, setFilter] = useState<Filter>("all")
+  const [filter, setFilter] = useState<LibraryFilter>({})
+  const [filtersOpen, setFiltersOpen] = useState(false)
   const [sort, setSort] = useState<LibrarySort>("last-watched")
   const [page, setPage] = useState(0)
   const library = useLibrary(profileId)
@@ -99,9 +102,37 @@ export function LibraryView({
   }, [progress.data])
   const allowed = useAllowedTitles(library.data?.items ?? NO_ITEMS, catalogTitle)
   const hidesAll = allowed.items.length === 0 && Boolean(library.data?.items.length)
+  // Saved titles have no genres, so they are looked up once the filters are opened.
+  const details = useQuery({
+    queryKey: [
+      "library-details",
+      profileId,
+      allowed.items.map((item) => `${item.type}:${item.id}:${item.updatedAt}`),
+      addons.map((addon) => [addon.id, addon.enabled]),
+    ],
+    enabled: (filtersOpen || Boolean(filter.genre)) && allowed.items.length > 0,
+    staleTime: GENRES_FRESH_MS,
+    placeholderData: keepPreviousData,
+    queryFn: () => resolveLibraryItems(allowed.items, addons),
+  })
+  const filtered = useMemo(() => {
+    const found = new Map((details.data ?? []).map(({ item, catalogItem }) => [
+      `${item.type}:${item.id}`,
+      catalogItem,
+    ]))
+    const facts = allowed.items.map((item) => {
+      const meta = found.get(`${item.type}:${item.id}`)
+      return {
+        type: item.type,
+        releaseInfo: item.releaseInfo || meta?.releaseInfo,
+        genres: meta?.genres,
+      }
+    })
+    return filterLibrary(facts, filter)
+  }, [allowed.items, details.data, filter])
   const filteredItems = useMemo(
-    () => allowed.items.filter((item) => filter === "all" || item.type === filter),
-    [filter, allowed.items],
+    () => filtered.matches.map((index) => allowed.items[index]!),
+    [filtered, allowed.items],
   )
   const statusSort = sort === "watched" || sort === "not-watched"
   const statusMetadata = useQuery({
@@ -159,19 +190,15 @@ export function LibraryView({
     <main className={pageClassName}>
       <PageHeader title="Library" description="Movies and series saved to this profile." />
 
-      <div className="flex flex-wrap gap-3">
-        <Select
-          label="Media type"
-          value={filter}
-          options={[
-            ["all", "All types"],
-            ["movie", "Movies"],
-            ["series", "Series"],
-          ]}
-          onChange={(value) => setFilter(value as Filter)}
+      <div className="flex flex-wrap items-center gap-3">
+        <LibraryFilterButton
+          filter={filter}
+          open={filtersOpen}
+          onToggle={() => setFiltersOpen((open) => !open)}
         />
         <Select
           label="Sort library"
+          className="w-auto flex-1 sm:flex-none"
           value={sort}
           options={[
             ["last-watched", "By last watched"],
@@ -182,7 +209,16 @@ export function LibraryView({
           ]}
           onChange={(value) => setSort(value as LibrarySort)}
         />
+        <LibraryFilterSummary filter={filter} onClear={() => setFilter({})} />
       </div>
+      {filtersOpen && (
+        <LibraryFilterPanel
+          filter={filter}
+          choices={filtered}
+          genres={details.isLoading ? "loading" : "ready"}
+          onChange={setFilter}
+        />
+      )}
 
       {(library.isLoading || resolved.isLoading || progress.isLoading || statusMetadata.isLoading) && (
         <div className="flex items-center justify-center gap-3 py-24 text-zinc-400">
@@ -200,7 +236,7 @@ export function LibraryView({
         <EmptyState
           className="mt-6"
           icon={Film}
-          title={library.data?.items.length ? "No titles match this filter" : "Nothing saved yet"}
+          title={library.data?.items.length ? "No titles match these filters" : "Nothing saved yet"}
           description={
             library.data?.items.length ? undefined : "Titles you add to your library show up here."
           }

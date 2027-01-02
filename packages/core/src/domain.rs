@@ -1,6 +1,7 @@
 use crate::collection::{merge_collection, CollectionTitle};
 use crate::home::{arrange_home_rows, HomeCatalog, HomeRowSetting};
 use crate::language::{playback_languages, track_language_code};
+use crate::library_filter::{filter_library, LibraryFacts, LibraryFilter};
 use crate::media::{
     audio_track_display, continue_watching, eligible_watch_videos, episode_progress,
     episode_watch_state, group_continue_watching, is_playback_complete, order_library,
@@ -124,6 +125,10 @@ enum DomainAction {
         sort: LibrarySort,
         #[serde(default)]
         episode_ids: HashMap<String, Vec<String>>,
+    },
+    FilterLibrary {
+        items: Vec<LibraryFacts>,
+        filter: LibraryFilter,
     },
     ReleaseDateKey {
         value: Option<String>,
@@ -302,6 +307,9 @@ pub fn evaluate_json(json: &str) -> String {
             sort,
             episode_ids,
         } => value_response(order_library(&items, &progress, sort, &episode_ids)),
+        DomainAction::FilterLibrary { items, filter } => {
+            value_response(filter_library(&items, &filter))
+        }
         DomainAction::ReleaseDateKey { value } => {
             value_response(release_date_key(value.as_deref()))
         }

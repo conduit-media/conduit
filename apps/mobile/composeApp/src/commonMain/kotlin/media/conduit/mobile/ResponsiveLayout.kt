@@ -45,24 +45,20 @@ internal fun headerBottom(): Dp =
 
 internal data class LibraryBarSlot(val x: Int, val width: Int, val line: Int)
 
-internal data class LibraryBarSlots(val type: LibraryBarSlot, val sort: LibraryBarSlot, val tools: LibraryBarSlot)
+internal data class LibraryBarSlots(val filters: LibraryBarSlot, val sort: LibraryBarSlot, val tools: LibraryBarSlot)
 
 /**
- * Places the Library page's controls, given the width each one needs. They share one line when they fit, with the
- * sort filter on the grid's second column. A tight line first shrinks the type filter to its label. After that,
- * what does not fit moves to the next line, so narrow phones and large text never cut a control off.
+ * Places the Library page's controls, given the width each one needs. They share one line when they fit. What does
+ * not fit moves to the next line, so narrow phones and large text never cut a control off.
  */
-internal fun libraryBarSlots(width: Int, type: Int, sort: Int, tools: Int, gap: Int, toolsGap: Int): LibraryBarSlots {
-    val column = maxOf(type, (width - 2 * gap) / 3)
-    val besideOthers = width - gap - sort - toolsGap - tools
-    val typeWidth = minOf(if (besideOthers >= type) minOf(column, besideOthers) else column, width)
+internal fun libraryBarSlots(width: Int, filters: Int, sort: Int, tools: Int, gap: Int, toolsGap: Int): LibraryBarSlots {
     val sortWidth = minOf(sort, width)
-    val sortWraps = typeWidth + gap + sortWidth > width
-    val sortX = if (sortWraps) 0 else typeWidth + gap
+    val sortWraps = filters + gap + sortWidth > width
+    val sortX = if (sortWraps) 0 else filters + gap
     val sortLine = if (sortWraps) 1 else 0
     val toolsWrap = sortX + sortWidth + toolsGap + tools > width
     return LibraryBarSlots(
-        type = LibraryBarSlot(0, typeWidth, 0),
+        filters = LibraryBarSlot(0, filters, 0),
         sort = LibraryBarSlot(sortX, sortWidth, sortLine),
         tools = LibraryBarSlot(width - tools, tools, if (toolsWrap) sortLine + 1 else sortLine),
     )

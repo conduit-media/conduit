@@ -1,32 +1,30 @@
 //! The titles a profile saved, as in `apps/web/src/components/library-view.tsx`.
 
 use crate::{
+    api::LibraryItem,
     focus::Press as _,
     library::{self, Library, series_videos},
+    library_filters as filters,
     page::{self, PADDING},
     posters::{Place, Posters},
     scrollbar::scrollbar,
     select::{self, select},
     theme,
-    zoom::px,
+    zoom::{px, units},
 };
 use conduit_core::{
     CatalogItem,
+    library_filter::{FilteredLibrary, LibraryFacts, LibraryFilter, filter_library},
     media::{LibrarySort, order_library},
 };
 use gpui::{
-    Context, Entity, EventEmitter, IntoElement, Render, ScrollHandle, Window, div, point,
-    prelude::*,
+    Bounds, Context, Entity, EventEmitter, IntoElement, Pixels, Render, ScrollHandle, Window, div,
+    point, prelude::*,
 };
-use std::collections::HashMap;
+use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 /// Titles on one page.
 const PAGE: usize = 48;
-const TYPES: [(Option<&str>, &str); 3] = [
-    (None, "All types"),
-    (Some("movie"), "Movies"),
-    (Some("series"), "Series"),
-];
 const SORTS: [(LibrarySort, &str); 5] = [
     (LibrarySort::LastWatched, "By last watched"),
     (LibrarySort::Name, "By name"),
@@ -38,8 +36,14 @@ const SORTS: [(LibrarySort, &str); 5] = [
 pub struct LibraryPage {
     library: Entity<Library>,
     posters: Entity<Posters>,
-    /// Places in `TYPES` and `SORTS`.
-    media_type: usize,
+    filter: LibraryFilter,
+    filters_open: bool,
+    /// What the filters can be set to.
+    choices: FilteredLibrary,
+    loading_genres: bool,
+    /// Where the open filters were drawn last.
+    panel: Rc<Cell<Bounds<Pixels>>>,
+    /// A place in `SORTS`.
     sort: usize,
     page: usize,
     /// All titles that match, in order. `None` while something is missing.
@@ -68,7 +72,11 @@ impl LibraryPage {
         let mut page = Self {
             library,
             posters,
-            media_type: 0,
+            filter: LibraryFilter::default(),
+            filters_open: false,
+            choices: FilteredLibrary::default(),
+            loading_genres: false,
+            panel: Rc::default(),
             sort: 0,
             page: 0,
             items: None,
@@ -79,11 +87,15 @@ impl LibraryPage {
     }
 
     fn arrange(&mut self, cx: &mut Context<Self>) {
-        let (media_type, sort) = (TYPES[self.media_type].0, SORTS[self.sort].0);
-        let page = self.page;
-        self.items = self.library.update(cx, |library, cx| {
-            arrange(library, media_type, sort, page, cx)
+        let (sort, page) = (SORTS[self.sort].0, self.page);
+        // Saved titles have no genres, so they are looked up once the filters are opened.
+        let genres = self.filters_open || self.filter.genre.is_some();
+        let arranged = self.library.update(cx, |library, cx| {
+            arrange(library, &self.filter, genres, sort, page, cx)
         });
+        self.choices = arranged.choices;
+        self.loading_genres = arranged.loading_genres;
+        self.items = arranged.items;
         let count = self.items.as_ref().map_or(0, Vec::len);
         if self.items.is_some() {
             self.page = self.page.min(count.saturating_sub(1) / PAGE);
@@ -91,8 +103,13 @@ impl LibraryPage {
         cx.notify();
     }
 
-    fn choose(&mut self, media_type: usize, sort: usize, cx: &mut Context<Self>) {
-        (self.media_type, self.sort) = (media_type, sort);
+    fn sort_by(&mut self, sort: usize, cx: &mut Context<Self>) {
+        self.sort = sort;
+        self.turn_to(0, cx);
+    }
+
+    fn narrow(&mut self, filter: LibraryFilter, cx: &mut Context<Self>) {
+        self.filter = filter;
         self.turn_to(0, cx);
     }
 
@@ -103,22 +120,60 @@ impl LibraryPage {
     }
 }
 
-/// The titles in order, or `None` while details that the order needs are being
-/// looked up.
+#[derive(Default)]
+struct Arranged {
+    choices: FilteredLibrary,
+    loading_genres: bool,
+    /// The titles in order, or `None` while details that the order needs are
+    /// being looked up.
+    items: Option<Vec<CatalogItem>>,
+}
+
 fn arrange(
     library: &mut Library,
-    media_type: Option<&str>,
+    filter: &LibraryFilter,
+    genres: bool,
+    sort: LibrarySort,
+    page: usize,
+    cx: &mut Context<Library>,
+) -> Arranged {
+    let Some(items) = library.items().map(<[_]>::to_vec) else {
+        return Arranged::default();
+    };
+    let items = library.shown(items, |item| item.key(), cx).items;
+    let mut loading_genres = false;
+    let mut facts = Vec::with_capacity(items.len());
+    for item in &items {
+        let key = item.key();
+        if genres {
+            library.want(&item.catalog_item(), cx);
+            loading_genres |= !library.looked_up(&key);
+        }
+        let meta = library.meta(&key);
+        let saved = item.release_info.clone().filter(|info| !info.is_empty());
+        facts.push(LibraryFacts {
+            media_type: key.0.clone(),
+            release_info: saved.or_else(|| meta?.release_info.clone()),
+            genres: meta.map(|meta| meta.genres.clone()).unwrap_or_default(),
+        });
+    }
+    let choices = filter_library(&facts, filter);
+    let items = choices.matches.iter().map(|&index| items[index].clone());
+    let items = order(library, items.collect(), sort, page, cx);
+    Arranged {
+        choices,
+        loading_genres,
+        items,
+    }
+}
+
+fn order(
+    library: &mut Library,
+    items: Vec<LibraryItem>,
     sort: LibrarySort,
     page: usize,
     cx: &mut Context<Library>,
 ) -> Option<Vec<CatalogItem>> {
-    let items = library.items()?.to_vec();
-    let items = library.shown(items, |item| item.key(), cx).items;
-    let items: Vec<_> = items
-        .iter()
-        .filter(|item| media_type.is_none_or(|kind| item.core.media_type == kind))
-        .cloned()
-        .collect();
     let mut episodes = HashMap::new();
     if matches!(sort, LibrarySort::Watched | LibrarySort::NotWatched) {
         let series = items.iter().filter(|item| item.core.media_type == "series");
@@ -155,28 +210,46 @@ fn arrange(
 
 impl Render for LibraryPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (media_type, sort) = (self.media_type, self.sort);
-        let this = cx.weak_entity();
-        let types = select(
-            "library-type",
-            TYPES.map(|(_, label)| label.into()).to_vec(),
-            media_type,
-            false,
-            move |chosen, _, cx| {
-                let _ = this.update(cx, |this, cx| this.choose(chosen, sort, cx));
-            },
+        let labels = filters::labels(&self.filter);
+        let toggle = filters::toggle(
+            !labels.is_empty(),
+            self.filters_open,
+            cx.listener(|this, _, _, cx| {
+                this.filters_open = !this.filters_open;
+                this.arrange(cx);
+            }),
         );
+        let summary = filters::summary(
+            &labels,
+            cx.listener(|this, _, _, cx| this.narrow(LibraryFilter::default(), cx)),
+        );
+        let this = cx.weak_entity();
+        let panel = self.filters_open.then(|| {
+            filters::panel(
+                &self.filter,
+                &self.choices,
+                self.loading_genres,
+                self.panel.clone(),
+                move |filter, _, cx| {
+                    let _ = this.update(cx, |this, cx| this.narrow(filter, cx));
+                },
+            )
+        });
         let this = cx.weak_entity();
         let sorts = select(
             "library-sort",
             SORTS.map(|(_, label)| label.into()).to_vec(),
-            sort,
+            self.sort,
             false,
             move |chosen, _, cx| {
-                let _ = this.update(cx, |this, cx| this.choose(media_type, chosen, cx));
+                let _ = this.update(cx, |this, cx| this.sort_by(chosen, cx));
             },
         );
-        let top = page::TOP + page::HEADER + select::HEIGHT + 36.;
+        let panel_height = match panel {
+            Some(_) => units(self.panel.get().size.height) + 12.,
+            None => 0.,
+        };
+        let top = page::TOP + page::HEADER + select::HEIGHT + panel_height + 36.;
         let library = self.library.read(cx);
         let (error, empty) = (
             library.error(),
@@ -186,7 +259,7 @@ impl Render for LibraryPage {
             None if error.is_some() => div(),
             None => page::loading("Loading your library…"),
             Some(items) if items.is_empty() && !empty => {
-                page::message("film", "No titles match this filter", "")
+                page::message("film", "No titles match these filters", "")
             }
             Some(items) if items.is_empty() => page::message(
                 "film",
@@ -234,7 +307,16 @@ impl Render for LibraryPage {
                 "Movies and series saved to this profile.",
                 div(),
             ))
-            .child(div().flex().gap(px(12.)).child(types).child(sorts))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(toggle)
+                    .child(sorts.flex_none())
+                    .children(summary),
+            )
+            .children(panel)
             .children(error.map(|error| page::error(error).mt(px(32.))))
             .child(content.mt(px(36.)));
         scrollbar("library-scrollbar", &self.scroll, page, window, cx).size_full()

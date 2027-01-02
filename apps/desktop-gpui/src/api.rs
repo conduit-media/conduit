@@ -424,6 +424,8 @@ impl WatchProgress {
 pub struct LibraryItem {
     #[serde(flatten)]
     pub core: media::LibraryItem,
+    #[serde(default)]
+    pub release_info: Option<String>,
     pub poster: Option<String>,
     pub background: Option<String>,
     pub description: Option<String>,
@@ -440,6 +442,7 @@ impl LibraryItem {
                 created_at: None,
                 updated_at: String::new(),
             },
+            release_info: item.release_info.clone(),
             poster: item.poster.clone(),
             background: item.background.clone(),
             description: item.description.clone(),
