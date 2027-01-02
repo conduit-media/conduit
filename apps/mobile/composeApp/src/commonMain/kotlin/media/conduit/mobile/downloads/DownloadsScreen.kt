@@ -16,8 +16,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
@@ -48,6 +50,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -85,14 +89,11 @@ internal fun DownloadsScreen(
     PlatformBackHandler(enabled = active, onBack = onBack, onBackCancelled = onBackCancelled, interactiveBack = true)
     Column(modifier.fillMaxSize()) {
         ProfileHeader("Downloads", onBack)
-        if (items.isEmpty()) {
+        if (own.isEmpty()) {
+            NoDownloads(Modifier.padding(bottom = 64.dp))
+        } else if (items.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-                Text(
-                    if (own.isEmpty()) "Nothing downloaded yet. Tap the download icon next to a source to save it for offline viewing."
-                    else allowed.notice,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
+                Text(allowed.notice, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
             }
         } else {
             LazyColumn(contentPadding = PaddingValues(bottom = 112.dp)) {
@@ -127,6 +128,25 @@ internal fun DownloadsScreen(
             onDismiss = { removing = null },
             message = listOfNotNull(download.name, download.episodeLabel).joinToString("\n"),
             confirm = DialogAction("Remove", destructive = true) { downloads.remove(download.id); removing = null },
+        )
+    }
+}
+
+@Composable
+private fun NoDownloads(modifier: Modifier) {
+    Column(
+        modifier.fillMaxSize().padding(horizontal = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(Icons.Outlined.Download, null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Nothing downloaded yet", style = SettingsTitleStyle)
+        Text(
+            "Open a movie or episode and tap the download icon next to a source. It will play here without a connection.",
+            Modifier.widthIn(max = 360.dp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center,
         )
     }
 }
@@ -229,19 +249,11 @@ internal fun rememberProfileDownloads(): List<Download> {
     return rememberAllowed(items.filter(profile::belongsHere), Download::rated).items
 }
 
-/** The way into Downloads from the library, there once something has been saved. */
+/** On the Library button that opens Downloads, while any are queued or running. */
 @Composable
-internal fun LibraryDownloadsRow(items: List<Download>, modifier: Modifier = Modifier) {
-    val profile = LocalDownloads.current ?: return
-    if (items.isEmpty()) return
-    val savedBytes by profile.downloads.savedBytes.collectAsState()
-    DownloadLinkRow(
-        "Downloads",
-        "${items.size} ${if (items.size == 1) "video" else "videos"} · ${formatBytes(items.sumOf { savedBytes[it.id] ?: 0L })}",
-        Icons.Rounded.ChevronRight,
-        modifier,
-        profile.openScreen,
-    )
+internal fun DownloadingDot(modifier: Modifier = Modifier) {
+    if (rememberProfileDownloads().none { it.state == DownloadState.Queued }) return
+    Box(modifier.size(7.dp).background(MaterialTheme.colorScheme.primary, CircleShape).semantics { contentDescription = "Downloading" })
 }
 
 /** On the page that lists sources: what is already saved for this video. */

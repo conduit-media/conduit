@@ -1897,6 +1897,7 @@ private fun DestinationContent(
                     snapshot = profileSync.snapshot, api = api, onMutation = onProfileMutation,
                     onOpenHistory = onOpenHistoryFromLibrary,
                     onOpenCalendar = { dispatch(AppAction.Navigate(AppDestination.Calendar)) },
+                    onOpenDownloads = { dispatch(AppAction.Navigate(AppDestination.Downloads)) },
                     onSelect = { onSelectMedia(it, null) }, onSelectVideo = onSelectLibraryEntry,
                     gridState = libraryGridState, modifier = tabModifier,
                     syncState = profileSync, onRetry = onProfileDataChanged,
